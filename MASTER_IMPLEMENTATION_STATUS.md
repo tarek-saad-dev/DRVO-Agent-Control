@@ -1,5 +1,13 @@
 # DRVO implementation status
 
+## Published local update — v0.3.6
+
+- Private GitHub Release `v0.3.6` is published. The tag points to `e61859f063c865cd97803ed5f278f2b8196bfa9e`. Its only asset is `drvo-extension.signed.json` (SHA-256 `ec8b01029dbf16d1522965eb77a2ce2947f944765618a4878b478d30945e328d`). All 40 runtime files were verified against the approved source and release transforms before publication.
+- The Windows updater authenticated via existing GitHub CLI access and verified the Ed25519 signature, repository, tag, fixed extension ID, release channel and hashes. A separate tools-only Windows receiver staged the same 40 hashes from GitHub without source, a build, or an installation. The persistent publisher key is stored outside Git in a Windows directory restricted to the current user. Trusted SPKI SHA-256 fingerprint: `2e359e56c3b401e31c8f9246b2f5bc04648eeb8cccb4579475edb71cb4f83f77`.
+- The operator confirmed Chrome is running v0.3.5 with ID `eonbilgoipcmbfneflamndjcbifckpmc`. The v0.3.5 rollback package has verified hashes and the same manifest key and permissions as v0.3.6. The existing `installed/` on disk last recorded v0.2.1; it is not evidence of the active path. Chrome policy requires the operator to report the loaded path from the Extensions card. Active files and production data have not been modified.
+- Local backend health returned 0.3.3, schema 6. The backend answered the expected extension-origin preflight with 204 and allows the pairing token header. End-to-end authenticated connectivity, draft diagnostics and data/pairing preservation still require the same-ID Chrome migration and post-activation checks.
+- Next: verify Chrome's loaded path and baseline before staging a same-ID migration. Keep the preceding path and package available for rollback. A path change requires Load unpacked of the stable folder with the existing extension still installed. If Chrome is already pointed at the stable folder, use its Reload action after staging.
+
 ## Final local P0 handoff — v0.3.6 candidate
 
 - ChatGPT Auto Continue stages the initial and subsequent prompts. The worker supplies no confirmation to automated submits, and live policy requires explicit boolean confirmation. Live rollover returns before browser inspection, navigation or sending. The operator opens and rebinds any replacement conversation. Mock automation remains available. Unit checks 133/133 and isolated Auto Continue browser scenarios 10/10 passed, including an intercepted ChatGPT Project where one explicitly confirmed send succeeded and the next prompt stayed staged.
