@@ -3,7 +3,7 @@
 // "Load unpacked" API (CDP Extensions.loadUnpacked). NOT equivalent to the user's installed profile.
 //
 //   1  first install into installed/ (rollback target recorded: 0.1.0) → Load unpacked once
-//   2  upgrade: deploy a newer release → DRVO verifies files and reloads itself → data kept, live OFF, health OK
+//   2  upgrade: deploy a newer release → DRVO verifies files and the operator reloads → data kept, live OFF, health OK
 //   3  partial deployment (manifest changed without a matching record) → refused, running version unchanged
 //   4  rollback → previous version, data kept
 //   5  rollback to 0.1.0 (no self-update code) → applied by the running version → 0.1.0 runs with the data
@@ -11,12 +11,13 @@
 import { chromium } from 'playwright';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, cp, readFile, writeFile, mkdir, rm } from 'node:fs/promises';
-import { existsSync, readFileSync, writeFileSync, appendFileSync, readdirSync, statSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, readdirSync, statSync } from 'node:fs';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Deployer } from '../../tools/deploy.mjs';
+import { signRelease, stageSignedRelease } from '../../tools/signed-release.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const CUR = JSON.parse(readFileSync(path.join(root, 'manifest.json'), 'utf8')).version;
@@ -39,14 +40,16 @@ for (const v of ['0.1.0', CUR]) {
   await cp(path.join(root, 'release', `DRVO-Agent-Control-${v}`), path.join(work, 'release', `DRVO-Agent-Control-${v}`), { recursive: true });
 }
 writeFileSync(path.join(work, 'release/SHA256SUMS.txt'), sums.filter((l) => l.includes('DRVO-Agent-Control-0.1.0/') || l.includes(`DRVO-Agent-Control-${CUR}/`)).join('\n') + '\n');
+const publisher = path.join(work, 'publisher');
+mkdirSync(path.join(publisher, 'release'), { recursive: true });
 { // synthetic NEXT = CUR with a new version and one extra file, with proper checksum lines
-  const dir = path.join(work, 'release', `DRVO-Agent-Control-${NEXT}`);
+  const dir = path.join(publisher, 'release', `DRVO-Agent-Control-${NEXT}`);
   await cp(path.join(work, 'release', `DRVO-Agent-Control-${CUR}`), dir, { recursive: true });
   const m = JSON.parse(readFileSync(path.join(dir, 'manifest.json'), 'utf8')); m.version = NEXT;
   writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(m, null, 2) + '\n');
   writeFileSync(path.join(dir, 'src/upgrade-marker.txt'), `deployed ${NEXT}\n`);
   const walk = (d, b = d, o = []) => { for (const e of readdirSync(d)) { const p = path.join(d, e); statSync(p).isDirectory() ? walk(p, b, o) : o.push(path.relative(b, p).split(path.sep).join('/')); } return o; };
-  appendFileSync(path.join(work, 'release/SHA256SUMS.txt'), walk(dir).map((f) => `${sha(readFileSync(path.join(dir, f)))}  DRVO-Agent-Control-${NEXT}/${f}`).join('\n') + '\n');
+  appendFileSync(path.join(publisher, 'release/SHA256SUMS.txt'), walk(dir).map((f) => `${sha(readFileSync(path.join(dir, f)))}  DRVO-Agent-Control-${NEXT}/${f}`).join('\n') + '\n');
 }
 const d = new Deployer(work);
 
@@ -96,6 +99,19 @@ async function waitVersion(v, timeoutMs = 30000) {
 }
 const msg = (type, payload = {}) => page(`chrome.runtime.sendMessage(${JSON.stringify({ type, ...payload })})`, 1200);
 
+async function loadFolder(version) {
+  const result = await send('Extensions.loadUnpacked', { path: d.installed });
+  assert(result.result?.id === ID, 'explicit load preserves the extension ID');
+  await waitVersion(version);
+}
+
+async function verifiedReload(version) {
+  const before = await msg('checkUpdate');
+  assert(before?.data?.state === 'reload-required' && before.data.deployed === version, JSON.stringify(before));
+  assert(await running() === before.data.running, 'check does not unload the running extension');
+  await loadFolder(version);
+}
+
 async function t(name, fn) {
   const started = Date.now();
   try { const evidence = await fn(); results.push({ name, pass: true, ms: Date.now() - started, evidence }); console.log(`PASS  ${name}`); }
@@ -119,8 +135,22 @@ try {
     return { deploy: r, status: st.data.deployInfo };
   });
 
-  await t(`Upgrade ${CUR} → ${NEXT}: verified files, self-reload when idle, same id, data kept, live OFF, health OK`, async () => {
+  await t(`Upgrade ${CUR} → ${NEXT}: signed files, explicit same-ID load, same id, data kept, live OFF, health OK`, async () => {
+    const keys = generateKeyPairSync('ed25519');
+    const envelope = signRelease(publisher, NEXT, keys.privateKey.export({ type: 'pkcs8', format: 'pem' }));
+    const trust = keys.publicKey.export({ type: 'spki', format: 'pem' });
+    const tampered = JSON.parse(envelope);
+    tampered.payload = Buffer.from('changed').toString('base64');
+    try {
+      stageSignedRelease(work, NEXT, JSON.stringify(tampered), trust);
+      throw new Error('tampered asset was accepted');
+    } catch (error) {
+      assert(error.message === 'Untrusted DRVO release signature', error.message);
+    }
+    const received = stageSignedRelease(work, NEXT, envelope, trust);
+    assert(d.verifyRelease(NEXT).dir === received, 'signed release received');
     const r = d.deploy(NEXT);
+    await verifiedReload(NEXT);
     const t0 = Date.now();
     await waitVersion(NEXT);
     const applyMs = Date.now() - t0;
@@ -132,7 +162,7 @@ try {
     assert(marker.trim() === `deployed ${NEXT}`, 'new file served');
     const h = await msg('historyQuery', { text: 'update.', limit: 20 });
     const types = h.data.items.map((i) => `${i.type}/${i.cls}`);
-    assert(types.includes('update.applying/audit') && types.includes('update.applied/audit'), `audit ${types}`);
+    assert(types.includes('update.staged/audit') && types.includes('update.applied/audit'), `audit ${types}`);
     return { deploy: r, applyMs, health: s.health, audit: types };
   });
 
@@ -150,37 +180,29 @@ try {
     return { state: r.data.state, reason: r.data.reason };
   });
 
-  await t(`Rollback ${NEXT} → ${CUR} (deploy tool) — applied automatically, data kept`, async () => {
+  await t(`Rollback ${NEXT} → ${CUR} (deploy tool) — explicit same-ID load, data kept`, async () => {
     const r = d.rollback();
-    await waitVersion(CUR);
+    await verifiedReload(CUR);
     const s = await page(`chrome.storage.local.get(null).then((s) => ({ probe: s.deployProbe, projects: Object.values(s['orchestrator.v2']?.projects || {}).map((p) => p.name), health: s.deployHealth }))`);
     assert(s.probe === 'kept' && s.projects.includes('Deploy test [TEST]') && s.health.ok && s.health.version === CUR, JSON.stringify(s));
     return { rollback: r, health: s.health };
   });
 
-  await t(`Rollback to 0.1.0 (the currently installed working version) — applied by the running ${CUR}, 0.1.0 runs with the data`, async () => {
+  await t(`Rollback to 0.1.0 (the currently installed working version) — explicit same-ID load with existing data`, async () => {
     const r = d.deploy('0.1.0', { force: true, action: 'rollback' });
-    await waitVersion('0.1.0');
+    await verifiedReload('0.1.0');
     const s = await page(`chrome.storage.local.get(null).then((s) => ({ probe: s.deployProbe, agentsShown: document.querySelectorAll('[data-testid=agent]').length, version: document.querySelector('[data-testid=version]').textContent }))`, 2500);
     assert(s.probe === 'kept' && /0\.1\.0/.test(s.version), JSON.stringify(s));
     return { deploy: r, ui: s };
   });
 
-  await t(`Roll forward 0.1.0 → ${CUR}: 0.1.0 cannot apply updates itself (Chrome keeps its cached background script) → files are NOT half-applied; one Chrome restart (or reload) applies ${CUR}`, async () => {
+  await t(`Roll forward 0.1.0 → ${CUR}: 0.1.0 cannot apply updates itself (Chrome keeps its cached background script) → files are NOT half-applied; explicit same-ID load applies ${CUR}`, async () => {
     assert(await running() === '0.1.0', 'starts from 0.1.0');
     const r = d.deploy(CUR, { force: true });
-    await sleep(40000); // let Chrome stop the idle 0.1.0 background worker
     const still = await running();
-    assert(still === '0.1.0', `not applied automatically by 0.1.0 (running ${still})`);
-    await stopBrowser();
-    await startBrowser();
-    let v = null;
-    for (let i = 0; i < 10 && v !== CUR; i++) { await sleep(1500); v = await running(); }
-    let how = 'chrome-restart';
-    if (v !== CUR) { // test-browser fallback: re-run Chrome's Load unpacked (what the Extensions page reload does)
-      await send('Extensions.loadUnpacked', { path: d.installed }); await sleep(2000); v = await running(); how = 'reload (Load unpacked again)';
-    }
-    assert(v === CUR, `version after ${how}: ${v}`);
+    assert(still === '0.1.0', 'old version stays loaded until operator reload');
+    await loadFolder(CUR);
+    const how = 'same-ID folder load';
     const s = await page(`chrome.storage.local.get(null).then((s) => ({ probe: s.deployProbe, live: s.settings.liveEnabled, projects: Object.values(s['orchestrator.v2']?.projects || {}).map((p) => p.name) }))`);
     assert(s.probe === 'kept' && s.projects.includes('Deploy test [TEST]') && s.live === false, JSON.stringify(s));
     return { deploy: r, notAppliedBy010: still, appliedBy: how, data: s };

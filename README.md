@@ -118,3 +118,11 @@ Local mock page: `node tests/mock/server.mjs` → `http://127.0.0.1:4173/mock/c/
 - `ARCHITECTURE.md`: design, data model, workflow, persistence, rollback.
 - `AGENTS.md`: engineering rules.
 - `FINAL_ENGINEERING_GATE.md`: the Phase 01 gate (historical).
+
+## Local signed extension updates
+
+Windows receives the specific approved GitHub release tag using an authenticated GitHub CLI session with read access to this private repository. Credentials stay in the CLI credential store. Provision the publisher's Ed25519 public key in a trusted local directory through a separate trusted channel. Never trust a key from the downloaded release.
+
+On the publisher, build the release, then run `node tools/signed-release.mjs sign <version> <private-key-file> <output-dir>`. Publish `drvo-extension.signed.json` on the matching `v<version>` GitHub release after approval. Store the private key outside the repository.
+
+On Windows, run `node tools/signed-release.mjs receive <version> <trusted-public-key-file>`. The command verifies the signature, repository, tag, extension ID and release channel before staging. It leaves the installed files untouched. Deploy separately with `node tools/deploy.mjs deploy <version>` only after confirming the Chrome profile and stable path, ensuring that the extension is idle, and verifying the rollback release. Click **Reload** on the DRVO card once, reopen Workspace and verify its running version and update health. For rollback, use `node tools/deploy.mjs rollback` followed by the same Chrome Reload and checks. Do not remove the extension.

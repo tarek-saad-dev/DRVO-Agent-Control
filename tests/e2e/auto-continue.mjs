@@ -282,40 +282,33 @@ async function main() {
     return { stopReason: r.stopReason, attempts: s.swallowed };
   });
 
-  await t('ChatGPT adapter (chatgpt.com intercepted locally): Auto Continue submits the continuation automatically — global live toggle, rate limit and safeguards still apply', async () => {
+  await t('ChatGPT adapter stages every prompt for explicit approval', async () => {
     await context.route('https://chatgpt.com/**', async (route) => {
       const u = new URL(route.request().url());
       if (u.pathname === '/mock/mock.js') return route.fulfill({ contentType: 'text/javascript', body: await readFile(path.join(root, 'tests/mock/mock.js')) });
       return route.fulfill({ contentType: 'text/html', body: await readFile(path.join(root, 'tests/mock/conversation.html')) });
     });
-    const seeded = (await storage()).agents.find((x) => x.name === 'DRVO Project Test Agent');
+    const conversation = 'https://chatgpt.com/g/g-p-test/c/00000000-0000-4000-8000-000000000001';
     const live = await context.newPage();
-    await live.goto(`${seeded.conversationUrl}?ui=live&duration=1500`);
+    await live.goto(`${conversation}?ui=live&duration=1500`);
     await live.waitForSelector('.composer .ProseMirror');
+    const seeded = await register(conversation, 'DRVO Project Test Agent');
     await waitReady('DRVO Project Test Agent', 20000);
     await configure('DRVO Project Test Agent', { max: 2 });
-    assert(/Auto Continue/.test(await card('DRVO Project Test Agent').locator('[data-testid=ac-mode]').textContent()), 'auto-continue mode shown');
-    assert(!/Auto Prepare/.test(await card('DRVO Project Test Agent').locator('[data-testid=ac-mode]').textContent()), 'no approval staging for ChatGPT');
-    await msg('setSettings', { patch: { liveEnabled: false } });
+    assert(/Auto Prepare/.test(await card('DRVO Project Test Agent').locator('[data-testid=ac-mode]').textContent()));
+    await msg('setSettings', { patch: { liveEnabled: true } });
     await card('DRVO Project Test Agent').locator('[data-testid=ac-start]').click();
-    await waitRun(seeded.id, (x) => x?.waitReason === 'live-disabled');
-    assert((await mockState(live)).submitted.length === 0, 'Start waits while live sends are off');
-    await panel.check('[data-testid=live-enabled]');
-    await panel.waitForFunction(() => chrome.storage.local.get('settings').then((x) => x.settings.liveEnabled === true));
-    await waitRun(seeded.id, (x) => x?.waitReason === 'live-rate-limited', 25000, 'waiting for the live interval');
-    assert((await mockState(live)).submitted.length === 1, 'Start sent the first prompt once without a manual send');
-    await live.waitForFunction(() => (window.__mock?.submitted?.length || 0) === 2, null, { timeout: 120000 });
-    const mid = await mockState(live);
-    assert(JSON.stringify(mid.submitted) === JSON.stringify([PROMPT, PROMPT]), JSON.stringify(mid.submitted));
-    const end = await waitRun(seeded.id, (x) => x?.status === 'completed', 120000, 'completed');
-    assert(end.cycles === 2 && end.continuations === 1 && end.stopReason === 'cycle-limit', JSON.stringify(end));
-    await sleep(3000);
-    assert((await mockState(live)).submitted.length === 2, 'nothing sent after the cycle limit');
+    await waitRun(seeded.id, (x) => x?.phase === 'awaiting-approval');
+    assert((await mockState(live)).submitted.length === 0, 'Start only stages');
+    await msg('send', { agentId: seeded.id, command: PROMPT });
+    assert((await mockState(live)).submitted.length === 0, 'unconfirmed send refused');
+    await msg('send', { agentId: seeded.id, command: PROMPT, liveConfirmed: true });
+    await waitRun(seeded.id, (x) => x?.phase === 'awaiting-approval' && x.cycles === 1, 25000);
+    assert((await mockState(live)).submitted.length === 1, 'next prompt only staged');
     await msg('setSettings', { patch: { liveEnabled: false } });
-    await panel.waitForFunction(() => chrome.storage.local.get('settings').then((x) => x.settings.liveEnabled === false));
     await live.close();
     await context.unroute('https://chatgpt.com/**');
-    return { autoSends: 2, cycles: `${end.cycles}/${end.maxCycles}`, liveAfter: false };
+    return { approvedSends: 1, unattendedSends: 0, liveAfter: false };
   });
 
   await t('Browser restart: an active run is never resumed', async () => {

@@ -295,9 +295,7 @@ test('UNKNOWN during settling never completes the cycle', async () => {
 });
 
 test('capability enforcement: adapters without unattendedSubmission (prepare mode) never submit; they stage the prompt and await approval', async () => {
-  // v0.2.7: chrome-chatgpt now declares unattendedSubmission, so real ChatGPT runs in continue
-  // mode. Prepare mode remains for any adapter that does not declare it.
-  assert.equal(supports('chrome-chatgpt', 'unattendedSubmission'), true);
+  assert.equal(supports('chrome-chatgpt', 'unattendedSubmission'), false);
   const w = await started({ mode: 'prepare', agents: [{ id: 'a1', targetId: 'chatgpt' }] });
   await w.operatorSend('a1');
   await w.respond('a1');
@@ -333,7 +331,7 @@ test('prepare mode: READY conversation stages the initial prompt immediately on 
   assert.ok(w.run().staged?.prompt, 'prompt is staged for operator approval');
 });
 
-test('ChatGPT Start sends the first prompt once, waits for live enable and the interval, and completes the bounded run', async () => {
+test('Mock continue mode sends the first prompt once, waits for live enable and the interval, and completes the bounded run', async () => {
   let gate = { reason: 'live-disabled' };
   const w = await started({ agents: [{ id: 'a1', targetId: 'chatgpt' }], sendGate: async () => gate }, { enabled: true, maxCycles: 5 });
   await w.advance(10);

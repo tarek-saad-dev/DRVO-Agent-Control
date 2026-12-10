@@ -182,9 +182,7 @@ function autoContinueBox(a) {
   return el('div', { class: `ac${awaiting ? ' awaiting' : ''}`, 'data-testid': 'ac' },
     toggle,
     el('div', { class: 'muted small', 'data-testid': 'ac-mode' }, unattended
-      ? (a.targetId === 'chatgpt'
-        ? 'Auto Continue — Start sends the configured prompt when Ready, then repeats after each verified response. Live sends must be ON. The 30-second interval applies.'
-        : 'Auto Continue — sends the prompt automatically after each verified cycle (local mock adapter).')
+      ? 'Auto Continue — sends the prompt automatically after each verified cycle (local mock adapter).'
       : 'Auto Prepare — stages the prompt and waits for your approval before each send.'),
     el('label', null, 'Continuation prompt',
       el('textarea', { rows: '2', dir: 'auto', maxlength: String(AC_LIMITS.promptMax), 'data-testid': 'ac-prompt', disabled: active, onchange: (e) => setCfg({ prompt: e.target.value }) }, cfg.prompt)),
@@ -367,10 +365,12 @@ async function renderDeploy() {
     const h = d.deployHealth;
     const mode = d.deployInfo?.mode === 'stable-folder' ? 'stable installation folder' : 'release folder';
     $('deploy-info').textContent = `Installed v${d.running} from the ${mode}${d.deployInfo?.previousVersion ? ` · rollback target v${d.deployInfo.previousVersion}` : ''}${h ? ` · last update ${h.from} → ${h.version}: ${h.ok ? 'health OK' : 'health check FAILED'}` : ''}`;
-    const show = u && ['deferred', 'incomplete', 'refused'].includes(u.state);
+    const show = u && ['reload-required', 'deferred', 'incomplete', 'refused'].includes(u.state);
     $('update-banner').hidden = !show;
-    if (show) $('update-banner').textContent = u.state === 'deferred'
-      ? `DRVO ${u.deployed} is ready and will be applied automatically as soon as no send is in progress.`
+    if (show) $('update-banner').textContent = u.state === 'reload-required'
+      ? `DRVO ${u.deployed} is verified. When idle, click Reload on the DRVO card in Chrome Extensions.`
+      : u.state === 'deferred'
+      ? `DRVO ${u.deployed} is staged. Wait until no send is in progress before reloading.`
       : `Deployed files (v${u.deployed}) were not applied: ${u.reason}. The running version v${u.running} stays active.`;
   } catch { /* service worker starting */ }
 }

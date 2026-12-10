@@ -4,7 +4,7 @@
 // automatically (simulation); ChatGPT agents are operator-mediated — DRVO prepares and associates
 // each instruction with its task, the operator confirms every live send (Phase 01 engine), and
 // results / reviews are entered by the operator. ChatGPT output is never read.
-import { classifyUrl, sameConversation, LIMITS } from '../lib/policy.js';
+import { classifyUrl, sameConversation } from '../lib/policy.js';
 import { getAgents, getAgent, addAgent, removeAgent, updateAgent, replaceConversation as replaceRegistryConversation } from '../lib/registry.js';
 import { Orchestrator, ChromeStorageStore, RoutingTransport } from '../orchestrator/orchestrator.js';
 import { MockPageTransport } from '../orchestrator/mock-page-transport.js';
@@ -22,7 +22,7 @@ import { startSync, recordEngineEvent, fetchContext, recordLog, fetchQueue, fetc
 import { chromeAdapter } from '../adapters/browser-adapter.js';
 import { isReadyForNextPrompt } from '../lib/readiness.js';
 import { HINT_TYPE, createReadinessMonitor, publishReadiness } from '../lib/readiness-monitor.js';
-import { checkAndApply, inspectDeployment, chromeDeps } from '../lib/updater.js';
+import { checkReloadReadiness, inspectDeployment, chromeDeps } from '../lib/updater.js';
 import { createAutoContinue, rolloverText, ROLLOVER_REPLIES } from '../lib/auto-continue.js';
 
 chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -127,18 +127,9 @@ const AC_RUNS_KEY = 'autoContinueRuns';        // session: run state (survives w
 const autoContinue = createAutoContinue({
   getAgent,
   modeFor: (agent) => (supports(adapterForTarget(agent.targetId)?.id, 'unattendedSubmission') ? 'continue' : 'prepare'),
-  sendGate: async (agent) => {
-    if (agent.targetId !== 'chatgpt') return {};
-    if (!(await getSettings()).liveEnabled) return { reason: 'live-disabled' };
-    const waitMs = agent.lastLiveSubmitAt ? LIMITS.liveMinIntervalMs - (Date.now() - agent.lastLiveSubmitAt) : 0;
-    return waitMs > 0 ? { reason: 'live-rate-limited', waitMs } : {};
-  },
   submit: async (agentId, prompt) => {
     await storageGuard();
-    // Same engine and policy as every other send. Auto Continue is auto-approved by the
-    // adapter's unattendedSubmission capability, so the per-send confirmation is passed here;
-    // the global live toggle, rate limit, draft protection and armed Stop window still apply.
-    const r = await engine.submit(agentId, prompt, { liveConfirmed: true }, chromeAdapter);
+    const r = await engine.submit(agentId, prompt, {}, chromeAdapter);
     runUpdateCheck('after-send');
     return r;
   },
@@ -333,15 +324,14 @@ function runUpdateCheck(trigger) {
   updateCheck ||= (async () => {
     try {
       await chrome.storage.session.set({ updateCheckStarted: { trigger, at: Date.now() } });
-      const r = await checkAndApply({
-        ...chromeDeps(),
-        isIdle: isIdleForUpdate,
-        beforeReload: async (info) => {
-          await chrome.storage.local.set({ deployPending: { from: info.running, to: info.deployed, at: Date.now(), trigger } });
-          await log('update.applying', `Applying DRVO ${info.deployed} (running ${info.running}); ${info.files} files verified; Chrome reloads the extension in place`, { audit: true });
-          await new Promise((res) => setTimeout(res, 300)); // let the history sink persist the audit record
-        },
-      });
+      const r = await checkReloadReadiness({ ...chromeDeps(), isIdle: isIdleForUpdate });
+      if (r.state === 'reload-required') {
+        const { deployPending } = await chrome.storage.local.get('deployPending');
+        if (deployPending?.to !== r.deployed) {
+          await chrome.storage.local.set({ deployPending: { from: r.running, to: r.deployed, at: Date.now() } });
+          await log('update.staged', 'Update verified. Reload DRVO from the Chrome Extensions page when idle.', { audit: true });
+        }
+      }
       await chrome.storage.session.set({ updateState: { ...r, checkedAt: Date.now(), trigger } });
       if (['incomplete', 'refused', 'error'].includes(r.state)) await log('update.not-applied', `Deployed files not applied: ${r.reason}`, { level: 'warn' });
       return r;
@@ -354,19 +344,19 @@ function runUpdateCheck(trigger) {
   return updateCheck;
 }
 
-/** After a self-update: confirm the new version runs with its data (health record, audit). */
+/** After an operator reload: confirm the new version runs with its data (health record, audit). */
 async function recordDeployHealth() {
   const { deployPending } = await chrome.storage.local.get('deployPending');
   const running = chrome.runtime.getManifest().version;
   const deps = chromeDeps();
-  const insp = await inspectDeployment(deps);
+  const insp = await inspectDeployment({ ...deps, verifyCurrent: !!deployPending });
   const deployRec = await deps.read('deploy.json').then((b) => (b ? JSON.parse(new TextDecoder().decode(b)) : null)).catch(() => null);
   await chrome.storage.session.set({ deployInfo: { running, mode: deployRec ? 'stable-folder' : 'release-folder', deployedAt: deployRec?.deployedAt || null, previousVersion: deployRec?.previousVersion || null } });
   if (!deployPending) return;
   const { agents } = await chrome.storage.local.get('agents');
   const checks = {
     versionMatches: running === deployPending.to,
-    filesCurrent: insp.state === 'current',
+    filesCurrent: insp.state === 'current' && !!insp.files,
     storageReadable: agents === undefined || Array.isArray(agents),
     engineRestored: !!orch,
   };

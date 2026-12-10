@@ -1,5 +1,5 @@
 // Command Engine — one-shot, single submission per command. No retries, no loops.
-import { ERRORS, checkSubmissionPolicy, isLiveTarget, classifyUrl, LIMITS } from './policy.js';
+import { ERRORS, checkSubmissionPolicy, isLiveTarget, classifyUrl } from './policy.js';
 import { resolveBinding, connectionFromCode } from './binding.js';
 import { getAgent, updateAgent, replaceConversation } from './registry.js';
 import { getSettings, setInflight } from './store.js';
@@ -7,7 +7,6 @@ import { log } from './logger.js';
 import { pageAgent, SELECTORS } from '../adapters/page-agent.js';
 import { AdapterError } from '../adapters/browser-adapter.js';
 
-const LIVE_GAP_MS = LIMITS.liveMinIntervalMs;
 
 let recorder = null;
 /** Register a recorder for completed sends / rollovers (local storage sync). Errors never affect sending. */
@@ -177,6 +176,7 @@ export async function rollover(agentId, { buildText, maxReplies = 5, settleTimeo
   await ready;
   const snapshot = await getAgent(agentId);
   if (!snapshot) return result('failed', 'agent-not-found');
+  if (snapshot.targetId !== 'mock') return result('failed', 'rollover-manual-required');
   for (const [id, x] of active) {
     if (id === agentId || x.conversationUrl === snapshot.conversationUrl) return result('rejected', 'busy');
   }
@@ -188,8 +188,7 @@ export async function rollover(agentId, { buildText, maxReplies = 5, settleTimeo
     const agent = await getAgent(agentId);
     if (!agent) throw new Halt('agent-not-found');
     if (agent.review) throw new Halt('needs-review');
-    const settings = await getSettings();
-    if (isLiveTarget(agent.targetId) && !settings.liveEnabled) throw new Halt('live-disabled');
+    if (agent.targetId !== 'mock') throw new Halt('rollover-manual-required');
     const tab = await bind(agent, adapter);
     if (!(await adapter.hasPermission(tab.url))) throw new Halt('permission-denied');
     const oldPath = new URL(agent.conversationUrl).pathname;
@@ -201,11 +200,6 @@ export async function rollover(agentId, { buildText, maxReplies = 5, settleTimeo
     await log('rollover.collected', `Conversation is full. Copied the last ${got.replies.length} replies and pressed "Start new chat".`, { agentId });
     if (r.abort) throw new Halt('stopped');
 
-    // The 30-second live interval still applies to the first message of the new chat.
-    const fresh = await getAgent(agentId);
-    const waitMs = fresh?.lastLiveSubmitAt ? LIVE_GAP_MS - (Date.now() - fresh.lastLiveSubmitAt) : 0;
-    if (waitMs > 0) await abortableSleep(r, waitMs);
-    if (r.abort) throw new Halt('stopped');
     // Let the tab settle if "Start new chat" triggered a full page load.
     for (const until = Date.now() + settleTimeoutMs; Date.now() < until;) {
       const t = await adapter.getTab(tab.id);
@@ -213,11 +207,8 @@ export async function rollover(agentId, { buildText, maxReplies = 5, settleTimeo
       if (t.status !== 'loading') break;
       await new Promise((res) => setTimeout(res, 300));
     }
-    if (isLiveTarget(agent.targetId) && !(await getSettings()).liveEnabled) throw new Halt('live-disabled');
-
     const command = buildText(got.replies, agent);
     await setInflight(agentId, { at: Date.now(), conversationUrl: agent.conversationUrl, rollover: true });
-    if (isLiveTarget(agent.targetId)) await updateAgent(agentId, { lastLiveSubmitAt: Date.now() });
     if (r.abort) throw new Halt('stopped');
     r.phase = 'submitting';
     publishRuntime();
@@ -230,7 +221,7 @@ export async function rollover(agentId, { buildText, maxReplies = 5, settleTimeo
       const t = await adapter.getTab(tab.id);
       const url = new URL(out.evidence.newPath, t?.url || agent.conversationUrl).href;
       const moved = await replaceConversation(agentId, { url, tabId: tab.id, reason: 'conversation-limit' });
-      await updateAgent(agentId, { lastLiveSubmitAt: Date.now(), lastAction: { type: 'submitted', at: Date.now(), detail: 'rollover' } });
+      await updateAgent(agentId, { lastAction: { type: 'submitted', at: Date.now(), detail: 'rollover' } });
       record({ kind: 'rollover-sent', agentId, conversationId: moved.conversationId, conversationUrl: moved.conversationUrl, oldConversationId: agent.conversationId, command, prompt: carriedDraft, at: Date.now() });
       await log('rollover.completed', `New conversation started with the last ${got.replies.length} replies: ${moved.conversationUrl}`, { agentId, audit: true });
       return { ...result('verified', null, out.evidence), conversationUrl: moved.conversationUrl, conversationId: moved.conversationId, tabId: tab.id };

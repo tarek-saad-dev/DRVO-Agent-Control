@@ -13,8 +13,8 @@ const engine = await import('../../src/lib/engine.js');
 const { addAgent, getAgent, updateAgent } = await import('../../src/lib/registry.js');
 const { patchSettings } = await import('../../src/lib/store.js');
 
-const OLD = 'https://chatgpt.com/g/g-p-x-hawai/c/6b172aec-d46c-83ea-832e-c1639c0bb538';
-const NEW_PATH = '/g/g-p-x-hawai/c/6b200000-0000-83ea-0000-000000000001';
+const OLD = 'http://localhost:4173/mock/c/old';
+const NEW_PATH = '/mock/c/new';
 
 function fakeTab({ collect, send }) {
   const calls = [];
@@ -27,17 +27,17 @@ function fakeTab({ collect, send }) {
       hasPermission: async () => true,
       runInTab: async (tabId, fn, [mode, cfg]) => {
         calls.push({ mode, cfg });
-        if (mode === 'rollover-collect') { const r = collect(cfg); if (r.clicked) url = 'https://chatgpt.com/g/g-p-x-hawai/project'; return r; }
-        if (mode === 'rollover-send') { const r = send(cfg); if (r.evidence?.newPath) url = 'https://chatgpt.com' + r.evidence.newPath; return r; }
+        if (mode === 'rollover-collect') { const r = collect(cfg); if (r.clicked) url = 'http://localhost:4173/mock'; return r; }
+        if (mode === 'rollover-send') { const r = send(cfg); if (r.evidence?.newPath) url = 'http://localhost:4173' + r.evidence.newPath; return r; }
         throw new Error('unexpected mode ' + mode);
       },
     },
   };
 }
 
-async function freshAgent() {
+async function freshAgent(url = OLD) {
   mem.local = {}; mem.session = {};
-  const a = await addAgent({ name: 'referal code', project: 'p', environment: 'Production', url: OLD, tabId: 7 });
+  const a = await addAgent({ name: 'referal code', project: 'p', environment: 'Production', url, tabId: 7 });
   await updateAgent(a.id, { connection: 'connected' });
   return a.id;
 }
@@ -56,21 +56,21 @@ test('rollover: copies replies, sends once in the new chat, binds the same agent
   assert.equal(t.calls[1].cfg.command, 'HANDOVER:r1|r2');
   assert.equal(t.calls[1].cfg.oldPath, new URL(OLD).pathname);
   const a = await getAgent(id);
-  assert.equal(a.conversationUrl, 'https://chatgpt.com' + NEW_PATH);
+  assert.equal(a.conversationUrl, 'http://localhost:4173' + NEW_PATH);
   assert.equal(a.tabId, 7);
   assert.equal(a.previousConversations.at(-1).conversationUrl, OLD);
   assert.equal(a.previousConversations.at(-1).reason, 'conversation-limit');
-  assert.ok(a.lastLiveSubmitAt > 0);
+  assert.equal(a.lastAction.detail, 'rollover');
   assert.ok(mem.local.log.some((e) => e.event === 'rollover.completed' && e.msg.includes(NEW_PATH)));
   assert.deepEqual(mem.local.inflight?.[id] ?? null, null, 'in-flight marker cleared');
 });
 
-test('rollover: live sends off → nothing is touched', async () => {
-  const id = await freshAgent();
-  await patchSettings({ liveEnabled: false });
+test('rollover: enabled live sends cannot authorize reading or sending on ChatGPT', async () => {
+  const id = await freshAgent('https://chatgpt.com/c/12345678');
+  await patchSettings({ liveEnabled: true });
   const t = fakeTab({ collect: () => assert.fail('no script'), send: () => assert.fail('no send') });
   const r = await engine.rollover(id, { buildText: build }, t.adapter);
-  assert.deepEqual([r.status, r.code, t.calls.length], ['failed', 'live-disabled', 0]);
+  assert.deepEqual([r.status, r.code, t.calls.length], ['failed', 'rollover-manual-required', 0]);
 });
 
 test('rollover: no "Start new chat" button → failed, nothing sent, agent unchanged', async () => {

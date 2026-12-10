@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { Deployer, extensionIdFromKey } from '../../tools/deploy.mjs';
-import { inspectDeployment, checkAndApply } from '../../src/lib/updater.js';
+import { inspectDeployment, checkReloadReadiness } from '../../src/lib/updater.js';
 
 const KEY = JSON.parse(readFileSync(new URL('../../manifest.json', import.meta.url))).key;
 const sha = (b) => createHash('sha256').update(b).digest('hex');
@@ -140,30 +140,27 @@ function deployed(version, files) {
   return { ...all, 'deploy.json': JSON.stringify(rec) };
 }
 
-test('update check: current / ready / deferred while busy / applies when idle', async () => {
+test('update check: current / ready / deferred while busy / asks for a reload when idle', async () => {
   const disk = deployed('0.2.2', { 'src/a.js': 'a' });
   assert.equal((await inspectDeployment({ running: '0.2.2', extensionId: 'eon', read: fakeDisk(disk) })).state, 'current');
   const ready = await inspectDeployment({ running: '0.2.1', extensionId: 'eon', read: fakeDisk(disk) });
   assert.deepEqual([ready.state, ready.deployed, ready.files], ['ready', '0.2.2', 2]);
-  let reloads = 0;
-  const busy = await checkAndApply({ running: '0.2.1', extensionId: 'eon', read: fakeDisk(disk), isIdle: async () => false, reload: () => reloads++ });
+  const busy = await checkReloadReadiness({ running: '0.2.1', extensionId: 'eon', read: fakeDisk(disk), isIdle: async () => false });
   assert.equal(busy.state, 'deferred');
-  assert.equal(reloads, 0, 'never reloads during a send');
-  const go = await checkAndApply({ running: '0.2.1', extensionId: 'eon', read: fakeDisk(disk), isIdle: async () => true, reload: () => reloads++ });
-  assert.equal(go.state, 'applying');
-  assert.equal(reloads, 1);
+  const go = await checkReloadReadiness({ running: '0.2.1', extensionId: 'eon', read: fakeDisk(disk), isIdle: async () => true });
+  assert.equal(go.state, 'reload-required');
 });
 
 test('update check never applies partial, tampered or foreign deployments', async () => {
-  let reloads = 0;
-  const run = (files, running = '0.2.1') => checkAndApply({ running, extensionId: 'eon', read: fakeDisk(files), isIdle: async () => true, reload: () => reloads++ });
+  const run = (files, running = '0.2.1') => checkReloadReadiness({ running, extensionId: 'eon', read: fakeDisk(files), isIdle: async () => true });
   const good = deployed('0.2.2', { 'src/a.js': 'a' });
-  assert.match((await run({ ...good, 'src/a.js': 'tampered' })).reason, /checksum mismatch src\/a.js/);
+  const tampered = { ...good, 'src/a.js': 'tampered' };
+  assert.match((await run(tampered)).reason, /checksum mismatch src\/a.js/);
+  assert.equal((await inspectDeployment({ running: '0.2.2', extensionId: 'eon', read: fakeDisk(tampered), verifyCurrent: true })).state, 'incomplete');
   const { 'src/a.js': _, ...missing } = good;
   assert.match((await run(missing)).reason, /missing file src\/a.js/);
   assert.match((await run({ ...good, 'deploy.json': JSON.stringify({ ...JSON.parse(good['deploy.json']), version: '0.2.3' }) })).reason, /does not match manifest/);
   const { 'deploy.json': __, ...norecord } = good;
   assert.match((await run(norecord)).reason, /no deployment record/);
   assert.equal((await run({ ...good, 'deploy.json': JSON.stringify({ ...JSON.parse(good['deploy.json']), extensionId: 'other' }) })).state, 'refused');
-  assert.equal(reloads, 0);
 });

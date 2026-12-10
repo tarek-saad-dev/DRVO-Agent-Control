@@ -1,5 +1,14 @@
 # DRVO implementation status
 
+## Final local P0 handoff — v0.3.6 candidate
+
+- ChatGPT Auto Continue stages the initial and subsequent prompts. The worker supplies no confirmation to automated submits, and live policy requires explicit boolean confirmation. Live rollover returns before browser inspection, navigation or sending. The operator opens and rebinds any replacement conversation. Mock automation remains available. Unit checks 133/133 and isolated Auto Continue browser scenarios 10/10 passed, including an intercepted ChatGPT Project where one explicitly confirmed send succeeded and the next prompt stayed staged.
+- Real Chrome test conversation: the v0.3.5 composer selection reported cleaned lengths 0 → 13 → 0 for empty, disposable draft and restored empty. No message was sent. The signed-in Chrome inventory confirmed the DRVO extension ID `eonbilgoipcmbfneflamndjcbifckpmc`. Chrome policy blocked inspecting the protected Workspace page. Version, loaded filesystem path, installed diagnostic log and live pairing remain unverified.
+- Stable updater: self-reload left the old extension document without a usable runtime before a new running version could be verified. The candidate uses the operator's supported Chrome Reload action. It checks the staged manifest and hashes first and verifies the loaded version and hashes after reload. In isolated Chrome the explicit same-ID folder-load path passed all six deployment scenarios, including partial-deployment refusal, upgrade and rollback with existing Chrome storage. The active installation was not changed.
+- Private delivery stages only an explicitly selected GitHub tag. Ed25519 verification binds the files to this repository, tag and extension identity. The isolated delivery test accepted a correctly signed asset and rejected a tampered payload. Production delivery still needs the trusted publisher key and a signed, approved private release. The local GitHub CLI currently has no authenticated session.
+- Local backend `/health` returned OK, version 0.3.3, schema 6. The 0.3.6 extension keeps the existing local API contract. Authenticated compatibility and data/pairing preservation must be checked on the signed-in profile after the stable-path migration.
+- Next: record the installed version and loaded path from the DRVO card in Chrome Extensions. Provision the verification key and authenticated private-release access, then receive the approved asset on Windows. Verify baseline agents, bindings, settings and pairing before same-ID migration, and compare them after activation. Keep the previous folder and release for rollback.
+
 ## Centralization handoff — 2026-12-11
 
 - **Repository.** Existing private GitHub repository `tarek-saad-dev/DRVO-Agent-Control`, default branch `main`. GitHub connector confirmed private visibility. Do not publish a public mirror. Preserve reachable Git history.

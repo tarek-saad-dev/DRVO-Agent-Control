@@ -54,6 +54,7 @@ test('policy: live ChatGPT requires enable + per-send confirmation + rate limit'
   assert.equal(checkSubmissionPolicy({ agent: liveAgent, command: 'hi', settings: S, liveConfirmed: true, now }), 'live-disabled');
   const on = { ...S, liveEnabled: true };
   assert.equal(checkSubmissionPolicy({ agent: liveAgent, command: 'hi', settings: on, liveConfirmed: false, now }), 'live-not-confirmed');
+  assert.equal(checkSubmissionPolicy({ agent: liveAgent, command: 'hi', settings: on, liveConfirmed: 'true', now }), 'live-not-confirmed');
   assert.equal(checkSubmissionPolicy({ agent: liveAgent, command: 'hi', settings: on, liveConfirmed: true, now }), null);
   assert.equal(checkSubmissionPolicy({ agent: { ...liveAgent, lastLiveSubmitAt: now - 5000 }, command: 'hi', settings: on, liveConfirmed: true, now }), 'live-rate-limited');
   assert.equal(checkSubmissionPolicy({ agent: { ...liveAgent, lastLiveSubmitAt: now - 31_000 }, command: 'hi', settings: on, liveConfirmed: true, now }), null);

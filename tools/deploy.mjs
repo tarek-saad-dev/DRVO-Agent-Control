@@ -22,7 +22,7 @@
 // extension key (same id → same storage), its channel is 'release', and it requests no new permissions
 // (unless --accept-permission-change). Files are written via temp + rename; deploy.json and then
 // manifest.json are written LAST, so DRVO (src/lib/updater.js) never applies a partial deployment.
-// DRVO verifies all checksums again and reloads itself when idle (chrome.runtime.reload).
+// DRVO verifies all checksums again and reports when the operator can reload.
 
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, renameSync, copyFileSync, appendFileSync, rmSync } from 'node:fs';
@@ -169,10 +169,7 @@ export class Deployer {
       const check = this.verifyInstalled();
       if (!check.ok) throw new Error(`post-deploy verification failed: ${check.problems.join('; ')}`);
       appendFileSync(path.join(this.releaseDir, 'DEPLOYMENTS.jsonl'), JSON.stringify({ at: record.deployedAt, action: opts.action || 'deploy', from: record.previousVersion, to: version, files: Object.keys(rel.files).length, stale: stale.length }) + '\n');
-      const selfUpdating = (v) => v && cmpVer(v, '0.2.1') >= 0; // versions with src/lib/updater.js
-      const running = prev?.version || record.previousVersion;
-      const needsReload = !!prev && !selfUpdating(prev.version);
-      return { version, from: record.previousVersion, files: Object.keys(rel.files).length, stale: stale.length, extensionId: record.extensionId, applies: needsReload ? 'manual: the installed version cannot update itself — restart Chrome or click reload for DRVO in chrome://extensions' : prev ? 'automatic: DRVO verifies the files and reloads itself when idle' : 'first install: Load unpacked once', running };
+      return { version, from: record.previousVersion, files: Object.keys(rel.files).length, stale: stale.length, extensionId: record.extensionId, applies: prev ? 'manual: when idle, click Reload on DRVO in chrome://extensions' : 'first install: Load unpacked once', previouslyDeployed: prev?.version || null };
     } finally {
       release();
     }
@@ -278,7 +275,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       if (!arg) throw new Error('usage: deploy <version>');
       const r = d.deploy(arg, { acceptPermissionChange: opt('--accept-permission-change'), force: opt('--force'), previousVersion: val('--previous') });
       out(r);
-      console.log(`\nInstalled ${r.version} into ${d.installed}${r.from ? ` (was ${r.from})` : ''}. How it takes effect: ${r.applies}.${r.from ? ' Rollback: node tools/deploy.mjs rollback' : '\nOne-time step: chrome://extensions → Load unpacked → select that folder (same extension id: existing DRVO data is kept). Later deployments need no clicks.'}`);
+      console.log(`\nInstalled ${r.version} into ${d.installed}${r.from ? ` (was ${r.from})` : ''}. How it takes effect: ${r.applies}.${r.from ? ' Rollback: node tools/deploy.mjs rollback' : '\nOne-time step: chrome://extensions → Load unpacked → select that folder (same extension id: existing DRVO data is kept). Later deployments require one Reload.'}`);
     } else if (cmd === 'rollback') { const r = d.rollback({ acceptPermissionChange: opt('--accept-permission-change') }); out(r); }
     else if (cmd === 'retention') out(opt('--apply') ? d.applyRetention() : d.retentionPlan());
     else { console.log('usage: deploy.mjs status|verify|deploy <version>|rollback|retention [--apply] [--root <repo>]'); process.exitCode = 2; }

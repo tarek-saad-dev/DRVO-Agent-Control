@@ -51,7 +51,7 @@ export const ADAPTERS = Object.freeze({
       agentCommunication: cap('limited', 'per-send', 'Requests/answers are routed by DRVO, delivered as prepared instructions and recorded by the operator.'),
       contextHandover: cap('limited', 'per-send', 'DRVO generates the complete handover; the operator opens the new conversation and confirms the send. Auto Continue: when the conversation is full, DRVO copies its last 5 replies into a new chat ("Start new chat") and follows it — the only time ChatGPT replies are read.'),
       paidExecution: cap('no', 'none', 'Uses your existing ChatGPT subscription in Chrome; no API billing.'),
-      unattendedSubmission: cap('yes', 'none', 'Auto Continue submits the continuation prompt itself after each verified cycle — no per-send click. The global live toggle, 30 s rate limit, draft protection and every other safeguard still apply.'),
+      unattendedSubmission: cap('no', 'per-send', 'ChatGPT continuations are prepared for explicit operator approval.'),
     },
   },
   'mock-page': {

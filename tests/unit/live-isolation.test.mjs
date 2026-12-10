@@ -80,10 +80,8 @@ test('static scan: engine.submit has exactly four call sites, all guarded', () =
   // the orchestrator has no route to the ChatGPT adapter
   assert.match(sw, /const routes = \{ 'mock-virtual': sim \};/);
   assert.doesNotMatch(sw, /'chrome-chatgpt':/);
-  // 4) Auto Continue (v0.2.7): the continuation submit is auto-approved (liveConfirmed) — reachable
-  //    only in 'continue' mode, which requires the adapter's unattendedSubmission capability; the
-  //    global live toggle, 30 s rate limit and every other policy check still apply.
-  assert.match(sw, /engine\.submit\(agentId, prompt, \{ liveConfirmed: true \}, chromeAdapter\)/);
+  // Auto Continue cannot supply live confirmation.
+  assert.match(sw, /engine\.submit\(agentId, prompt, \{\}, chromeAdapter\)/);
   assert.match(sw, /modeFor: \(agent\) => \(supports\(adapterForTarget\(agent\.targetId\)\?\.id, 'unattendedSubmission'\) \? 'continue' : 'prepare'\)/);
 });
 

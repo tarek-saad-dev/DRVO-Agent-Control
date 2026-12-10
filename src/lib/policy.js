@@ -2,7 +2,7 @@
 import { adapterForTarget, supports } from '../adapters/capabilities.js';
 import { CHANNEL } from '../build-info.js';
 
-export const APP = { name: 'DRVO Agent Control', version: '0.3.5' };
+export const APP = { name: 'DRVO Agent Control', version: '0.3.6' };
 
 // Submission targets the controller is allowed to drive.
 // `live: true` means a real third-party service: stricter rules apply.
@@ -94,7 +94,7 @@ export function checkSubmissionPolicy({ agent, command, settings, liveConfirmed,
   if (agent.review) return 'needs-review';
   if (isLiveTarget(agent.targetId)) {
     if (!settings.liveEnabled) return 'live-disabled';
-    if (!liveConfirmed) return 'live-not-confirmed';
+    if (liveConfirmed !== true) return 'live-not-confirmed';
     if (agent.lastLiveSubmitAt && now - agent.lastLiveSubmitAt < LIMITS.liveMinIntervalMs) return 'live-rate-limited';
   }
   return null;
@@ -107,6 +107,7 @@ export const ERRORS = {
   'needs-review': 'Previous submission outcome is unknown. Check the conversation and acknowledge before sending again.',
   'live-disabled': 'Live ChatGPT submissions are disabled. Enable them in Settings first.',
   'live-not-confirmed': 'Tick “Confirm this single live submission” before sending to a real ChatGPT conversation.',
+  'rollover-manual-required': 'Open the replacement ChatGPT conversation yourself, then rebind the agent and approve any new message.',
   'live-rate-limited': 'Live submissions are limited to one per agent every 30 seconds.',
   'busy': 'A command is already in progress for this agent or conversation. Duplicate rejected.',
   'agent-not-found': 'Agent not found.',
