@@ -20,7 +20,9 @@ import { Deployer } from '../../tools/deploy.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const CUR = JSON.parse(readFileSync(path.join(root, 'manifest.json'), 'utf8')).version;
-const NEXT = '0.2.99';
+const [major, minor, patch] = CUR.split('.').map(Number);
+const NEXT = [major, minor, patch + 1].join('.');
+const PARTIAL = [major, minor, patch + 2].join('.');
 const evidenceDir = path.join(root, 'docs/evidence/deploy');
 await mkdir(evidenceDir, { recursive: true });
 const results = [];
@@ -127,7 +129,7 @@ try {
     assert(s.live === false, 'live submissions switched off by the update');
     assert(s.health?.ok === true && s.health.from === CUR && s.health.version === NEXT, `health ${JSON.stringify(s.health)}`);
     const marker = await page(`fetch('/src/upgrade-marker.txt').then((r) => r.text())`);
-    assert(/deployed 0\.2\.99/.test(marker), 'new file served');
+    assert(marker.trim() === `deployed ${NEXT}`, 'new file served');
     const h = await msg('historyQuery', { text: 'update.', limit: 20 });
     const types = h.data.items.map((i) => `${i.type}/${i.cls}`);
     assert(types.includes('update.applying/audit') && types.includes('update.applied/audit'), `audit ${types}`);
@@ -137,7 +139,7 @@ try {
   await t('Partial deployment (manifest changed without a matching record) is never applied', async () => {
     const mp = path.join(d.installed, 'manifest.json');
     const orig = readFileSync(mp);
-    const m = JSON.parse(orig); m.version = '0.2.98';
+    const m = JSON.parse(orig); m.version = PARTIAL;
     writeFileSync(mp, JSON.stringify(m));
     const r = await msg('checkUpdate');
     assert(r.ok && r.data.state === 'incomplete' && /does not match/.test(r.data.reason), `refused: ${JSON.stringify(r.data)}`);
