@@ -1,0 +1,417 @@
+// One-shot page script injected with chrome.scripting.executeScript.
+// It must be fully self-contained (Chrome serializes the function source).
+//
+// What it reads: whether the composer exists/is empty/is enabled, whether the
+// send button is available, user-message counts and opaque DOM identities, location.pathname,
+// and short status/alert banners (for limit detection).
+// What it never reads: message text - with ONE exception, mode 'rollover-collect': only when the
+// conversation shows its maximum-length notice, it copies the last few assistant replies so Auto
+// Continue can hand them to the replacement chat (operator decision, v0.2.9).
+
+// Verified against live chatgpt.com on 2026-12-09 (composer = ProseMirror div with role=textbox,
+// send = button[type=submit][aria-label="Send"] that only appears once text is present,
+// user turns = [data-conversation-role="user"] inside virtualized [data-turn-key] turns).
+// Older markers are kept as fallbacks.
+export const SELECTORS = {
+  composer: [
+    '#prompt-textarea',
+    'div.ProseMirror[contenteditable="true"][role="textbox"]',
+    'div[contenteditable="true"].ProseMirror',
+    'textarea[name="prompt-textarea"]',
+  ],
+  composerExclude: '[data-testid="chatgpt-writing-block"]',
+  // Buttons are only accepted if they sit in the same composer container as the input.
+  sendButton: [
+    'button[data-testid="send-button"]',
+    'button#composer-submit-button',
+    'button[aria-label="Send prompt"]',
+    'button[type="submit"][aria-label="Send"]',
+    'button[aria-label="Send"]',
+  ],
+  stopButton: [
+    'button[data-testid="stop-button"]',
+    'button[aria-label="Stop streaming"]',
+    'button[aria-label="Stop generating"]',
+    'button[aria-label="Stop generating response"]',
+    'button[aria-label="Stop"]',
+  ],
+  idleControl: ['button[aria-label="Start Voice"]'],
+  draftAttachment: [
+    '[data-testid="attachment"], [data-testid="attachment-preview"], [data-testid="file-attachment"]',
+    'button[data-testid^="remove-attachment"], button[data-testid^="remove-file"]',
+    'button[aria-label^="Remove attachment" i], button[aria-label^="Remove file" i]',
+  ],
+  // Counted per selector; the maximum is used, so either old or new markup works.
+  userTurn: ['[data-message-author-role="user"]', '[data-conversation-role="user"]', '[data-user-message-bubble="true"]'],
+  messageAny: '[data-message-author-role], [data-conversation-role], [data-turn-key], [data-virtualized-turn]',
+  signedOut: ['[data-testid="login-button"]', 'a[href*="/auth/login"]', 'button[data-testid="welcome-login-button"]'],
+  // role=status is excluded: screen-reader live regions may mirror assistant output.
+  banners: '[role="alert"], [data-testid*="limit"]',
+  usageLimit: 'usage cap|usage limit|you.ve (?:hit|reached) (?:your|the) .*limit|limit (?:for|resets)',
+  conversationLimit: 'maximum (?:conversation )?length|conversation (?:is )?too long|reached the (?:maximum )?length',
+  assistantTurn: '[data-message-author-role="assistant"], [data-conversation-role="assistant"]',
+  // Sidebar only. Live ChatGPT renders the maximum-length notice itself as <aside role="alert">.
+  sidebar: 'nav, [role="navigation"], aside:not([role="alert"])',
+  newChatButton: '^start (?:a )?new chat$',
+  composerScopeLevels: 10, // live ChatGPT: send button is 5 levels up, composer root is a <fieldset> at 8
+};
+
+/**
+ * @param {'probe'|'submit'|'readiness'} mode
+ * @param {{ expectedPath:string, command?:string, selectors:object, verifyTimeoutMs?:number }} cfg
+ * @returns {Promise<{status:string, code?:string, clicked:boolean, evidence?:object}>}
+ */
+export async function pageAgent(mode, cfg) {
+  const S = cfg.selectors;
+  const visible = (el) => !!el && !el.closest('[hidden], [inert], [aria-hidden="true"]') &&
+    el.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true });
+  const pick = (list, accept = () => true) => {
+    for (const sel of list) {
+      for (const el of document.querySelectorAll(sel)) if (visible(el) && accept(el)) return el;
+    }
+    return null;
+  };
+  const pickComposer = () => pick(S.composer, (el) => !el.closest(S.composerExclude));
+  const isTextarea = (el) => el && el.tagName === 'TEXTAREA';
+  const ZWSP = String.fromCharCode(0x200b); // kept out of the source text so it stays plain ASCII
+  const composerText = (el) => (isTextarea(el) ? el.value : el.innerText || '').split(ZWSP).join('').trim();
+  const draftTextLength = (el) => {
+    const count = (value) => value.replace(/[\s\p{Default_Ignorable_Code_Point}]/gu, '').length;
+    if (isTextarea(el)) return count(el.value);
+    // CSS placeholders have no text node. Only skip explicitly marked UI placeholders.
+    const placeholder = '[data-testid="composer-placeholder"], [data-placeholder][contenteditable="false"], [data-placeholder][aria-hidden="true"]';
+    if (!el.querySelector(placeholder)) return count(composerText(el));
+    let length = 0;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.parentElement.closest(placeholder)) length += count(node.nodeValue);
+    }
+    return length;
+  };
+  const hasDraftText = (el) => draftTextLength(el) > 0;
+  const composerDisabled = (el) =>
+    isTextarea(el) ? el.disabled || el.readOnly : el.getAttribute('contenteditable') !== 'true' || el.getAttribute('aria-disabled') === 'true';
+  const sendEnabled = (b) => !!b && !b.matches(':disabled') && b.getAttribute('aria-disabled') !== 'true';
+  const userTurns = () => Math.max(0, ...S.userTurn.map((sel) => document.querySelectorAll(sel).length));
+  // Identity of each user turn: data-message-id (older markup) or data-turn-key (current, virtualized
+  // markup, where older turns are unmounted as new ones mount, so the turn count alone can stay flat).
+  const userTurnIds = () => [...document.querySelectorAll(S.userTurn.join(','))]
+    .map((el) => el.closest('[data-message-id]')?.getAttribute('data-message-id') ||
+      el.closest('[data-turn-key]')?.getAttribute('data-turn-key'))
+    .filter(Boolean);
+  // True if el sits inside the composer container: climb from the composer at most N levels,
+  // never past a <form>/<fieldset>, and never into anything that holds main/body or chat messages.
+  const nearComposer = (el, composer) => {
+    let a = composer;
+    for (let i = 0; a && i <= S.composerScopeLevels; i++, a = a.parentElement) {
+      if (['BODY', 'MAIN', 'HTML'].includes(a.tagName) || a.querySelector(S.messageAny)) return false;
+      if (a.contains(el)) return true;
+      if (a.tagName === 'FORM' || a.tagName === 'FIELDSET') return false;
+    }
+    return false;
+  };
+  const pickNear = (list, composer) => {
+    if (!composer) return null;
+    for (const sel of list) for (const el of document.querySelectorAll(sel)) if (visible(el) && nearComposer(el, composer)) return el;
+    return null;
+  };
+  const draftAttachmentCount = (composer) => Math.max(
+    [...document.querySelectorAll(S.draftAttachment.join(','))].filter((el) => visible(el) && nearComposer(el, composer)).length,
+    [...document.querySelectorAll('input[type="file"]')].reduce((n, el) => n + (nearComposer(el, composer) ? el.files?.length || 0 : 0), 0),
+  );
+  const hasDraftAttachment = (composer) => draftAttachmentCount(composer) > 0;
+  const draftEvidence = (composer, detector, reason) => ({
+    textbox: S.composer.find((selector) => composer.matches(selector)) || 'unknown',
+    cleanedTextLength: draftTextLength(composer), attachmentCount: draftAttachmentCount(composer), detector, reason,
+  });
+  const pathNow = () => location.pathname.replace(/\/+$/, '');
+  const states = {
+    'wrong-page': 'CONVERSATION_MISMATCH',
+    'input-unavailable': 'COMPOSER_NOT_FOUND',
+    'draft-present': 'EXISTING_DRAFT',
+    'response-in-progress': 'RESPONSE_IN_PROGRESS',
+    'submit-unavailable': 'SEND_UNAVAILABLE',
+  };
+  const fail = (code, clicked = false, evidence) => ({
+    status: 'failed', code, clicked, evidence: { state: states[code], ...evidence },
+  });
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // Wait (event-driven, bounded) for predicate to become true.
+  const waitFor = (pred, timeoutMs) =>
+    new Promise((resolve) => {
+      if (pred()) return resolve(true);
+      const obs = new MutationObserver(() => { if (pred()) { cleanup(); resolve(true); } });
+      const timer = setTimeout(() => { cleanup(); resolve(pred()); }, timeoutMs);
+      function cleanup() { obs.disconnect(); clearTimeout(timer); }
+      obs.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+    });
+
+  // Message CONTENT only (a user bubble or the reply body after its "ChatGPT said:" heading) - not the
+  // turn wrappers: live ChatGPT renders the maximum-length notice inside the last [data-turn-key] turn.
+  const inMessageContent = (el) => {
+    for (let a = el; a && a !== document.body; a = a.parentElement) {
+      if (a.matches('[data-user-message-bubble], [data-message-author-role], [data-conversation-role], .markdown')) return true;
+      if (a.previousElementSibling?.matches('[data-conversation-role="assistant"], [data-conversation-role="user"]')) return true;
+    }
+    return false;
+  };
+  // The notice is found by its text (it has no alert role); the text may be split across inline elements.
+  const findLimitNotice = () => {
+    const re = new RegExp(S.conversationLimit, 'i');
+    if (!document.body) return null;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!/maximum|length|too long/i.test(n.nodeValue || '')) continue;
+      for (let el = n.parentElement, i = 0; el && i < 4; i++, el = el.parentElement) {
+        const text = el.innerText || '';
+        if (text.length > 600) break;
+        if (!re.test(text)) continue;
+        if (!inMessageContent(el) && !el.closest(S.sidebar) && visible(el)) return el;
+        break;
+      }
+    }
+    return null;
+  };
+
+  // ChatGPT's "maximum length" notice has no alert role, so it is also found by its text
+  // (outside chat messages and the sidebar only).
+  function bannerState() {
+    if (findLimitNotice()) return 'conversation-limit';
+    // Only status/alert elements that are NOT inside a chat message.
+    const texts = [...document.querySelectorAll(S.banners)]
+      .filter((el) => visible(el) && !el.closest(S.messageAny))
+      .map((el) => (el.innerText || '').slice(0, 300));
+    const joined = texts.join(' \n ');
+    if (new RegExp(S.conversationLimit, 'i').test(joined)) return 'conversation-limit';
+    if (new RegExp(S.usageLimit, 'i').test(joined)) return 'usage-limit';
+    return null;
+  }
+
+  function preflight() {
+    if (pathNow() !== cfg.expectedPath) return fail('wrong-page');
+    if (!navigator.onLine) return fail('network-offline');
+    if (pick(S.signedOut)) return fail('signed-out');
+    const banner = bannerState();
+    if (banner) return fail(banner);
+    const composer = pickComposer();
+    if (!composer || composerDisabled(composer)) return fail('input-unavailable');
+    if (hasDraftText(composer)) return fail('draft-present', false, { draft: draftEvidence(composer, 'preflight', 'composer-text') });
+    if (hasDraftAttachment(composer)) return fail('draft-present', false, { nonTextDraft: true, draft: draftEvidence(composer, 'preflight', 'attachment') });
+    if (pickNear(S.stopButton, composer)) return fail('response-in-progress', false, { generating: true });
+    return { status: 'ok', composer };
+  }
+
+  if (mode === 'readiness') {
+    // cfg.detail: also return the reason (a fixed code, never page text) for Auto Continue stop rules.
+    const out = (status, reason = null, draft) => (cfg.detail ? { status, reason, ...(draft ? { draft } : {}) } : status);
+    if (location.origin !== cfg.expectedOrigin || pathNow() !== cfg.expectedPath) return out('UNKNOWN', 'wrong-page');
+    if (document.readyState === 'loading') return out('NOT_READY', 'loading');
+    if (pick(S.stopButton.filter((selector) => selector !== 'button[aria-label="Stop"]'))) return out('NOT_READY', 'response-in-progress');
+    const check = preflight();
+    if (check.code === 'input-unavailable') return pickComposer() ? out('NOT_READY', 'input-unavailable') : out('UNKNOWN', 'composer-not-found');
+    if (check.status !== 'ok') return out('NOT_READY', check.code, check.evidence?.draft);
+    const composer = check.composer;
+    if (composer.closest('[aria-busy="true"]') ||
+      pickNear(['[aria-busy="true"]'], composer)) return out('NOT_READY', 'busy');
+    // The empty live composer normally replaces Send with Start Voice. Missing
+    // or unfamiliar controls do not establish readiness.
+    const send = pickNear(S.sendButton, composer);
+    if (sendEnabled(pickNear(S.idleControl, composer)) || sendEnabled(send)) return out('READY');
+    return out('UNKNOWN', send ? 'send-control-visible' : 'idle-control-missing');
+  }
+
+  if (mode === 'rollover-collect') {
+    // The conversation is full: copy the last N assistant replies, then press "Start new chat" once.
+    if (pathNow() !== cfg.expectedPath) return fail('wrong-page');
+    const notice = findLimitNotice();
+    if (!notice) return { status: 'failed', code: 'limit-not-shown', clicked: false };
+    // Live ChatGPT only mounts the turns near the viewport, and the newest turns are often the refused
+    // prompts (no reply). Scroll up step by step until enough non-empty replies are seen, then restore.
+    const want = cfg.maxReplies || 5;
+    const seen = []; // [{ key, text }] oldest first
+    const harvest = () => {
+      const batch = [];
+      for (const h of document.querySelectorAll(S.assistantTurn)) {
+        const body = /^H[1-6]$/.test(h.tagName) ? h.nextElementSibling : h;
+        const text = (body?.innerText || '').trim();
+        const key = h.closest('[data-turn-key]')?.getAttribute('data-turn-key') || h.closest('[data-message-id]')?.getAttribute('data-message-id') || text.slice(0, 64);
+        if (text && !seen.some((x) => x.key === key)) batch.push({ key, text });
+      }
+      seen.unshift(...batch); // anything new found while scrolling up is older
+    };
+    const firstTurn = document.querySelector('[data-turn-key], [data-message-author-role], [data-conversation-role]');
+    let scroller = document.querySelector('[class*="thread-scroll-container"]') || firstTurn?.parentElement || null;
+    while (scroller && !scroller.matches('[class*="thread-scroll-container"]') && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+    const startTop = scroller ? scroller.scrollTop : 0;
+    harvest();
+    for (let step = 0; scroller && seen.length < want && step < 30 && scroller.scrollTop > 0; step++) {
+      scroller.scrollTop = Math.max(0, scroller.scrollTop - Math.round(scroller.clientHeight * 0.8));
+      await wait(350);
+      harvest();
+    }
+    if (scroller) { scroller.scrollTop = startTop; await wait(300); }
+    const replies = seen.slice(-want).map((x) => x.text);
+    if (!replies.length) return { status: 'failed', code: 'no-replies-found', clicked: false };
+    const re = new RegExp(S.newChatButton, 'i');
+    const label = (b) => (b.innerText || b.getAttribute('aria-label') || '').trim();
+    let button = null;
+    // Prefer the button inside the notice itself; climb a few levels from the notice text.
+    for (let a = notice, i = 0; a && i < 6 && !button; i++, a = a.parentElement) {
+      button = [...a.querySelectorAll('button, a')].find((b) => visible(b) && re.test(label(b)) && !inMessageContent(b) && !b.closest(S.sidebar)) || null;
+    }
+    if (!button) return { status: 'failed', code: 'new-chat-button-missing', clicked: false, replies: replies.length };
+    button.click(); // exactly once
+    return { status: 'ok', clicked: true, replies };
+  }
+
+  if (mode === 'rollover-send') {
+    // Wait for the empty new-chat page that "Start new chat" opened, then submit there exactly once.
+    // "Start new chat" carries the refused prompt over as a draft: that exact text (and only that)
+    // is cleared; any other draft is left alone and nothing is sent.
+    const carried = (cfg.carriedDraft || '').replace(/\s+/g, ' ').trim();
+    const draftOk = (c) => !hasDraftAttachment(c) && (!hasDraftText(c) ||
+      (!!carried && composerText(c).replace(/\s+/g, ' ').trim() === carried));
+    const isNewChat = () => pathNow() !== cfg.oldPath && !/\/c\/[^/]+$/.test(pathNow()) &&
+      !!pickComposer() && !composerDisabled(pickComposer()) && draftOk(pickComposer());
+    if (!(await waitFor(isNewChat, cfg.pageTimeoutMs || 20000))) return { status: 'failed', code: 'new-chat-not-ready', clicked: false };
+    await wait(1500); // the carried draft is restored a moment after the page appears
+    const fresh = pickComposer();
+    if (!fresh) return fail('input-unavailable');
+    if (!draftOk(fresh)) return fail('draft-present', false, { draft: draftEvidence(fresh, 'rollover-send', hasDraftAttachment(fresh) ? 'attachment' : 'unexpected-carried-text') });
+    if (hasDraftText(fresh)) {
+      const key = (k, code, ctrlKey) => fresh.dispatchEvent(new KeyboardEvent('keydown', { key: k, code, ctrlKey, bubbles: true, cancelable: true }));
+      key('a', 'KeyA', true);
+      key('Backspace', 'Backspace', false);
+      await waitFor(() => !composerText(fresh), 1500);
+      if (composerText(fresh)) {
+        fresh.focus();
+        getSelection().selectAllChildren(fresh);
+        document.execCommand('delete');
+        await waitFor(() => !composerText(fresh), 1500);
+      }
+      if (composerText(fresh)) return fail('draft-present', false, { carriedDraft: true, draft: draftEvidence(fresh, 'rollover-send', 'carried-text-not-cleared') });
+      await wait(300);
+    }
+    cfg.expectedPath = pathNow();
+    cfg.newChat = true;
+    mode = 'submit';
+  }
+
+  let pre = preflight();
+  if (pre.code === 'input-unavailable') {
+    await waitFor(() => (pre = preflight()).code !== 'input-unavailable', 3000);
+  }
+  if (pre.status !== 'ok') return pre;
+  if (mode === 'probe') {
+    return { status: 'ok', clicked: false, evidence: { state: 'COMPOSER_READY', userTurns: userTurns() } };
+  }
+
+  // ---- submit ----
+  const composer = pre.composer;
+  const command = cfg.command;
+  const norm = (t) => t.replace(/^[\s\p{Default_Ignorable_Code_Point}]+|[\s\p{Default_Ignorable_Code_Point}]+$/gu, '').replace(/\s+/g, ' ');
+
+  // Insertion does not depend on keyboard focus (the operator's focus is in the side panel).
+  // 1) a paste event, which ProseMirror-based composers handle through their own paste pipeline;
+  // 2) fallback: execCommand('insertText').
+  const insertMethods = [];
+  if (isTextarea(composer)) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+    setter.call(composer, command);
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+    insertMethods.push('textarea-value');
+  } else {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', command);
+    const pasteHandled = !composer.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    insertMethods.push('paste-event');
+    await waitFor(() => hasDraftText(composer) || pathNow() !== cfg.expectedPath, pasteHandled ? 3000 : 600);
+    if (!pasteHandled && !hasDraftText(composer) && !hasDraftAttachment(composer) && pathNow() === cfg.expectedPath &&
+      pickComposer() === composer && document.hasFocus()) {
+      composer.focus();
+      const range = document.createRange();
+      range.selectNodeContents(composer);
+      range.collapse(false);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      document.execCommand('insertText', false, command);
+      insertMethods.push('execCommand');
+    }
+  }
+  await wait(80);
+
+  // Removes only text we inserted (the composer was verified empty before insertion).
+  async function clearOwnText() {
+    if (pathNow() !== cfg.expectedPath || pickComposer() !== composer || hasDraftAttachment(composer) || norm(composerText(composer)) !== norm(command)) return false;
+    if (isTextarea(composer)) {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(composer, '');
+      composer.dispatchEvent(new Event('input', { bubbles: true }));
+    } else {
+      const key = (k, code, ctrlKey) => composer.dispatchEvent(new KeyboardEvent('keydown', { key: k, code, ctrlKey, bubbles: true, cancelable: true }));
+      key('a', 'KeyA', true);
+      key('Backspace', 'Backspace', false);
+      await wait(80);
+      if (norm(composerText(composer)) === norm(command) && !hasDraftAttachment(composer) && document.hasFocus() &&
+        pathNow() === cfg.expectedPath && pickComposer() === composer) {
+        composer.focus();
+        getSelection().selectAllChildren(composer);
+        document.execCommand('delete');
+      }
+    }
+    await wait(80);
+    return !hasDraftText(composer);
+  }
+
+  if (norm(composerText(composer)) !== norm(command)) {
+    const cleaned = await clearOwnText();
+    return fail('insert-mismatch', false, { insertMethods, cleaned });
+  }
+
+  // Send button usually enables a moment after input.
+  let send = null;
+  await waitFor(() => pathNow() !== cfg.expectedPath || pickComposer() !== composer ||
+    !!pickNear(S.stopButton, composer) || sendEnabled((send = pickNear(S.sendButton, composer))), 5000);
+  if (pathNow() !== cfg.expectedPath) return fail('wrong-page', false, { insertMethods });
+  if (pickComposer() !== composer || composerDisabled(composer)) return fail('input-unavailable', false, { insertMethods });
+  if (norm(composerText(composer)) !== norm(command) || hasDraftAttachment(composer)) {
+    return fail('draft-present', false, { insertMethods, draft: draftEvidence(composer, 'submit-before-click', hasDraftAttachment(composer) ? 'attachment' : 'composer-changed') });
+  }
+  if (pickNear(S.stopButton, composer)) {
+    const cleaned = await clearOwnText();
+    return fail('response-in-progress', false, { insertMethods, cleaned });
+  }
+  if (!sendEnabled(send = pickNear(S.sendButton, composer))) {
+    const cleaned = await clearOwnText();
+    return fail('submit-unavailable', false, { insertMethods, cleaned, previousState: 'INPUT_INSERTED' });
+  }
+
+  const before = userTurns();
+  const idsBefore = new Set(userTurnIds());
+  send.click(); // exactly once
+  const clickedAt = Date.now();
+
+  const evidence = () => {
+    const c = pickComposer();
+    const lastId = userTurnIds().at(-1);
+    return {
+      userTurnsBefore: before,
+      userTurnsAfter: userTurns(),
+      newUserTurnIdentity: idsBefore.size > 0 && !!lastId && !idsBefore.has(lastId),
+      composerCleared: !!c && !hasDraftText(c) && !hasDraftAttachment(c),
+      generatingIndicator: !!(c && pickNear(S.stopButton, c)),
+      pathUnchanged: pathNow() === cfg.expectedPath,
+    };
+  };
+  // In a new chat the path moving to /c/<id> IS the evidence that the first message was accepted.
+  const newChatPath = () => (cfg.newChat && /\/c\/[^/]+$/.test(pathNow()) ? pathNow() : null);
+  const confirmed = (e) => (cfg.newChat
+    ? e.composerCleared && !!newChatPath()
+    : e.pathUnchanged && e.composerCleared && (e.userTurnsAfter > e.userTurnsBefore || e.newUserTurnIdentity));
+  let pathChanged = false;
+  await waitFor(() => (!cfg.newChat && (pathChanged ||= pathNow() !== cfg.expectedPath)) || confirmed(evidence()), cfg.verifyTimeoutMs || 20000);
+  const e = { ...evidence(), msToEvidence: Date.now() - clickedAt, insertMethods, previousState: 'SEND_ATTEMPTED', newPath: newChatPath() };
+  if (!pathChanged && confirmed(e)) return { status: 'verified', clicked: true, evidence: { ...e, state: 'SUBMISSION_VERIFIED' } };
+  return { status: 'unverified', code: 'unknown-outcome', clicked: true, evidence: { ...e, state: 'SUBMISSION_UNKNOWN' } };
+}

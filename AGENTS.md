@@ -1,0 +1,77 @@
+# AGENTS.md — Engineering rules for DRVO Agent Control
+
+These rules apply to every human or AI agent (Cursor, Claude, Codex, …) working in this repository.
+
+## Target architecture (Centralized Hybrid)
+- **GitHub** (`DRVO-Agent-Control`, private) is the only source of development: extension, workspace UI, backend source, migrations, tests, scripts, docs, shared modules, configuration templates.
+- **VPS (future, not this phase):** Frontend + main backend + business logic + management. Do not move the running backend to a VPS until that phase is approved.
+- **Windows PC:** SQL Server, Chrome extension, local Node process, execution, local storage. Do not delete installed agents, settings, or the loaded extension.
+- Code may be cloned and developed from any machine. Runtime that needs SQL Server / Chrome / local tokens stays on Windows until later phases.
+- Local components will later update through an **Update Center**. Until then, operators load unpacked builds from source; do not invent an auto-updater.
+- Never commit SQL databases, tokens, API keys, private keys, sessions, conversations, personal data, `node_modules`, caches, evidence screenshots, or redundant `release/` artifacts. Secrets stay on the machine (`%LOCALAPPDATA%\DRVO\`), never in Git even if the repository is private.
+- Paths must be portable: no hardcoded personal home directories. Config templates live in-repo; real `backend.json` and `api-tokens.json` do not.
+
+## Scope
+- Current product line: Chrome MV3 extension + local Node backend + SQL Server Express (operator machine). Hybrid Phase 01 is GitHub centralization only.
+- Out of scope until approved: moving backend to VPS, production database hosting, paid API execution, an API-only replacement of ChatGPT conversations, 3D graphics, Electron or extra browser processes.
+- Existing ChatGPT conversations ARE the agents. The optional official API adapter must never become a mandatory dependency and must never replace existing conversations.
+- Reuse the existing engine: there is ONE orchestration engine (`src/orchestrator/orchestrator.js`) for every adapter. Do not create parallel task models.
+
+## Platform compliance (non-negotiable)
+- Work only with the user's real, signed-in Chrome profile. Never copy cookies, session tokens, saved passwords or browser credential databases. Never create a new profile unless the user asks.
+- Never automatically or programmatically extract ChatGPT output. The page script may read only UI state (composer empty/enabled, send button available, the *count* of user-message elements, the URL path, short status/alert banners). It must never read assistant message text.
+- Never reverse engineer or call private ChatGPT APIs. Never bypass usage limits, CAPTCHA, authentication, account or model restrictions. No anti-detection techniques.
+- Never use iframe workarounds, disable browser security or bypass Content Security Policy.
+- Live ChatGPT submissions: single, explicitly authorized commands only (live toggle + per-send confirmation + at most one per agent per 30 s). No unattended loops, no automatic retries.
+- Develop and test orchestration logic against the local mock page (`tests/mock/`), not live conversations.
+
+## Safety behaviour of the command engine
+- Never send to "the active tab". Always resolve the agent's binding by exact conversation id (`policy.sameConversation`); a moved path (ChatGPT Project) is followed, a different conversation is never accepted.
+- One in-flight command per agent and per conversation. Reject duplicates.
+- Never overwrite an existing draft.
+- Never resend automatically. A submission that cannot be verified is "unknown outcome" and blocks the agent until the operator acknowledges.
+- Clicking a button is not proof of submission. Verification requires the composer to clear **and** the user-turn count to increase on the expected path.
+- Stop must cancel any command that has not yet been clicked.
+
+## Resource standards (DRVO TECH)
+- Prefer native browser capabilities; plain ES modules, no build step, zero runtime dependencies.
+- Avoid oversized frameworks, extra Electron/Chromium processes and redundant background services.
+- Event-driven only: no polling timers in the service worker or panel. Page scripts are one-shot and use bounded `MutationObserver` waits.
+- Keep local storage minimal. The side-panel activity log is capped at 200 entries; the execution history uses retention policies; finished steps keep a fingerprint of their instruction, not the full text.
+- Remove temporary test artifacts after verification. Test evidence lives only in `docs/evidence/` and is overwritten on each run.
+- Never delete user files, Chrome profiles, browser data or unrelated project files. No persistent backups without a defined purpose and retention policy.
+
+## Adapter capabilities
+- Every adapter declares every capability in `src/adapters/capabilities.js`. Code and UI must decide availability **only** via `supports()` and `capabilityCell()`; never show or use an undeclared or unsupported capability.
+- New integrations go behind an adapter with honest declarations. The Official API adapter stays "not implemented" until a documented API transport exists.
+
+## Release
+- Test-only targets and permissions must be gated by `CHANNEL` (`src/build-info.js`); the release build sets `'release'` and strips them. `tests/unit/live-isolation.test.mjs` must stay green.
+- Ship only `release/…` from `npm run build:release` (runtime-only; the build verifies imports and manifest references and rejects dev artefacts). Never add launcher flags that alter profiles, security or debugging.
+
+## Orchestration (Phase 02)
+- `LIVE_ORCHESTRATION_ENABLED` stays `false`. The engine dispatches automatically ONLY to agents whose adapter declares `autonomousExecution` (local mocks) and only through transports declaring `simulated: true`. The service worker has no route for `chrome-chatgpt`; `#runTask` refuses non-autonomous adapters as a second guard.
+- ChatGPT agents are operator-mediated: the engine PREPARES each step (`awaiting-operator`, at most one outstanding step per agent), the operator sends it through the Phase 01 engine with per-send confirmation (`send` with `unitId`: association, single-send and pause checks happen before `engine.submit`), and the operator RECORDS results and review verdicts (`operatorResult`). Never parse or read ChatGPT replies.
+- Progress counts VERIFIED acceptance criteria only (supervisor review or operator verification, evidence mandatory). Never count messages, turns, time or executor claims. Rework returns only the affected criteria; never delete evidence (supersede it).
+- Project isolation: assignments, dependencies, messages and contracts never cross projects (the engine throws `cross-project-*`).
+- Agent identity is independent of the conversation: replace conversations with `replaceConversation` (registry + engine), which keeps id, project, tasks and history and queues the handover first.
+- Checkpoint before every dispatch. After a restart, interrupted MOCK dispatches become needs-review and are never re-dispatched; live steps awaiting the operator stay as they are.
+- History: audit records (sends, approvals, verifications, decisions, contracts, replacements) are never auto-removed while their task is active or before they were exported. Diagnostics are bounded (count, age, dedup). No polling timers.
+- Demo data uses the `demo-` id prefix and a `[MOCK]` name tag and must stay deletable via `purge('demo-')`.
+
+## Storage and rollback
+- v0.1.0 must keep working on a profile used by v0.2: never change the meaning of v0.1.0 keys (`agents`, `settings`, `log`, `inflight`, `seedApplied`, `profileInstanceId`, `orchestratorCheckpoint`). Add fields or new keys (`orchestrator.v2`, `history.v2`, `historyRetention`) instead. The v0.1 checkpoint key is read for migration only.
+- `npm run build:release` never deletes earlier `release/` versions (they are the rollback copies); `test:release` verifies upgrade, rollback and re-upgrade.
+
+## Live verification
+- Live runs only on conversations whose agent environment is *Test*, and only with the user's explicit authorization for that single message.
+- Use `tools/live-harness.mjs` (generated from the real engine; never hand-copy the engine). Keep `src/adapters/page-agent.js` plain ASCII with no `\u` escapes, so the harness stays reproducible (a unit test enforces this). The harness bypasses the extension's gates, so it is an operator-only tool. Verify hashes in the page, probe first, submit once, verify visually. Never retry an unverified run.
+- Store evidence in `docs/evidence/`, cropping out unrelated personal data such as sidebar chat titles. `docs/evidence/e2e/` belongs to the test runner.
+
+## Workflow
+- Run `npm test` (unit + e2e) before claiming a change works. Do not claim installation, integration or test success without evidence.
+- Keep modules separated by responsibility (see ARCHITECTURE.md). Update ARCHITECTURE.md and TEST_REPORT.md when behaviour changes.
+- If ChatGPT's DOM changes, update selectors only in `src/adapters/page-agent.js` (`SELECTORS`), mirror the change in `tests/mock/` (the mock must match the live markup), and re-run the live single-message test.
+- Never act on hidden elements: ChatGPT keeps inactive composers in the DOM. Never click a button outside the composer container.
+- Do not depend on keyboard focus in page scripts (the operator's focus is in the side panel): insert via the editor's paste pipeline, clear via its keymap.
+- When probing the live page during development, use only read-only checks or the dedicated test conversation, and remove any text you insert.

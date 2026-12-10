@@ -1,0 +1,23 @@
+{
+  "name": "drvo-agent-control",
+  "version": "0.3.5",
+  "private": true,
+  "type": "module",
+  "description": "DRVO Agent Control — Phase 02 Agent Management & Task Orchestration (Chrome MV3 extension)",
+  "scripts": {
+    "mock": "node tests/mock/server.mjs 4173",
+    "test:unit": "node --test tests/unit/*.test.mjs",
+    "test:e2e": "node tests/e2e/run-e2e.mjs",
+    "test:browser": "node tests/e2e/browser-reliability.mjs",
+    "test:conversation": "node tests/e2e/conversation-state.mjs",
+    "test:autocontinue": "node tests/e2e/auto-continue.mjs",
+    "test": "npm run test:unit && npm run test:browser && npm run test:conversation && npm run test:autocontinue && npm run test:e2e && npm run test:release",
+    "build:release": "node tools/build-release.mjs",
+    "test:release": "node tests/e2e/release-check.mjs",
+    "deploy": "node tools/deploy.mjs",
+    "test:deploy": "node tests/e2e/deploy-check.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.50.0"
+  }
+}

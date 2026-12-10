@@ -1,0 +1,144 @@
+# MASTER IMPLEMENTATION STATUS
+
+Source of truth for resuming work. Product on this machine: SQL Server 2022 Express (`SQLEXPRESS`, DB `DRVO_AgentControl`), Node backend on 127.0.0.1:47321, Chrome MV3 extension 0.3.5, schema 6.
+
+## Hybrid plan (Centralized Hybrid Application)
+
+| # | Phase | Status |
+|---|---|---|
+| H01 | Centralize source on private GitHub (`DRVO-Agent-Control`) | THIS CHECKPOINT |
+| H02 | VPS: Frontend + main backend + business logic + management | NOT STARTED (do not move backend yet) |
+| H03 | Keep Windows as SQL Server + extension + local Node + execution + local storage | CURRENT RUNTIME (unchanged) |
+| H04 | Develop from any clone without the Windows PC running | SOURCE YES; runtime still Windows-only until H02 |
+| H05 | Update Center for local components | NOT STARTED |
+
+**H01 constraints (done without breaking the live install):** no rebuild of the loaded extension, no VPS move, no database change, no deletion of agents/settings/extension, no secrets in Git, no force-push, git history preserved if present (this workspace had **no `.git` directory** before H01 — first commit is the baseline).
+
+**Remaining product work** (unchanged, still local): live ChatGPT send cycle, Playwright on 0.3.x, reboot autostart proof, PM/Supervisor live agents, Update Center, VPS.
+
+## Current state (last checkpoint)
+- Extension source 0.3.5 (`manifest.json` / `src/`). Backend 0.3.3+, schema 6 on this PC.
+- Versioned unpacked copies stay local in `release/` (gitignored; rebuild with `npm run build:release` when needed).
+- Run backend: `backend\Setup-DRVO-Backend.cmd` (migrate + selftest + start), `Start-/Stop-DRVO-Backend.cmd`.
+- Memory Center / Workspace UI: http://127.0.0.1:47321/
+
+## Phases
+| # | Phase | Status |
+|---|---|---|
+| 01 | Complete current implementation | DONE in code (0.3.1): activity log + connection/readiness/execution state synced; `run.restored` only when state changed. Open: restart-recovery test on live Chrome |
+| 02 | Memory Center | IN PROGRESS: overview, search (project/agent/role/date), conversations list + paged viewer, Agent profile, ChatGPT export import, manual message/summary, JSON export, storage size. Open: live-verify import on real export file; reply capture only via rollover/import/manual (page reading stays prohibited) |
+| 03 | Project management | TODO |
+| 04 | Agent profiles/roles | TODO (profile page exists read-only) |
+| 05-18 | see plan | TODO |
+
+## Technical decisions
+- Extension never touches SQL. Outbox (`syncOutbox` in chrome.storage.local) -> POST /sync, idempotent keys (SyncReceipts); failing event dropped after 5 tries.
+- ChatGPT replies are NOT read from the page (AGENTS.md rule). Replies enter via: rollover copy (user-approved exception), official export import, manual entry.
+- Project key = `name:<lowercase name>`; DB compares case-insensitively.
+- Memory Center page is same-origin, read-only except import/manual endpoints; CSP blocks external connections; text rendered with textContent.
+
+## Migrations
+- 001_initial.sql, 002_project_keys.sql (schema 2).
+
+## Tests (last run)
+- Unit: 132/132 (node --test tests/unit/*.test.mjs). Backend selftest on SQL Server: 12/12 before Phase 02 additions; 15 checks after (run Setup to confirm).
+- Not run on this device: Playwright browser/e2e suites (no Playwright here); last green on 0.2.10.
+
+## Files touched (this stage)
+- extension: src/lib/sync.js, logger.js (addLogSink), engine.js (recorder), auto-continue.js (rolloverText ctx), orchestrator.js (restore), service-worker.js
+- backend: src/{memory,importer,server,selftest}.ts, ui/index.html, migrations/002
+
+## Open issues
+- Playwright suites not rerun on 0.3.x.
+- Backend not auto-started with Windows (Phase 14).
+- Start new chat not yet verified on a live ChatGPT chat (needs scenario test, Phase 08).
+
+## Next step
+Run Setup-DRVO-Backend.cmd (selftest incl. import), load release 0.3.1, then Phase 03 (project management: project fields, manager, instructions, Cut Salon / Opal Poolside / DRVO Tech regrouping, agent move).
+
+## Update: Phases 03-07, 12-13 (backend + UI)
+- Schema 3 applied on real SQL Server; selftest 31/31 passed.
+- Backend: projects/milestones, agent profiles/move/archive, tasks (deps, criteria+evidence, review, completion gates), execution requests (Context Package), knowledge/issues/decisions, dashboard + project/agent/company reports.
+- UI (backend/ui/index.html, served at /): Dashboard (needs attention), Projects (view/edit/milestones/decisions/issues), Tasks (Kanban + create), Task detail (status moves, criteria, deps, evidence, review, execute), Team, Agent profile editing/move/archive, Knowledge. All routes render with no console errors (checked in Chrome).
+- NOT done: extension execution-queue UI (human send + execution.sent report), attachments to /files, Phase 08 live test, 09-11, 14 (autostart), 15 remainder, 16-18, Playwright suites.
+- Next: extension 0.3.2 execution queue; Phase 14 autostart.
+
+## 0.3.2 — execution queue (extension)
+Side panel shows prepared tasks from the Memory Center; "Load" fills the Command box, the human confirms and presses Send (existing gates + 30s limit). Only a VERIFIED send reports `execution.sent` (task -> in-progress, request -> sent). Backend trims context so prompts stay <= 4000 chars. Not verified live on ChatGPT yet.
+
+## Phase 14 (partial) — local startup
+- Setup now installs per-user autostart (Startup folder, no admin): `backend/scripts/autostart.ps1 -Action install|remove|status`; `Status-DRVO-Backend.cmd` shows backend/autostart/extension-source version.
+- Single instance: start.ps1 health-checks first, server exits on EADDRINUSE.
+- Verified: Setup run (schema 3, selftest 31/31, autostart installed); Stop then Start gives a fresh process answering /health and the UI (tasks.ts change live).
+- NOT verified: actual start after Windows login/reboot; Status script output not viewed.
+
+## Browser suites in the cloud workspace (attempt, 0.3.2)
+Playwright's Chromium download is blocked there; system Chrome for Testing 158 with --load-extension + bypassCSP runs the harness, but element screenshots time out (headless rendering), so test:autocontinue/browser/e2e are NOT confirmed on 0.3.x (unit 132/132 only). Run them on the PC (npm i; npx playwright install chromium; npm test) or in a workspace that allows cdn.playwright.dev.
+Phase 08 live Start-new-chat test needs a disposable ChatGPT chat (production chats are off limits); unit tests (rollover-engine) cover the logic.
+
+## Phases 09-11, 15-17 (schema 4) — implemented and verified
+- Migration 004: collab.AgentMessages/Meetings/MeetingParticipants/MeetingItems, work.TaskTransfers, integ.Repositories/Commits/PullRequests, chat.Attachments(+ProjectId,TaskId,Note).
+- Roles: reviewer must hold reviewer/supervisor/project-manager/owner role (or null = owner); independence first; auto messages: assignment -> assignee, needs-review -> supervisor/reviewer/manager, review result -> assignee.
+- Collaboration: agent/owner messages (inbox + badge), meetings (decision -> project decision, action -> real task, summary -> knowledge), task transfer with hand-off context + history.
+- Context Engine: knowledge/decisions/issues chosen by relevance to the task (keyword overlap), open messages/hand-offs included, prompt <= 4000 chars.
+- GitHub READ-ONLY: public repos, no token, commits/PRs cached; a commit SHA found in a synced repo confirms task evidence automatically. Real sync of octocat/Hello-World verified (3 commits, 20 PRs).
+- Files: upload from UI (/manage/file) linked to project/task, stored locally, round-trip verified.
+- Virtual Office (#/office): isometric SVG from DB (rooms per project, desks per agent, status colour, current task, messages/warnings), auto-refresh.
+- UI/UX: design system (#0B0F14/#151B23/#F7F9FC, accent #7BF36A), dark/light toggle, styled controls, nav highlight, Arabic error messages.
+- Tests: selftest 45/45 on real SQL Server. UI flow driven through the real pages (Chrome): create project, milestone, create+assign task with criteria, in-progress, execution prompt, review blocked without evidence (Arabic error), verify criteria, approve, complete, transfer, inbox message, meeting with decision+action, office, upload, knowledge, theme, GitHub sync: all OK. E2E test data cancelled/archived.
+- Pending (environment): Playwright suites, live Start-new-chat, restart/login autostart check. Not built: separate Supervisor/PM "intelligence" agents (no AI provider; roles + automation rules only), Notifications table, API authentication (localhost + origin checks only).
+
+## Intelligence & Full System Integration (release 0.3.3, schema 5) — 2026-12-10
+
+**Implemented & verified on the real SQL Server Express (selftest 69/69, securitytest 21/21, unit tests 133/133):**
+- Provider-optional Intelligence Engine (`ai.*` tables, `backend/src/ai.ts`): OpenAI-compatible, local by default; hosted provider needs https + per-call confirmation showing the exact text; API key only via environment-variable NAME; every call logged with the sent text; dry-run preview. With no provider configured every AI feature refuses ("no fake results") — verified through the real UI.
+- AI Project Manager: goal -> draft plan (validated: unknown agents/milestones/dependencies dropped with warnings, cycles rejected) -> human approve -> apply (milestones, tasks, dependencies, criteria, assignment, `PlanId`). Applied once only.
+- AI Supervisor: proposals only; deterministic gate forces "changes" while criteria are unverified; accepting routes through the normal gated task functions (no completion without evidence + approved review).
+- Knowledge extraction from supplied text -> stored only as `assumed`, with its source. Results are recorded manually (`/manage/execution/result`), never scraped.
+- Execution trail (goal -> plan -> task -> run -> conversation -> result), context package now includes previous reported results, confirmed evidence, files and knowledge with sources.
+- Agent hub (inbox, task queue, review/info requests, notifications, pending decisions, current context, next action) + extension side-panel summary.
+- Notifications/Attention center (dashboard + `#/notifications`, dismiss 24 h), conflict detection (6 rules), data-integrity audit (10 relation checks), `IsTest` projects excluded from dashboard/office/attention.
+- Local API security (`auth.ts`): Host guard (DNS rebinding), role tokens (ui/ext) in `%LOCALAPPDATA%\DRVO\api-tokens.json`, role route allow-list, origin/token consistency, cross-site page loads refused, one-time extension pairing (120 s window opened from Workspace > النظام). `/health` stays open.
+- Extension 0.3.3: central `bfetch` with token + auto pairing, hub panel; `release/DRVO-Agent-Control-0.3.3` built (only build-info.js differs from src).
+- Workspace UI: النظام page (versions, provider settings, pairing, integrity, AI call log), project plan panel, task supervisor/result/trail panel, الانتباه page.
+
+**Required user actions:** load `release\DRVO-Agent-Control-0.3.3` in Chrome, re-enable Live sends (version bump), then click "اقتران الإضافة" in Workspace > النظام and open the extension side panel within 2 minutes. The old 0.3.2 extension gets 401 until then.
+
+**Pending / not verified (environment-blocked or not done):**
+- No real AI provider configured (none enabled by me; no API charges). Plan/supervisor/extract verified against a local test-double provider in the selftest only.
+- Playwright browser suites on 0.3.x; live Start-new-chat recovery on a real ChatGPT test chat (selftest covers same Agent ID / checkpoint / no duplicate tasks at DB level only).
+- Autostart after a real Windows login/reboot.
+- Office: agent/room click panels reuse existing navigation to agent/project pages (no new in-office popup yet).
+- Residual E2E rows in Cut Salon (completed/cancelled "[E2E-TEST]" tasks, one planned meeting) — no delete API; two leaked `selftest-isolated-*` test projects archived (selftest cleanup fixed).
+
+## ChatGPT Conversation Mode (schema 6) — 2026-12-10 (no API, no local model)
+
+**Implemented and tested against real SQL Server (selftest 82/82, securitytest 21/21):**
+- Default intelligence = ChatGPT conversations. DRVO builds the prompt for the Project Manager / Supervisor conversation from the DB (<=3900 chars, trimmed by priority), queues it in the extension queue (`work.ExecutionRequests`, now task-less capable: Purpose plan/review/advice/extract/init), the human reviews and sends it from the side panel (existing Live toggle/30 s limit/verified-send rules), then pastes the reply in the Workspace.
+- Pasted reply (prose + code block tolerated) is parsed, validated (agents/milestones/dependencies/cycles) and becomes a DRAFT plan; approve -> apply as before. Supervisor reply passes the evidence gate (an "approve" over unverified criteria is forced to "changes"). Extracted knowledge is stored `assumed` with its source. Garbage replies are rejected; a reply is accepted once.
+- Agent initialization prompt (role, specialty, manager/supervisors, team, project, knowledge, checkpoint, rules) from the DB: `GET /agents/:id/init-prompt`, `POST /manage/agent/init` (queued once), button on the agent profile and in the Office.
+- Virtual Office: clicking an agent opens an in-office panel (status, current task, queue, reviews/questions/decisions, inbox, assign task via safe single-field `/manage/task/assign`, message/review request, init prompt); clicking a project room opens the room (objective, real progress, team, tasks, meetings, decisions, issues, quick create task/meeting). More agent states (ready/review/paused). Verified in the real UI.
+- API-provider code is kept but unused (`useProvider` never set by the UI); provider settings are under an "advanced/optional" fold.
+
+**NOT verified live / still needs the user:** no real ChatGPT conversation was driven; mock/test-double replies prove the pipeline only, not the real ChatGPT integration. Agents in Cut Salon have no roles set (assign Project Manager / Supervisor roles first). Extension 0.3.3 must be loaded + paired (see previous section). Playwright, live Start-new-chat, autostart after reboot remain pending. Not built this round: dedicated Execution Center / Reports pages (existing task/execution panels and dashboard reports are used), the 25-step live scenario with real ChatGPT test chats.
+
+## First Operational AI Team (release 0.3.3, schema 6) — 2026-12-10
+Verified (real SQL Server, localhost): selftest 89/89, securitytest 21/21, unit tests 133/133, backend running + autostart installed.
+Added: Execution Center (`#/execution`, `/execution`): per-agent task, linked conversation, readiness, queue, stop reasons, next step, "needs you" lists; team setup (`team/setup`: roles, supervisor links, defaults only when empty, existing memory preserved); `prepare-all` (queue instructions per project); `/system` lastSyncAt; isolated trial project (IsTest); start-new-chat data-level test (same Agent ID, checkpoint carried, no duplicated tasks).
+PENDING (needs user, not proven): extension 0.3.3 load + pairing (check /system lastSyncAt); re-enable Live sends after version bump; registering new PM + Supervisor agents with new ChatGPT chats; live send confirmations in side panel; live Start-New-Chat on a real test chat; restart-persistence formal run; reboot autostart; Playwright on 0.3.x. Manual/mock pastes prove the pipeline only, NOT live integration.
+
+### Update 2026-12-10 ~19:10 (Cairo)
+- Execution Center verified in real Chrome (/execution + page render, 5 agents, readiness/next step).
+- Roles applied to existing Cut Salon agents via team/setup (Cut Club, referal code = executor; ERP UI UX = designer; seo = marketing); conversations/memory untouched. PM/Supervisor still not created (need extension registration).
+- Isolated trial project "DRVO Team Trial" (IsTest) created via UI.
+- Restart persistence VERIFIED: Stop -> Start; projects/tasks/roles identical, UI token works. Pairing/lastSyncAt unchanged (2026-12-10T16:28:39Z = last sync; real extension 0.3.3 sync NOT confirmed).
+- Note: several leftover test projects exist (proj-5b2718b4, proj-125c9f0f, proj-5e2bb096, "name:Cut Salon", "Default") — review/archive; not deleted.
+- Still pending (user): load ext 0.3.3, re-enable Live, pair, register PM+Supervisor agents, live send confirmations, live Start-New-Chat.
+
+### Update 2026-12-10 ~20:20 (Cairo) — Setup Wizard, launcher, legacy isolation
+- Added `/setup` (readiness: backend, database, extension, pairing, live, team gaps, legacy test projects, each with reason+action) and wizard panel at top of the Execution Center (pairing-window button, one-click isolate). Extension "seen" tracked in memory from ext-token requests (real connectivity), plus DB receipts.
+- Team setup in one click: roles + PM->project ManagerAgentId + supervisor links + init prompt prepared for newly-roled agents.
+- `project/isolate`: reversible IsTest flag for detected leftovers only (never agents/real projects). Existing leftovers were already archived/test; nothing deleted.
+- Launcher: `DRVO.cmd` (repo root) + `backend/scripts/launcher.ps1`: starts backend if down, prints readiness, opens Execution Center. NOT yet executed from File Explorer (logic mirrors start.ps1 + /setup).
+- Tests: selftest 93/93, securitytest 21/21. Extension seen by backend ~2 min after restart => real extension connected & paired (no manual step needed).
+- Pending (needs user): enable Live sends; register PM + Supervisor agents (new ChatGPT chats) in the extension; live sends/pastes; live Start-New-Chat; DRVO Team Trial full live cycle (needs those agents; data-level cycle covered by selftest); reboot autostart.

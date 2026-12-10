@@ -1,0 +1,298 @@
+// Local storage sync: mirrors agents, projects, settings, prompts, replies and run state into the
+// local DRVO backend (http://127.0.0.1:47321 -> SQL Server on this PC). The extension never talks to
+// the database and holds no SQL credentials. Events wait in a local outbox and are sent in order;
+// the backend ignores anything it already stored (idempotent keys). If the backend is down, nothing
+// breaks: the outbox keeps the events and they are sent later. Never reads ChatGPT page content.
+export const BACKEND_URL = 'http://127.0.0.1:47321';
+const OUTBOX_KEY = 'syncOutbox';
+const OUTBOX_MAX = 3000;
+const BATCH = 50;
+const MAX_TRIES = 5;
+const RETRY_MS = 15_000;
+
+const TOKEN_KEY = 'backendToken';
+let tokenCache = null;
+async function getToken() { if (tokenCache) return tokenCache; tokenCache = (await chrome.storage.local.get(TOKEN_KEY))[TOKEN_KEY] || null; return tokenCache; }
+/** One-time pairing: only succeeds while the Workspace page has opened its short pairing window (user action). */
+export async function pairBackend() {
+  try {
+    const r = await fetch(`${BACKEND_URL}/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(6000) });
+    if (!r.ok) return false;
+    const { token } = await r.json();
+    if (typeof token !== 'string' || token.length < 32) return false;
+    tokenCache = token; await chrome.storage.local.set({ [TOKEN_KEY]: token });
+    return true;
+  } catch { return false; }
+}
+/** Every backend call carries the pairing token. On 401/403 the token is dropped and a pairing attempt is made. */
+export async function bfetch(path, init = {}) {
+  let t = await getToken();
+  if (!t && await pairBackend()) t = await getToken();
+  const r = await fetch(`${BACKEND_URL}${path}`, { ...init, headers: { ...(init.headers || {}), ...(t ? { 'X-DRVO-Token': t } : {}) } });
+  if (r.status === 401 && t) { tokenCache = null; await chrome.storage.local.remove(TOKEN_KEY); }
+  return r;
+}
+
+let chain = Promise.resolve();
+function locked(fn) { const p = chain.then(fn, fn); chain = p.catch(() => {}); return p; }
+
+async function sha(text) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text)));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 40);
+}
+export { sha as hashText };
+
+async function readBox() { return (await chrome.storage.local.get(OUTBOX_KEY))[OUTBOX_KEY] || []; }
+async function writeBox(box) { await chrome.storage.local.set({ [OUTBOX_KEY]: box }); }
+
+async function setStatus(patch) {
+  try {
+    const cur = (await chrome.storage.session.get('syncStatus')).syncStatus || {};
+    await chrome.storage.session.set({ syncStatus: { ...cur, ...patch } });
+  } catch { /* status is informational */ }
+}
+
+/** Queue one event. Fire-and-forget: a sync problem must never affect sending or readiness. */
+export function enqueue(type, payload, key) {
+  return locked(async () => {
+    const box = await readBox();
+    if (box.some((e) => e.key === key)) return;
+    box.push({ key, type, at: Date.now(), payload, tries: 0 });
+    if (box.length > OUTBOX_MAX) box.splice(0, box.length - OUTBOX_MAX);
+    await writeBox(box);
+  }).then(scheduleFlush).catch(() => {});
+}
+
+let timer = null;
+function scheduleFlush(delay = 300) {
+  if (timer) return;
+  timer = setTimeout(() => { timer = null; flush().catch(() => {}); }, delay);
+  timer.unref?.();
+}
+
+let flushing = null;
+export function flush() { return (flushing ||= doFlush().finally(() => { flushing = null; })); }
+
+async function doFlush() {
+  for (let guard = 0; guard < 200; guard++) {
+    const box = await readBox();
+    if (!box.length) { await setStatus({ state: 'synced', pending: 0, at: Date.now() }); return; }
+    const batch = box.slice(0, BATCH);
+    let results;
+    try {
+      const r = await bfetch('/sync', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ events: batch.map(({ key, type, at, payload }) => ({ key, type, at, payload })) }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!r.ok) throw new Error(r.status === 401 ? 'unpaired' : `http-${r.status}`);
+      results = (await r.json()).results || [];
+    } catch (e) {
+      await setStatus({ state: 'offline', pending: box.length, error: String(e?.message || e).slice(0, 120), at: Date.now() });
+      scheduleFlush(RETRY_MS);
+      return;
+    }
+    const done = new Set(results.filter((x) => x.status === 'applied' || x.status === 'duplicate').map((x) => x.key));
+    const failed = results.find((x) => x.status === 'failed');
+    await locked(async () => {
+      const cur = await readBox();
+      const next = [];
+      for (const e of cur) {
+        if (done.has(e.key)) continue;
+        if (failed && e.key === failed.key) {
+          e.tries = (e.tries || 0) + 1;
+          if (e.tries >= MAX_TRIES) { await setStatus({ lastDropped: { key: e.key, type: e.type, error: failed.error, at: Date.now() } }); continue; }
+        }
+        next.push(e);
+      }
+      await writeBox(next);
+    });
+    if (failed) {
+      await setStatus({ state: 'error', error: String(failed.error || '').slice(0, 160), at: Date.now() });
+      scheduleFlush(RETRY_MS);
+      return;
+    }
+  }
+  scheduleFlush(1000);
+}
+
+// ---------- mapping extension state -> backend events ----------
+export function agentPayload(a) {
+  return {
+    agentId: a.id, name: a.name, projectId: a.projectId || null, projectName: a.project, role: a.role || null,
+    environment: a.environment, provider: a.targetId === 'chatgpt' ? 'chatgpt' : a.targetId, status: a.connection,
+    reviewReason: a.review?.reason || null, conversationId: a.conversationId, conversationUrl: a.conversationUrl,
+    conversationSince: a.createdAt, profileInstanceId: a.profileInstanceId, createdAt: a.createdAt, deleted: false,
+    previousConversations: (a.previousConversations || []).map((p) => ({ conversationId: p.conversationId, conversationUrl: p.conversationUrl, reason: p.reason, until: p.until })),
+  };
+}
+
+let knownAgents = {};
+async function syncAgents() {
+  const agents = (await chrome.storage.local.get('agents')).agents || [];
+  const seen = {};
+  for (const a of agents) {
+    const p = agentPayload(a);
+    seen[a.id] = { name: p.name, projectName: p.projectName, conversationId: p.conversationId, conversationUrl: p.conversationUrl };
+    await enqueue('agent.upsert', p, `agent:${a.id}:${await sha(JSON.stringify(p))}`);
+  }
+  for (const [id, old] of Object.entries(knownAgents)) {
+    if (!seen[id]) await enqueue('agent.upsert', { agentId: id, ...old, deleted: true }, `agent-del:${id}:${Date.now()}`);
+  }
+  knownAgents = seen;
+}
+
+async function syncSettings() {
+  const s = (await chrome.storage.local.get('settings')).settings;
+  if (!s) return;
+  const { liveEnabled, ...rest } = s; // the live toggle is a local safety switch, not synced state
+  await enqueue('settings.upsert', { key: 'extension', value: rest }, `settings:${await sha(JSON.stringify(rest))}`);
+}
+
+async function syncOrchestrator() {
+  const state = (await chrome.storage.local.get('orchestrator.v2'))['orchestrator.v2'];
+  if (!state) return;
+  await enqueue('orchestrator.snapshot', { state }, `orch:${await sha(JSON.stringify(state))}`);
+}
+
+export async function syncRuns(runs) {
+  for (const r of Object.values(runs || {})) {
+    if (!r?.runId) continue;
+    const conv = r.binding?.conversationId || null;
+    const p = {
+      runId: r.runId, agentId: r.agentId, conversationId: conv, mode: r.mode, prompt: r.prompt, maxCycles: r.maxCycles,
+      cycles: r.cycles, continuations: r.continuations, rollovers: r.rollovers || 0, status: r.status, phase: r.phase,
+      stopReason: r.stopReason, startedAt: r.startedAt, updatedAt: r.updatedAt,
+    };
+    await enqueue('run.upsert', p, `run:${r.runId}:${r.status}:${r.cycles}:${r.rollovers || 0}:${r.phase}`);
+    if (r.cycles > 0) {
+      await enqueue('cycle.upsert', { runId: r.runId, cycleNumber: r.cycles, conversationId: conv, status: 'completed', completedAt: r.updatedAt }, `cycle:${r.runId}:${r.cycles}`);
+    }
+    await enqueue('runtime.state', { agentId: r.agentId, conversationId: conv, activeRunId: r.status === 'running' ? r.runId : null, execution: r.status, readiness: r.phase, at: r.updatedAt }, `rt:${r.agentId}:${r.runId}:${r.status}:${r.phase}:${r.cycles}`);
+  }
+}
+
+let snapTimer = null;
+let rtTimer = null;
+function scheduleSnapshot(which) {
+  clearTimeout(snapTimer);
+  snapTimer = setTimeout(async () => { for (const f of which) await f().catch(() => {}); }, 1500);
+  snapTimer.unref?.();
+}
+
+/** Called once at service-worker start. Pushes the current state (one-time migration, idempotent) and follows changes. */
+export function startSync() {
+  const all = [syncAgents, syncSettings, syncOrchestrator];
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local') {
+      const fns = [];
+      if (changes.agents) fns.push(syncAgents);
+      if (changes.settings) fns.push(syncSettings);
+      if (changes['orchestrator.v2']) fns.push(syncOrchestrator);
+      if (fns.length) scheduleSnapshot(fns);
+    } else if (area === 'session' && (changes.autoContinueRuns || changes.promptReadiness)) {
+      if (changes.autoContinueRuns) syncRuns(changes.autoContinueRuns.newValue).catch(() => {});
+      clearTimeout(rtTimer); rtTimer = setTimeout(() => syncRuntime().catch(() => {}), 800);
+    }
+  });
+  (async () => {
+    for (const f of all) await f().catch(() => {});
+    const runs = (await chrome.storage.session.get('autoContinueRuns')).autoContinueRuns;
+    await syncRuns(runs).catch(() => {});
+    await syncRuntime().catch(() => {});
+    scheduleFlush(100);
+  })();
+}
+
+// ---------- recorder for engine events ----------
+export async function recordEngineEvent(evt) {
+  const { kind, agentId } = evt;
+  if (kind === 'prompt') {
+    const agent = ((await chrome.storage.local.get('agents')).agents || []).find((a) => a.id === agentId);
+    if (!agent) return;
+    const conv = agent.conversationId;
+    const base = `${agentId}:${conv}:${evt.at}`;
+    const verified = evt.result?.status === 'verified';
+    if (verified) {
+      await enqueue('message.append', { agentId, conversationId: conv, conversationUrl: agent.conversationUrl, clientKey: `prompt:${base}`, role: 'user', content: evt.command, source: 'drvo-send', at: evt.at }, `msg:prompt:${base}`);
+    }
+    await enqueue('command.record', {
+      key: `cmd:${base}`, agentId, conversationId: conv, kind: 'prompt', source: evt.source || 'drvo', messageClientKey: verified ? `prompt:${base}` : null,
+      status: evt.result?.status, errorCode: evt.result?.code || null, evidence: evt.result?.detail ?? null, at: evt.at, verifiedAt: verified ? Date.now() : null,
+    }, `cmd:${base}:${evt.result?.status}`);
+  } else if (kind === 'replies') {
+    // Replies collected for the approved "conversation full" handover (the only place replies are read).
+    for (const text of evt.replies || []) {
+      const h = await sha(text);
+      await enqueue('message.append', { agentId, conversationId: evt.conversationId, conversationUrl: evt.conversationUrl, clientKey: `reply:${h}`, role: 'assistant', content: text, source: 'rollover', at: evt.at }, `msg:reply:${evt.conversationId}:${h}`);
+    }
+  } else if (kind === 'rollover-sent') {
+    const agent = ((await chrome.storage.local.get('agents')).agents || []).find((a) => a.id === agentId);
+    if (!agent) return;
+    const base = `${agentId}:${evt.conversationId}:${evt.at}`;
+    await enqueue('agent.upsert', agentPayload(agent), `agent:${agentId}:${await sha(JSON.stringify(agentPayload(agent)))}`);
+    await enqueue('message.append', { agentId, conversationId: evt.conversationId, conversationUrl: evt.conversationUrl, clientKey: `prompt:${base}`, role: 'user', content: evt.command, source: 'rollover', at: evt.at }, `msg:prompt:${base}`);
+    await enqueue('command.record', { key: `cmd:${base}`, agentId, conversationId: evt.conversationId, kind: 'rollover', source: 'auto-continue', messageClientKey: `prompt:${base}`, status: 'verified', at: evt.at, verifiedAt: Date.now() }, `cmd:${base}`);
+    await enqueue('checkpoint.add', { key: `cp:rollover:${base}`, agentId, conversationId: evt.conversationId, reason: 'rollover', summary: `Continued from ${evt.oldConversationId}`, nextAction: evt.prompt || null, at: evt.at }, `cp:rollover:${base}`);
+  }
+}
+
+/** Stored context for continuing a new chat (last replies, checkpoint, summary, tasks, decisions). Null if the backend is down. */
+export async function fetchContext(agentId) {
+  try {
+    const r = await bfetch(`/agents/${encodeURIComponent(agentId)}/context`, { signal: AbortSignal.timeout(6000) });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch { return null; }
+}
+
+/** Prepared execution requests (human-approved send happens in the panel). Null if the backend is down. */
+export async function fetchQueue(agentId) {
+  try {
+    const r = await bfetch(`/agents/${encodeURIComponent(agentId)}/queue`, { signal: AbortSignal.timeout(6000) });
+    if (!r.ok) return null;
+    return (await r.json()).requests || [];
+  } catch { return null; }
+}
+
+/** Agent hub: inbox, task queue, review/info requests, notifications, pending decisions, next action. Null if unavailable. */
+export async function fetchHub(agentId) {
+  try {
+    const r = await bfetch(`/agents/${encodeURIComponent(agentId)}/hub`, { signal: AbortSignal.timeout(6000) });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch { return null; }
+}
+
+/** Report a VERIFIED send of a prepared request (never called for rejected/unknown sends). */
+export async function reportExecutionSent(requestId, agentId, conversationId) {
+  const k = `execsent:${requestId}`;
+  await enqueue('execution.sent', { requestId, agentId, conversationId: conversationId || null, messageKey: k }, k);
+}
+
+// ---------- activity log + runtime/readiness state ----------
+const SKIP_EVENTS = new Set(['readiness.sampled']);
+export async function recordLog(entry, scope = {}) {
+  if (SKIP_EVENTS.has(entry.event)) return;
+  const h = await sha(`${entry.t}|${entry.event}|${entry.agentId}|${entry.msg}`);
+  await enqueue('event.log', { key: `ev:${h}`, agentId: entry.agentId, projectId: scope.projectId || null, taskId: scope.taskId || null, event: entry.event, level: entry.level, audit: !!scope.audit, msg: entry.msg, data: entry.data, at: entry.t }, `ev:${h}`);
+}
+
+/** Connection / readiness / execution state per agent, from the single sources the UI also uses. */
+export async function syncRuntime() {
+  const agents = (await chrome.storage.local.get('agents')).agents || [];
+  const ready = (await chrome.storage.session.get('promptReadiness')).promptReadiness || {};
+  const runs = (await chrome.storage.session.get('autoContinueRuns')).autoContinueRuns || {};
+  for (const a of agents) {
+    const r = ready[a.id] || {};
+    const st = r.status && typeof r.status === 'object' ? r.status : { state: r.status, reason: r.reason };
+    const run = runs[a.id];
+    const p = {
+      agentId: a.id, conversationId: a.conversationId, connection: a.connection,
+      readiness: st.state || null, readinessReason: st.reason || null,
+      execution: run?.status || 'idle', activeRunId: run?.status === 'running' ? run.runId : null, at: Date.now(),
+    };
+    const sig = JSON.stringify([p.connection, p.readiness, p.readinessReason, p.execution, p.activeRunId, p.conversationId]);
+    await enqueue('runtime.state', p, `rt2:${a.id}:${await sha(sig)}`);
+  }
+}

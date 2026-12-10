@@ -1,0 +1,8 @@
+{
+  "server": "localhost\\SQLEXPRESS",
+  "driver": "ODBC Driver 17 for SQL Server",
+  "database": "DRVO_AgentControl",
+  "port": 47321,
+  "extensionId": "eonbilgoipcmbfneflamndjcbifckpmc",
+  "_comment": "Copy is written by backend/Setup-DRVO-Backend.cmd to %LOCALAPPDATA%\\DRVO\\backend.json. Do not put passwords here; SQL uses Windows integrated auth. Tokens live in %LOCALAPPDATA%\\DRVO\\api-tokens.json."
+}

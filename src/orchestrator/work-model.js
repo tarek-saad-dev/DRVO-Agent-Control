@@ -1,0 +1,133 @@
+// Work-model helpers for the orchestration engine (pure; no chrome.* / DOM).
+//   * parseMockResponse — structured reading of LOCAL MOCK responses only. Live ChatGPT output is
+//     never read; for live agents the same structure is entered by the operator.
+//   * buildInstruction  — the prepared instruction for any unit (task, review, plan, request, handover).
+//   * buildHandover     — complete, structured context handover text for a replacement conversation.
+
+export const INSTRUCTION_MAX = 4000; // the Chrome adapter's command limit (policy LIMITS.maxCommandLength)
+
+const REF_KINDS = { repo: 'repos', file: 'files', branch: 'branches', commit: 'commits', pr: 'prs' };
+export const emptyRefs = () => ({ repos: [], files: [], branches: [], commits: [], prs: [] });
+
+/** Parse a mock agent's response into the structure the operator would otherwise enter. */
+export function parseMockResponse(text) {
+  const out = { claimed: [], refs: emptyRefs(), tests: [], decisions: [], contracts: [], requests: [], subtasks: [], answer: null, verdict: null, notes: null, reworkCriteria: null };
+  for (const raw of String(text || '').split('\n')) {
+    const line = raw.trim();
+    let m;
+    if ((m = line.match(/^DONE:\s*(.+)$/))) out.claimed.push(m[1].trim());
+    else if ((m = line.match(/^REF\s+(repo|file|branch|commit|pr):\s*(.+)$/i))) out.refs[REF_KINDS[m[1].toLowerCase()]].push(m[2].trim());
+    else if ((m = line.match(/^TEST\s+(.+?):\s*(PASS|FAIL)\b\s*(.*)$/i))) out.tests.push({ name: m[1].trim(), result: m[2].toUpperCase(), note: m[3].trim() || null });
+    else if ((m = line.match(/^DECISION:\s*(.+)$/))) out.decisions.push(m[1].trim());
+    else if ((m = line.match(/^CONTRACT\s+([\w.-]+)\s+v(\d+):\s*(.+)$/))) out.contracts.push({ name: m[1], version: Number(m[2]), body: m[3].trim() });
+    else if ((m = line.match(/^REQUEST\s+@([\w~.-]+):\s*(.+)$/))) out.requests.push({ to: m[1], body: m[2].trim() });
+    else if ((m = line.match(/^SUBTASK\s+([\w-]+):\s*(.+)$/))) out.subtasks.push(parseSubtask(m[1], m[2]));
+    else if ((m = line.match(/^ANSWER:\s*(.+)$/))) out.answer = m[1].trim();
+    else if (/^APPROVED\b/.test(line)) out.verdict = 'approved';
+    else if ((m = line.match(/^REWORK-CRITERIA:\s*(.+)$/))) out.reworkCriteria = m[1].split(';').map((s) => s.trim()).filter(Boolean);
+    else if ((m = line.match(/^REWORK:\s*(.+)$/))) { out.verdict = 'rework'; out.notes = m[1].trim(); }
+  }
+  return out;
+}
+
+/** "title | crit a; crit b | after: k1,k2 | writes: r1 | needs: c1" */
+function parseSubtask(key, spec) {
+  const [title, crit = '', ...opts] = spec.split('|').map((s) => s.trim());
+  const st = { key, title, criteria: crit.split(';').map((s) => s.trim()).filter(Boolean), after: [], writes: [], needsContracts: [] };
+  for (const o of opts) {
+    const m = o.match(/^(after|writes|needs):\s*(.*)$/);
+    if (!m) continue;
+    const list = m[2].split(',').map((s) => s.trim()).filter(Boolean);
+    if (m[1] === 'after') st.after = list; else if (m[1] === 'writes') st.writes = list; else st.needsContracts = list;
+  }
+  return st;
+}
+
+const bullet = (items, empty = '- (none)') => (items.length ? items.map((i) => `- ${i}`).join('\n') : empty);
+
+/** Instruction text for a unit. ctx carries project/agent/root data resolved by the orchestrator. */
+export function buildInstruction(unit, ctx) {
+  const { project, root, agentName, contracts = [], decisions = [], reworkNotes = null, requester = null, planOwner = false } = ctx;
+  const head = `[DRVO ${unit.kind.toUpperCase()} ${unit.id}] Project: ${project?.name || '-'} · Agent: ${agentName}`;
+  let body;
+  if (unit.kind === 'work') {
+    body = [
+      `Task: ${root.title}`,
+      root.requirements ? `Requirements:\n${root.requirements}` : null,
+      `Acceptance criteria for this round:\n${bullet(unit.checklist.map((i) => i.text))}`,
+      reworkNotes ? `Supervisor rework notes: ${reworkNotes}` : null,
+      contracts.length ? `Agreed technical contracts:\n${bullet(contracts.map((c) => `${c.name} v${c.version}: ${c.body}`))}` : null,
+      decisions.length ? `Project decisions:\n${bullet(decisions.map((d) => d.text))}` : null,
+      'When finished, report which acceptance criteria are complete and the evidence (files, commits, test results).',
+    ];
+  } else if (unit.kind === 'review') {
+    const crit = root.criteria.filter((c) => unit.reviewCriteria?.includes(c.id));
+    body = [
+      `Review task: ${root.title}`,
+      root.requirements ? `Original requirements:\n${root.requirements}` : null,
+      `Criteria claimed complete by the executor (verify each):\n${bullet(crit.map((c) => c.text))}`,
+      `Executor references: ${refSummary(root.refs) || 'none recorded'}`,
+      root.tests.length ? `Recorded test results:\n${bullet(root.tests.map((t) => `${t.name}: ${t.result}`))}` : null,
+      'Reply with APPROVED, or REWORK with notes and the criteria that need rework.',
+    ];
+  } else if (unit.kind === 'plan') {
+    body = [
+      `Planning request for: ${root.title}`,
+      root.requirements ? `Requirements:\n${root.requirements}` : null,
+      `${planOwner ? 'You own this plan.' : ''} Break the work into subtasks, each with acceptance criteria, dependencies and the shared resources it changes.`,
+    ];
+  } else if (unit.kind === 'comm') {
+    body = [`Information request from ${requester || 'another agent'} (same project):`, unit.commBody, 'Please answer precisely; the answer is shared with the requesting agent.'];
+  } else if (unit.kind === 'context') {
+    body = [unit.command];
+  } else {
+    body = [unit.command];
+  }
+  return clipInstruction([head, ...body].filter(Boolean).join('\n\n'));
+}
+
+export function clipInstruction(text) {
+  if (text.length <= INSTRUCTION_MAX) return text;
+  const note = '\n\n[Truncated to the 4000-character command limit. The full checkpoint is in DRVO.]';
+  return text.slice(0, INSTRUCTION_MAX - note.length) + note;
+}
+
+function refSummary(refs) {
+  if (!refs) return '';
+  return Object.entries(refs).filter(([, v]) => v.length).map(([k, v]) => `${k}: ${v.join(', ')}`).join(' · ');
+}
+
+/** Complete context handover (structured checkpoint → text). */
+export function buildHandover(cp, { limit = INSTRUCTION_MAX } = {}) {
+  const lines = [
+    `DRVO CONTEXT HANDOVER — agent "${cp.agent.name}" (${cp.agent.role}), project "${cp.project?.name || '-'}"`,
+    `This conversation continues the work of the same agent. Identity: ${cp.agent.id}. Generated ${new Date(cp.generatedAt).toISOString()}.`,
+  ];
+  for (const t of cp.tasks) {
+    lines.push('', `## ${t.title} [${t.role}] — ${t.status}`);
+    if (t.requirements) lines.push(`Original requirements: ${t.requirements}`);
+    lines.push(`Acceptance criteria: ${t.criteria.map((c) => `${c.text} (${c.state})`).join('; ') || '-'}`);
+    if (t.checklist.length) lines.push(`Checklist: ${t.checklist.map((s) => `${s.title} (${s.status})`).join('; ')}`);
+    lines.push(`Verified completed work: ${t.verifiedWork.join('; ') || 'none yet'}`);
+    lines.push(`Remaining work: ${t.remainingWork.join('; ') || 'none'}`);
+    if (t.decisions.length) lines.push(`Technical decisions: ${t.decisions.join('; ')}`);
+    if (t.contracts.length) lines.push(`Contracts: ${t.contracts.join('; ')}`);
+    const refs = refSummary(t.refs);
+    if (refs) lines.push(`Files/repos/branches/commits/PRs: ${refs}`);
+    if (t.tests.length) lines.push(`Test results: ${t.tests.map((x) => `${x.name}=${x.result}`).join('; ')}`);
+    if (t.blockers.length) lines.push(`Known blockers: ${t.blockers.join('; ')}`);
+    if (t.pendingApprovals.length) lines.push(`Pending approvals: ${t.pendingApprovals.join('; ')}`);
+    lines.push(`Next required action: ${t.nextAction}`);
+  }
+  if (!cp.tasks.length) lines.push('', 'No assigned tasks yet.');
+  lines.push('', 'Acknowledge with a short summary of the context before continuing.');
+  const text = lines.join('\n');
+  return text.length <= limit ? text : text.slice(0, limit - 90) + '\n[Truncated for the command limit; the full structured checkpoint is stored in DRVO.]';
+}
+
+/** Small stable hash (FNV-1a) for recording which text was sent, without storing it twice. */
+export function textHash(s) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, '0');
+}

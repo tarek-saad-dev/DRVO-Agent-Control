@@ -1,0 +1,66 @@
+# Dependencies
+node_modules/
+
+# Compiled backend (source of truth is backend/src)
+backend/dist/
+*.tsbuildinfo
+
+# Local Chrome install copy and deploy lock (not source)
+installed/
+installed.deploy.lock
+
+# Scratch / leftover trees
+_to_delete/
+_tmp-gh-auth.ps1
+_tmp-repo-url.txt
+
+# Redundant local release zips and versioned unpacked copies
+# Source + tools/build-release.mjs are canonical; operators build locally.
+release/
+*.zip
+
+# Test evidence, screenshots, local run logs (may contain UI of real chats)
+docs/evidence/
+backend/*-result.json
+backend/setup-result.txt
+*.log
+
+# Secrets and machine-local configuration (never commit)
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.pfx
+*.p12
+id_rsa
+id_ed25519
+api-tokens.json
+**/backend.json
+desktop/chrome-profile.txt
+desktop/chrome-profile.detected.txt
+
+# SQL Server databases and backups
+*.mdf
+*.ldf
+*.ndf
+*.bak
+*.trn
+
+# Caches and test output
+.cache/
+.turbo/
+coverage/
+playwright-report/
+test-results/
+.nyc_output/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.swp
+*~

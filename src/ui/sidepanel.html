@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DRVO Agent Control</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="dot"></span><strong>DRVO Agent Control</strong></div>
+    <div class="row" style="margin:0"><span id="live-badge" class="pill" data-testid="live-badge" title="Global live-send switch. When ON, every ChatGPT send still needs your per-send confirmation."></span><button class="ghost" id="btn-workspace" data-testid="open-workspace" title="Open the workspace in its own window">Workspace window</button><span class="ver" id="version" data-testid="version"></span></div>
+  </header>
+
+  <div id="update-banner" class="update-banner" data-testid="update-banner" hidden></div>
+  <main>
+    <div class="col col-main">
+      <!-- Agents: the primary controller. Each card is a compact agent controller; no project or
+           task is required for the standalone flow. -->
+      <section class="card agents-primary" aria-labelledby="h-agents">
+        <div class="card-h"><h2 id="h-agents">Agents</h2><button class="ghost" id="btn-refresh" title="Check current conversation readiness without sending">Refresh Status</button></div>
+        <ul id="agent-list" class="list" data-testid="agent-list"></ul>
+        <p id="agents-empty" class="muted">No agents yet. Add one from an open conversation tab below.</p>
+        <details id="add-box" data-testid="add-box">
+          <summary>Add Agent</summary>
+          <p class="muted small">Open conversation tabs this extension may bind to:</p>
+          <ul id="tab-list" class="list" data-testid="tab-list"></ul>
+          <form id="add-form" hidden>
+            <div class="muted small" id="add-target"></div>
+            <label>Agent name <input id="add-name" maxlength="60" required data-testid="add-name" /></label>
+            <label>Project <input id="add-project" maxlength="60" placeholder="Default" data-testid="add-project" /></label>
+            <label>Environment <select id="add-env" data-testid="add-env"><option>Test</option><option>Production</option></select></label>
+            <div class="row"><button type="submit" class="primary" data-testid="add-submit">Register agent</button><button type="button" class="ghost" id="add-cancel">Cancel</button></div>
+          </form>
+        </details>
+      </section>
+
+      <!-- Browser Workspace (selected conversation) -->
+      <section class="card" aria-labelledby="h-ws">
+        <div class="card-h"><h2 id="h-ws">Browser Workspace</h2></div>
+        <div id="ws" data-testid="workspace"><p class="muted">Select an agent.</p></div>
+      </section>
+
+      <!-- Advanced Workspace (workspace window only): projects, tasks, communication,
+           checkpoints and orchestration controls. Collapsed by default — the agent cards above
+           are the primary interface and need none of this. -->
+      <details id="advanced-workspace" class="card ws-only adv" data-testid="advanced-workspace">
+        <summary>Advanced Workspace — projects, tasks, communication &amp; checkpoints</summary>
+
+        <div class="global" data-testid="global-controls">
+          <span class="muted small">Task work</span>
+          <span id="orch-run" class="pill" data-testid="orch-run">idle</span>
+          <button id="orch-start" class="primary" data-testid="orch-start" title="Start automatic execution for local MOCK agents. ChatGPT agents always wait for your confirmed sends.">Start</button>
+          <button id="orch-pause" data-testid="orch-pause" title="Pause all task work (no dispatch, no new prepared instructions, task sends refused)">Pause all</button>
+          <button id="orch-resume" data-testid="orch-resume">Resume all</button>
+          <button id="orch-stop" class="danger" data-testid="orch-stop" title="Safe stop: nothing new starts; work already sent finishes and is recorded">Stop all</button>
+        </div>
+
+        <!-- Projects -->
+        <section class="card" aria-labelledby="h-projects" data-testid="projects">
+          <div class="card-h"><h2 id="h-projects">Projects</h2></div>
+          <ul id="project-list" class="list" data-testid="project-list"></ul>
+          <form id="project-form" class="row" data-testid="project-form">
+            <input id="project-name" maxlength="80" placeholder="New project name" data-testid="project-name" required />
+            <button type="submit" data-testid="project-create">Add</button>
+          </form>
+          <div class="row small"><button id="orch-load-demo" class="ghost" data-testid="orch-load-demo">Load demo projects [MOCK]</button><button id="orch-delete-demo" class="ghost" data-testid="orch-delete-demo">Delete demo projects</button></div>
+        </section>
+
+        <!-- Project agents -->
+        <section class="card" aria-labelledby="h-team" data-testid="team">
+          <div class="card-h"><h2 id="h-team">Project agents</h2></div>
+          <ul id="team-list" class="list" data-testid="team-list"></ul>
+          <details id="assign-box" data-testid="assign-box">
+            <summary>Assign a registered conversation</summary>
+            <label>Conversation agent <select id="assign-agent" data-testid="assign-agent"></select></label>
+            <label>Role <select id="assign-role" data-testid="assign-role"><option value="executor">Executor</option><option value="supervisor">Supervisor</option></select></label>
+            <div class="row"><button id="assign-submit" data-testid="assign-submit">Assign to project</button></div>
+          </details>
+        </section>
+
+        <!-- Project orchestration -->
+        <section class="card" aria-labelledby="h-orch" data-testid="orchestration">
+          <div class="card-h"><h2 id="h-orch">Project</h2><span id="project-title" class="muted small" data-testid="project-title"></span></div>
+          <div id="project-summary" class="small" data-testid="project-summary"></div>
+          <nav class="tabs" role="tablist">
+            <button class="tab sel" data-view="tasks" data-testid="tab-tasks" role="tab">Tasks</button>
+            <button class="tab" data-view="comms" data-testid="tab-comms" role="tab">Communication</button>
+            <button class="tab" data-view="delivery" data-testid="tab-delivery" role="tab">Conflicts &amp; delivery</button>
+            <button class="tab" data-view="history" data-testid="tab-history" role="tab">History</button>
+          </nav>
+          <div id="view-tasks" class="view" data-testid="view-tasks">
+            <div id="orch-projects" data-testid="orch-projects"></div>
+            <details id="task-form-box" data-testid="task-form-box">
+              <summary>New task</summary>
+              <form id="task-form" class="grid2" data-testid="task-form">
+                <label class="span2">Title <input id="tf-title" maxlength="120" required data-testid="tf-title" /></label>
+                <label class="span2">Original requirements <textarea id="tf-req" rows="3" maxlength="8000" data-testid="tf-req"></textarea></label>
+                <label>Executor <select id="tf-exec" required data-testid="tf-exec"></select></label>
+                <label>Supervisor <select id="tf-sup" data-testid="tf-sup"></select></label>
+                <label class="span2">Acceptance criteria (one per line) <textarea id="tf-crit" rows="3" data-testid="tf-crit"></textarea></label>
+                <label class="span2">Subtasks — optional, one per line: <code>key: Title | criterion; criterion | after: key | writes: db:x | needs: contract</code><textarea id="tf-sub" rows="3" data-testid="tf-sub"></textarea></label>
+                <label>Depends on <select id="tf-deps" multiple size="3" data-testid="tf-deps"></select></label>
+                <div>
+                  <label>Changes shared resources (comma separated) <input id="tf-writes" placeholder="db:customers, api:points" data-testid="tf-writes" /></label>
+                  <label>Needs contracts <input id="tf-needs" placeholder="rewards-ledger-api" data-testid="tf-needs" /></label>
+                </div>
+                <label class="check"><input type="checkbox" id="tf-plan" data-testid="tf-plan" /> Ask the planner (supervisor, else executor) to produce the subtasks</label>
+                <label class="check"><input type="checkbox" id="tf-approval" data-testid="tf-approval" /> Requires my approval before it starts</label>
+                <div class="row span2"><button type="submit" class="primary" id="tf-create" data-testid="tf-create">Create task</button></div>
+              </form>
+            </details>
+          </div>
+          <div id="view-comms" class="view" hidden data-testid="view-comms">
+            <div class="split">
+              <div><h3>Decisions</h3><ul id="decisions" class="list small" data-testid="decisions"></ul></div>
+              <div><h3>Technical contracts</h3><ul id="contracts" class="list small" data-testid="contracts"></ul></div>
+            </div>
+            <h3>Messages</h3>
+            <ul id="comms" class="list small msgs" data-testid="comms"></ul>
+            <form id="post-form" class="grid2" data-testid="post-form">
+              <label>Type <select id="pf-kind" data-testid="pf-kind"><option value="decision">Decision</option><option value="contract">Technical contract</option><option value="request">Information request to an agent</option><option value="notice">Notice</option></select></label>
+              <label>To / name <select id="pf-to" data-testid="pf-to"></select><input id="pf-name" placeholder="contract name" data-testid="pf-name" hidden /></label>
+              <label class="span2">Text <textarea id="pf-body" rows="2" maxlength="2000" required data-testid="pf-body"></textarea></label>
+              <div class="row span2"><button type="submit" id="pf-post" data-testid="pf-post">Post</button></div>
+            </form>
+          </div>
+          <div id="view-delivery" class="view" hidden data-testid="view-delivery">
+            <h3>Potential conflicts</h3><ul id="conflicts" class="list small" data-testid="conflicts"></ul>
+            <h3>Delivery coordination</h3><div id="delivery" class="small" data-testid="delivery"></div>
+          </div>
+          <div id="view-history" class="view" hidden data-testid="view-history">
+            <form id="hist-form" class="row" data-testid="hist-form">
+              <input id="hist-text" placeholder="Search history…" data-testid="hist-text" style="flex:1" />
+              <select id="hist-scope" data-testid="hist-scope"><option value="project">This project</option><option value="all">All</option></select>
+              <select id="hist-cls" data-testid="hist-cls"><option value="">All records</option><option value="audit">Audit only</option><option value="diag">Diagnostics</option></select>
+              <button type="submit" data-testid="hist-search">Search</button>
+            </form>
+            <ol id="hist" class="log" data-testid="hist"></ol>
+            <div class="row small"><button id="hist-more" class="ghost" data-testid="hist-more" hidden>Older…</button><span class="spacer"></span><button id="hist-export" class="ghost" data-testid="hist-export">Export audit records</button><span id="hist-stats" class="muted" data-testid="hist-stats"></span></div>
+          </div>
+        </section>
+
+        <!-- Conversation monitor -->
+        <section class="card" aria-labelledby="h-mon" data-testid="conversation-monitor-card">
+          <div class="card-h"><h2 id="h-mon">Conversation monitor</h2></div>
+          <ul id="conversation-monitor" class="list small" data-testid="conversation-monitor"></ul>
+        </section>
+
+        <!-- Context checkpoints -->
+        <section class="card" aria-labelledby="h-ctx" data-testid="checkpoints">
+          <div class="card-h"><h2 id="h-ctx">Context checkpoints</h2></div>
+          <table class="tbl small" data-testid="orch-contexts"><thead><tr><th>Agent</th><th>Latest checkpoint</th><th>Conversations</th></tr></thead><tbody id="orch-contexts"></tbody></table>
+          <pre id="handover" class="handover small" data-testid="handover" hidden></pre>
+        </section>
+
+        <!-- Adapter capability matrix -->
+        <section class="card" aria-labelledby="h-caps" data-testid="capability-matrix">
+          <div class="card-h"><h2 id="h-caps">Adapters &amp; capabilities</h2></div>
+          <div id="caps" class="small"></div>
+        </section>
+      </details>
+    </div>
+
+    <div class="col col-side">
+      <!-- Command Controller -->
+      <section class="card" aria-labelledby="h-cmd">
+        <div class="card-h"><h2 id="h-cmd">Command Controller</h2><span id="phase" class="pill" data-testid="phase">idle</span></div>
+        <div id="task-step" class="taskstep" data-testid="task-step" hidden></div>
+        <div id="exec-queue" class="taskstep" data-testid="exec-queue" hidden></div>
+        <div id="agent-hub" class="taskstep" data-testid="agent-hub" hidden></div>
+        <textarea id="cmd" rows="3" maxlength="4000" placeholder="Command for the selected agent…" data-testid="cmd"></textarea>
+        <div class="row" style="margin-top:4px"><button class="ghost" id="btn-testmsg" data-testid="insert-test">Insert Phase 01 test message</button></div>
+        <div id="preview" class="preview small" data-testid="preview" hidden></div>
+        <label id="live-confirm-row" class="check" hidden><input type="checkbox" id="live-confirm" data-testid="live-confirm" /> Confirm this single live submission to ChatGPT</label>
+        <div class="row">
+          <button id="btn-send" class="primary" data-testid="send">Send Command</button>
+          <button id="btn-stop" class="danger" data-testid="stop">Stop</button>
+        </div>
+        <div id="status" class="status" role="status" data-testid="status"></div>
+      </section>
+
+      <!-- Needs attention (workspace): task warnings AND agent warnings, clearly separated -->
+      <section class="card ws-only" aria-labelledby="h-queues" data-testid="queues">
+        <div class="card-h"><h2 id="h-queues">Needs attention</h2></div>
+        <h3>Agent warnings</h3><ul id="q-agents" class="list small" data-testid="q-agents"></ul>
+        <h3>Waiting for your send</h3><ul id="q-operator" class="list small" data-testid="q-operator"></ul>
+        <h3>Pending approvals</h3><ul id="orch-approvals" class="list small" data-testid="orch-approvals"></ul>
+        <h3>Pending reviews</h3><ul id="q-reviews" class="list small" data-testid="q-reviews"></ul>
+        <h3>Blocked</h3><ul id="orch-blocked" class="list small" data-testid="orch-blocked"></ul>
+        <div id="orch-overall" class="small muted" data-testid="orch-overall"></div>
+      </section>
+
+      <!-- Settings -->
+      <section class="card" aria-labelledby="h-set">
+        <div class="card-h"><h2 id="h-set">Settings</h2></div>
+        <label class="check"><input type="checkbox" id="live-enabled" data-testid="live-enabled" /> Allow live ChatGPT submissions (manual sends require confirmation)</label>
+        <div id="deploy-info" class="muted small" data-testid="deploy-info"></div>
+        <div class="row small"><span id="perm-state" class="muted" data-testid="perm-state"></span><button class="ghost" id="btn-grant" data-testid="grant">Grant ChatGPT site access</button></div>
+        <details class="ws-only" id="retention-box" data-testid="retention-box">
+          <summary>History retention &amp; storage</summary>
+          <div class="grid2 small">
+            <label>Diagnostic records kept <input id="ret-diag" type="number" min="100" data-testid="ret-diag" /></label>
+            <label>Diagnostic age (days) <input id="ret-age" type="number" min="1" data-testid="ret-age" /></label>
+            <label>Audit retention after export (days) <input id="ret-audit" type="number" min="30" data-testid="ret-audit" /></label>
+            <div class="row"><button id="ret-save" data-testid="ret-save">Save</button><button id="ret-clean" class="ghost" data-testid="ret-clean">Clean up now</button></div>
+          </div>
+          <div id="storage-stats" class="muted small" data-testid="storage-stats"></div>
+        </details>
+      </section>
+
+      <!-- Activity Log -->
+      <section class="card" aria-labelledby="h-log">
+        <div class="card-h"><h2 id="h-log">Activity Log</h2><button class="ghost" id="btn-clear-log">Clear</button></div>
+        <ol id="log" class="log" data-testid="log"></ol>
+      </section>
+    </div>
+  </main>
+  <dialog id="dlg" data-testid="dialog"><form method="dialog" id="dlg-form"><div id="dlg-body"></div><div class="row"><button value="ok" class="primary" id="dlg-ok" data-testid="dlg-ok">Save</button><button value="cancel" class="ghost" data-testid="dlg-cancel">Cancel</button></div></form></dialog>
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>

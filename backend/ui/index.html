@@ -1,0 +1,744 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="drvo-token" content="__DRVO_TOKEN__">
+<script>(function(){var m=document.querySelector('meta[name="drvo-token"]'),t=m?m.content:'';var of=window.fetch;window.fetch=function(u,o){o=o||{};if(typeof u==='string'&&u.charAt(0)==='/'){var h=new Headers(o.headers||{});h.set('X-DRVO-Token',t);o.headers=h;}return of.call(window,u,o);};window.DRVO_DL=function(id,name){fetch('/files/'+id).then(function(r){if(!r.ok)throw new Error(r.status);return r.blob();}).then(function(b){var a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name||'file';document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},1000);}).catch(function(e){alert('فشل التنزيل: '+e.message);});};})();</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DRVO Workspace</title>
+<style>
+.ovl{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:50;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:30px 10px}.mdl{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;max-width:760px;width:100%;padding:14px}.mdl h4{margin:12px 0 4px}
+:root{--bg:#F7F9FC;--card:#fff;--ink:#0B0F14;--mute:#5b6676;--line:#dde3ec;--acc:#1c7c34;--accbg:#7BF36A;--accink:#0B0F14;--ok:#1c7c34;--warn:#a15c00;--bad:#c0262d;--shadow:0 1px 2px rgba(11,15,20,.06)}
+:root[data-theme=dark]{--bg:#0B0F14;--card:#151B23;--ink:#F7F9FC;--mute:#9aa6b6;--line:#26303c;--acc:#7BF36A;--accbg:#7BF36A;--accink:#0B0F14;--ok:#7BF36A;--warn:#f0b24a;--bad:#ff7b7b;--shadow:none}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0B0F14;--card:#151B23;--ink:#F7F9FC;--mute:#9aa6b6;--line:#26303c;--acc:#7BF36A;--ok:#7BF36A;--warn:#f0b24a;--bad:#ff7b7b;--shadow:none}}
+button{font:inherit;padding:6px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--acc)}button:disabled{opacity:.5;cursor:wait}
+button.primary,.tabs button.on{background:var(--accbg);color:var(--accink);border-color:var(--accbg);font-weight:600}
+input,select,textarea{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 10px;max-width:100%}
+input[type=checkbox]{width:auto}textarea{width:100%}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+header{flex-wrap:wrap}header a.cur{border-bottom:2px solid var(--accbg)}
+details{margin:10px 0}summary{cursor:pointer;color:var(--acc);padding:4px 0}
+.badge{background:var(--bad);color:#fff;border-radius:99px;padding:0 7px;font-size:12px;margin-inline-start:4px}
+.office{width:100%;height:auto;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.office text{font-family:inherit;fill:var(--ink)}.office .mutet{fill:var(--mute)}.office g.clk{cursor:pointer}
+@media(max-width:700px){main{padding:12px}.cards{grid-template-columns:repeat(2,1fr)}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,"Segoe UI",Tahoma,sans-serif}
+header{position:sticky;top:0;background:var(--card);border-bottom:1px solid var(--line);padding:10px 20px;display:flex;gap:14px;align-items:center;z-index:2}
+header a{color:var(--acc);text-decoration:none}header a.logo{font-weight:700;color:var(--ink);text-decoration:none}
+header input{flex:1;max-width:560px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+main{max-width:1100px;margin:0 auto;padding:20px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-bottom:22px}
+.card,.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.num{font-size:26px;font-weight:700}.lbl{color:var(--mute);font-size:13px}
+h2{font-size:17px;margin:22px 0 10px}h3{font-size:15px;margin:0 0 6px}
+.agents{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.agent{cursor:pointer;text-decoration:none;color:inherit;display:block}.agent:hover{border-color:var(--acc)}
+.mute{color:var(--mute);font-size:13px}.pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;border:1px solid var(--line)}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:16px 0}.tabs button{padding:6px 12px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;cursor:pointer;font:inherit}
+.msg{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0;background:var(--card);white-space:pre-wrap;word-break:break-word}
+.msg.user{border-inline-start:4px solid var(--acc)}.msg.assistant{border-inline-start:4px solid var(--ok)}
+.row{padding:8px 0;border-bottom:1px solid var(--line)}.row:last-child{border:0}
+.stop{border-inline-start:4px solid var(--warn)}
+</style>
+</head>
+<body>
+<header><a class="logo" href="#/">DRVO Workspace</a><a href="#/execution">مركز التنفيذ</a><a href="#/projects">المشاريع</a><a href="#/tasks">التاسكات</a><a href="#/team">الفريق</a><a href="#/office">المكتب</a><a href="#/inbox">الرسائل<span id="inb"></span></a><a href="#/meetings">الاجتماعات</a><a href="#/memory">الذاكرة</a><a href="#/conversations">المحادثات</a><a href="#/knowledge">المعرفة</a><a href="#/notifications">الانتباه</a><a href="#/system">النظام</a><a href="#/import">استيراد</a><input id="q" placeholder="ابحث في ذاكرة كل المشاريع والـ Agents..." autocomplete="off"><span class="mute" id="st"></span><button id="theme" aria-label="theme" title="داكن / فاتح">◐</button></header>
+<main id="app"></main>
+<script>
+(function(){
+var app=document.getElementById('app'),qi=document.getElementById('q');
+function h(tag,attrs){var e=document.createElement(tag);attrs=attrs||{};for(var k in attrs){if(k==='class')e.className=attrs[k];else if(k==='text')e.textContent=attrs[k];else if(k==='href')e.setAttribute('href',attrs[k]);else if(k==='on')for(var ev in attrs.on)e.addEventListener(ev,attrs.on[ev]);else e.setAttribute(k,attrs[k]);}
+for(var i=2;i<arguments.length;i++){var c=arguments[i];if(c==null)continue;e.appendChild(typeof c==='string'?document.createTextNode(c):c);}return e;}
+function api(p){return fetch(p,{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error(p+' '+r.status);return r.json();});}
+function dt(s){if(!s)return '';try{return new Date(s).toLocaleString('ar-EG',{hour12:false});}catch(e){return String(s);}}
+function clear(){while(app.firstChild)app.removeChild(app.firstChild);}
+function cls(s){return /connected|active|completed|verified|accepted|done/.test(s)?'ok':/review|stopped|unknown|paused/.test(s)?'warn':/fail|error|closed|rejected/.test(s)?'bad':'';}
+function pill(s){return h('span',{class:'pill '+cls(String(s||'')),text:String(s||'-')});}
+function empty(t){return h('p',{class:'mute',text:t});}
+
+function home(){
+  clear();app.appendChild(h('p',{class:'mute',text:'جارِ التحميل...'}));
+  api('/overview').then(function(o){
+    return api('/agents').then(function(a){clear();
+      var labels=[['agents','Agents'],['projects','مشاريع'],['conversations','محادثات'],['messages','رسائل'],['runs','تشغيلات'],['tasks','تاسكات'],['decisions','قرارات'],['checkpoints','نقاط استعادة'],['summaries','ملخصات'],['attachments','مرفقات']];
+      var cards=h('div',{class:'cards'});labels.forEach(function(l){cards.appendChild(h('div',{class:'card'},h('div',{class:'num',text:String(o.counts[l[0]])}),h('div',{class:'lbl',text:l[1]})));});
+      app.appendChild(cards);
+      if(o.storage)app.appendChild(h('p',{class:'mute',text:'حجم القاعدة: '+o.storage.databaseMb+' MB · ملفات: '+o.storage.files+' ('+Math.round(o.storage.filesBytes/1024)+' KB) · نصوص الرسائل: '+Math.round(o.storage.messageChars/1000)+'K حرف'}));
+      o.projects.forEach(function(p){
+        var mine=a.agents.filter(function(x){return x.projectId.toLowerCase()===p.projectId.toLowerCase()&&!x.deleted;});
+        app.appendChild(h('h2',{text:p.name+'  ·  '+p.agents+' Agents  ·  '+p.tasks+' تاسكات'}));
+        var g=h('div',{class:'agents'});
+        mine.forEach(function(x){g.appendChild(h('a',{class:'card agent',href:'#/agent/'+x.agentId},h('h3',{text:x.name}),h('div',{},pill(x.status),' ',h('span',{class:'mute',text:x.environment})),h('div',{class:'mute',text:x.messages+' رسائل · '+x.conversations+' محادثات · '+x.runs+' تشغيلات'})));});
+        app.appendChild(g);
+      });
+    });
+  }).catch(function(e){clear();app.appendChild(h('p',{class:'bad',text:'تعذر الاتصال بالـ backend: '+e.message}));});
+}
+
+function list(items,render,none){var box=h('div',{class:'panel'});if(!items.length)box.appendChild(empty(none));items.forEach(function(i){box.appendChild(render(i));});return box;}
+
+function agent(id){
+  clear();app.appendChild(h('p',{class:'mute',text:'جارِ التحميل...'}));
+  api('/agents/'+encodeURIComponent(id)+'/profile').then(function(p){clear();
+    var a=p.agent,s=p.stopPoint;
+    app.appendChild(h('p',{},h('a',{href:'#/memory',text:'← الذاكرة'})));
+    app.appendChild(h('h2',{text:a.name+' — '+a.projectName}));
+    app.appendChild(h('div',{},pill(a.status),' ',pill(a.environment),a.reviewReason?h('span',{class:'warn',text:'  مراجعة مطلوبة: '+a.reviewReason}):null));
+    var stop=h('div',{class:'panel stop'},h('h3',{text:'آخر نقطة توقف'}));
+    if(s.checkpoint)stop.appendChild(h('div',{text:'نقطة الاستعادة ('+s.checkpoint.reason+'): '+(s.checkpoint.nextAction||s.checkpoint.summary||'-')}));
+    if(s.lastRun)stop.appendChild(h('div',{class:'mute',text:'آخر تشغيل: '+s.lastRun.status+' · '+s.lastRun.cycles+'/'+s.lastRun.maxCycles+' دورات'+(s.lastRun.stopReason?' · '+s.lastRun.stopReason:'')}));
+    if(s.lastPrompt)stop.appendChild(h('div',{class:'mute',text:'آخر برومبت ('+dt(s.lastPrompt.at)+'): '+s.lastPrompt.text}));
+    stop.appendChild(h('div',{class:'mute',text:'تاسكات مفتوحة: '+s.openTasks}));
+    app.appendChild(stop);var mbox=h('div');app.appendChild(mbox);agentManage(id,mbox);
+    var views={
+      'الرسائل':function(){var d=h('div');if(!p.messages.length)d.appendChild(empty('لا رسائل محفوظة بعد.'));p.messages.forEach(function(m){d.appendChild(h('div',{class:'msg '+m.role},h('div',{class:'mute',text:(m.role==='user'?'برومبت':'رد')+' #'+m.sequence+' · '+dt(m.at)+' · '+m.source}),m.content));});return d;},
+      'المحادثات':function(){return list(p.conversations,function(c){return h('div',{class:'row'},h('div',{},h('a',{href:'#/conv/'+encodeURIComponent(c.conversationId),text:'فتح'}),' ',pill(c.status),' '+c.messages+' رسائل'+(c.endedReason?' · '+c.endedReason:'')),h('div',{class:'mute',text:c.conversationId+(c.previousConversationId?'  ← من '+c.previousConversationId:'')}),h('div',{class:'mute',text:dt(c.createdAt)}));},'لا محادثات.');},
+      'التشغيلات':function(){return list(p.runs,function(r){return h('div',{class:'row'},h('div',{},pill(r.status),' '+r.mode+' · '+r.cycles+'/'+r.maxCycles+' دورات · '+r.rollovers+' انتقالات'),h('div',{class:'mute',text:dt(r.startedAt)+(r.stopReason?' · '+r.stopReason:'')}));},'لا تشغيلات.');},
+      'التاسكات':function(){return list(p.tasks,function(t){return h('div',{class:'row'},h('div',{text:t.title}),h('div',{},pill(t.status),' ',h('span',{class:'mute',text:t.kind+' · '+dt(t.updatedAt)})));},'لا تاسكات مسندة.');},
+      'القرارات':function(){return list(p.decisions,function(d){return h('div',{class:'row'},h('div',{text:d.decision}),h('div',{class:'mute',text:dt(d.createdAt)}));},'لا قرارات.');},
+      'نقاط الاستعادة':function(){return list(p.checkpoints.concat(p.summaries.map(function(x){return {reason:'ملخص',summary:x.summary,createdAt:x.createdAt};})),function(c){return h('div',{class:'row'},h('div',{class:'mute',text:c.reason+' · '+dt(c.createdAt)}),h('div',{text:c.nextAction||c.summary||'-'}));},'لا نقاط استعادة.');},
+      'النشاط':function(){return list(p.events,function(e){return h('div',{class:'row'},h('div',{},pill(e.severity),' '+e.type),h('div',{class:'mute',text:dt(e.createdAt)+' · '+(e.message||'')}));},'لا أحداث.');}
+    };
+    var tabs=h('div',{class:'tabs'}),body=h('div');
+    Object.keys(views).forEach(function(k,i){var b=h('button',{text:k,on:{click:function(){[].forEach.call(tabs.children,function(x){x.className='';});b.className='on';while(body.firstChild)body.removeChild(body.firstChild);body.appendChild(views[k]());}}});tabs.appendChild(b);if(i===0)setTimeout(function(){b.click();},0);});
+    app.appendChild(tabs);app.appendChild(body);
+  }).catch(function(e){clear();app.appendChild(h('p',{class:'bad',text:e.message}));});
+}
+
+function results(text,f){
+  f=f||{};clear();app.appendChild(h('p',{},h('a',{href:'#/memory',text:'← الذاكرة'})));app.appendChild(h('h2',{text:'نتائج البحث: '+text}));
+  Promise.all([api('/overview'),api('/agents')]).then(function(m){
+    var proj=sel([['','كل المشاريع']].concat(m[0].projects.map(function(p){return [p.projectId,p.name];})),f.project||''),ag=sel([['','كل الـ Agents']].concat(m[1].agents.map(function(a){return [a.agentId,a.name];})),f.agent||''),role=sel([['','الكل'],['user','برومبتات'],['assistant','ردود']],f.role||''),from=h('input',{type:'date',value:f.from||''}),to=h('input',{type:'date',value:f.to||''});
+    var go=h('button',{text:'تطبيق',on:{click:function(){results(text,{project:proj.value,agent:ag.value,role:role.value,from:from.value,to:to.value});}}});
+    app.appendChild(h('div',{class:'panel'},field('المشروع',proj),field('الـ Agent',ag),field('النوع',role),field('من',from),field('إلى',to),go));
+    var qs='/search?q='+encodeURIComponent(text);['project','agent','role','from','to'].forEach(function(k){if(f[k])qs+='&'+k+'='+encodeURIComponent(f[k]+(k==='to'?'T23:59:59':''));});
+    var res=h('div');app.appendChild(res);
+    return api(qs).then(function(r){
+      if(!r.results.length){res.appendChild(empty('لا نتائج.'));return;}
+      var names={message:'رسالة',task:'تاسك',decision:'قرار',checkpoint:'نقطة استعادة'};
+      r.results.forEach(function(x){
+        var box=h('div',{class:'msg'},h('div',{class:'mute',text:names[x.type]+(x.agentName?' · '+x.agentName:'')+(x.role?' · '+(x.role==='user'?'برومبت':'رد'):'')+(x.at?' · '+dt(x.at):'')}),x.text||x.title||'');
+        var links=h('div');if(x.conversationId)links.appendChild(h('a',{href:'#/conv/'+encodeURIComponent(x.conversationId),text:'فتح المحادثة'}));if(x.agentId){if(x.conversationId)links.appendChild(document.createTextNode(' · '));links.appendChild(h('a',{href:'#/agent/'+x.agentId,text:'صفحة الـ Agent'}));}
+        box.appendChild(links);res.appendChild(box);
+      });
+    });
+  }).catch(function(e){app.appendChild(h('p',{class:'bad',text:e.message}));});
+}
+
+function field(label,el){return h('label',{class:'mute',style:'display:inline-block;margin:0 0 8px 10px'},label+' ',el);}
+function sel(opts,val){var s=h('select');opts.forEach(function(o){var x=h('option',{value:o[0],text:o[1]});if(o[0]===val)x.selected=true;s.appendChild(x);});return s;}
+
+function conversations(){
+  clear();app.appendChild(h('h2',{text:'كل المحادثات المخزنة'}));
+  Promise.all([api('/agents'),api('/conversations?limit=200')]).then(function(r){
+    var names={};r[0].agents.forEach(function(a){names[a.agentId]=a.name;});
+    var box=h('div',{class:'panel'});if(!r[1].conversations.length)box.appendChild(empty('لا محادثات.'));
+    r[1].conversations.forEach(function(c){box.appendChild(h('div',{class:'row'},h('div',{},h('a',{href:'#/conv/'+encodeURIComponent(c.conversationId),text:c.agentName+' · '+c.projectName}),' ',pill(c.status),' '+c.messages+' رسائل'),h('div',{class:'mute',text:c.conversationId+' · '+dt(c.lastActivityAt||c.createdAt)})));});
+    app.appendChild(box);
+  }).catch(function(e){app.appendChild(h('p',{class:'bad',text:e.message}));});
+}
+
+function conv(id){
+  clear();var last=0,info=null,body=h('div'),more=h('button',{text:'تحميل المزيد'});
+  function load(){api('/conversations/'+encodeURIComponent(id)+'/messages?after='+last+'&limit=100').then(function(r){
+    if(!info){info=r.conversation;app.insertBefore(head(info),body);}
+    r.messages.forEach(function(m){last=m.sequence;body.appendChild(h('div',{class:'msg '+m.role},h('div',{class:'mute',text:(m.role==='user'?'برومبت':'رد')+' #'+m.sequence+' · '+dt(m.at)+' · '+m.source}),m.content));});
+    more.style.display=last<info.total?'':'none';
+  }).catch(function(e){app.appendChild(h('p',{class:'bad',text:e.message}));});}
+  function head(c){var d=h('div');d.appendChild(h('p',{},h('a',{href:'#/conversations',text:'← المحادثات'}),' · ',h('a',{href:'#/agent/'+c.agentId,text:c.agentName}),' · ',h('a',{href:c.url,target:'_blank',rel:'noopener noreferrer',text:'فتح المحادثة الأصلية'}),' · ',h('a',{href:'/export?conversation='+encodeURIComponent(c.conversationId),text:'تصدير JSON'})));
+    d.appendChild(h('p',{class:'mute',text:c.conversationId+' · '+c.total+' رسالة'}));
+    var ta=h('textarea',{rows:'3',style:'width:100%',placeholder:'أضف رسالة أو رد يدويًا، أو ملخصًا للمحادثة...'}),role=sel([['assistant','رد'],['user','برومبت'],['summary','ملخص']],'assistant'),msg=h('span',{class:'mute'});
+    var btn=h('button',{text:'حفظ',on:{click:function(){var v=ta.value.trim();if(!v)return;var sum=role.value==='summary';
+      fetch(sum?'/manual/summary':'/manual/message',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(sum?{agentId:c.agentId,conversationId:c.conversationId,summary:v}:{agentId:c.agentId,conversationId:c.conversationId,role:role.value,content:v})}).then(function(r){return r.json();}).then(function(r){if(r.error)throw new Error(r.error);ta.value='';msg.textContent='تم الحفظ';if(!sum){info.total++;load();}}).catch(function(e){msg.textContent='فشل: '+e.message;});}}});
+    d.appendChild(h('div',{class:'panel'},ta,h('div',{},role,' ',btn,' ',msg)));return d;}
+  more.addEventListener('click',load);app.appendChild(body);app.appendChild(more);load();
+}
+
+function importer(){
+  clear();app.appendChild(h('h2',{text:'استيراد محادثات ChatGPT (ملف التصدير الرسمي conversations.json)'}));
+  app.appendChild(h('p',{class:'mute',text:'من ChatGPT: Settings > Data controls > Export data، ثم اختر الملف conversations.json من داخل الأرشيف. الاستيراد يتم محليًا، ولا يتكرر تخزين أي رسالة موجودة.'}));
+  api('/agents').then(function(r){
+    var agent=sel(r.agents.filter(function(a){return !a.deleted;}).map(function(a){return [a.agentId,a.name+' — '+a.projectName];}),null),file=h('input',{type:'file',accept:'.json,application/json'}),out=h('div',{class:'panel'},empty('اختر الـ Agent والملف.'));
+    var only=h('input',{type:'text',placeholder:'اختياري: معرّف محادثة واحدة فقط',style:'width:320px'});
+    var go=h('button',{text:'بدء الاستيراد',on:{click:function(){
+      var f=file.files[0];if(!f)return;out.textContent='';out.appendChild(empty('جارِ قراءة الملف...'));
+      f.text().then(function(t){var list=JSON.parse(t);if(!Array.isArray(list))list=[list];if(only.value.trim())list=list.filter(function(c){return c.id===only.value.trim()||c.conversation_id===only.value.trim();});
+        var i=0,added=0,skipped=0,fail=0;out.textContent='';var line=h('div');out.appendChild(line);
+        (function next(){if(i>=list.length){line.textContent='تم: '+list.length+' محادثة · رسائل جديدة '+added+' · موجودة مسبقًا '+skipped+(fail?' · فشل '+fail:'');return;}
+          line.textContent='جارِ الاستيراد '+(i+1)+'/'+list.length+'...';
+          fetch('/import/chatgpt',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({agentId:agent.value,conversation:list[i]})}).then(function(r){return r.json();}).then(function(r){if(r.error)throw new Error(r.error);added+=r.added;skipped+=r.skipped;}).catch(function(){fail++;}).then(function(){i++;next();});})();
+      }).catch(function(e){out.textContent='ملف غير صالح: '+e.message;});}}});
+    app.appendChild(h('div',{class:'panel'},field('الـ Agent',agent),h('br'),field('الملف',file),h('br'),field('محادثة محددة',only),h('br'),go));app.appendChild(out);
+  });
+}
+
+/* ============ management UI ============ */
+var ERR={'invalid-role':'دور غير معروف','members-required':'اختر أدوارًا','task-closed':'التاسك مغلق','dependencies-not-completed':'التاسك تعتمد على تاسكات غير مكتملة','dependency-cycle':'اعتماد دائري غير مسموح','no-assignee':'لازم تحدد المسؤول عن التاسك أولاً','criteria-not-verified':'شروط القبول لم تُثبت كلها بأدلة','evidence-required':'مطلوب دليل (نص أو رابط مؤكد)','completion-requires-approved-review':'الإكمال بعد اعتماد المراجعة فقط','reviewer-role-required':'المراجع لازم يكون بدور Reviewer أو Supervisor أو Project Manager (أو اتركه فارغًا لمراجعتك أنت)','choose-a-different-agent':'اختر Agent مختلفًا','task-not-transferable':'التاسك دي لا تقبل النقل في حالتها','agents-must-share-the-project':'الـ Agents لازم يكونوا في نفس المشروع','repo-must-be-owner/name':'اكتب المستودع بصيغة owner/name','repo-not-found-or-private':'المستودع غير موجود أو خاص (يُدعم العام فقط)','github-rate-limited-try-later':'GitHub رفض مؤقتًا (حد الطلبات)، حاول لاحقًا','meeting-not-open':'الاجتماع ليس مفتوحًا','kind-and-body-required':'اكتب نص البند','body-required':'اكتب نص الرسالة','reviewer-not-independent':'المراجع لازم يكون غير المنفذ','task-not-awaiting-review':'التاسك مش في حالة مراجعة','agent-has-open-tasks':'الـ Agent عنده تاسكات مفتوحة (استخدم النقل مع فك الإسناد)','assignee-must-be-an-active-agent-of-the-project':'المسؤول لازم يكون Agent نشط في نفس المشروع','request-already-prepared':'يوجد طلب تنفيذ جاهز بالفعل لهذه التاسك','task-status-not-executable':'حالة التاسك لا تسمح بالتنفيذ','name-required':'الاسم مطلوب','title-required':'العنوان مطلوب'};
+function post(path,body){return fetch(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}).then(function(r){return r.json();}).then(function(r){if(r.error)throw new Error(ERR[r.error]||r.error);return r;});}
+var STATUS_AR={'backlog':'Backlog','pending':'Pending','ready':'Ready','assigned':'Assigned','in-progress':'قيد التنفيذ','waiting':'Waiting','blocked':'Blocked','needs-review':'تحتاج مراجعة','changes-requested':'تعديلات مطلوبة','approved':'Approved','completed':'مكتملة','cancelled':'ملغاة'};
+var ROLE_AR={'owner':'CEO / Owner','project-manager':'Project Manager','coordinator':'Coordinator','supervisor':'Supervisor','executor':'Executor','reviewer':'Reviewer','researcher':'Researcher','developer':'Developer','designer':'Designer','marketing':'Marketing','custom':'Custom'};
+function ta(v,rows){var e=h('textarea',{rows:String(rows||2),style:'width:100%'});e.value=v||'';return e;}
+function inp(v,type,ph){var e=h('input',{type:type||'text',placeholder:ph||'',style:'width:100%'});if(v!=null)e.value=v;return e;}
+function day(v){return v?String(v).slice(0,10):'';}
+function msgBox(){return h('span',{class:'mute'});}
+function run(btn,box,fn,after){btn.disabled=true;box.className='mute';box.textContent='...';fn().then(function(r){box.textContent='تم';btn.disabled=false;if(after)after(r);}).catch(function(e){box.className='bad';box.textContent=e.message;btn.disabled=false;});}
+function nav(hash){location.hash=hash;route();}
+function sect(title,body){return h('div',{class:'panel',style:'margin:10px 0'},h('h3',{text:title}),body);}
+function tlink(t){return h('a',{href:'#/task/'+encodeURIComponent(t.taskId),text:t.title});}
+function prog(t){return t.progress==null?'':' · '+t.progress+'%';}
+
+function dashboardView(){
+  clear();app.appendChild(h('p',{class:'mute',text:'جارِ التحميل...'}));
+  Promise.all([api('/dashboard'),api('/reports/company?days=7')]).then(function(r){clear();var d=r[0],c=d.counts;
+    var lab=[['projects','مشاريع'],['activeProjects','مشاريع نشطة'],['agents','Agents'],['connected','متصلون'],['working','يعملون الآن'],['tasksInProgress','قيد التنفيذ'],['tasksCompleted','مكتملة'],['tasksOverdue','متأخرة'],['conversations','محادثات'],['messages','رسائل']];
+    var cards=h('div',{class:'cards'});lab.forEach(function(l){cards.appendChild(h('div',{class:'card'},h('div',{class:'num '+(l[0]==='tasksOverdue'&&c[l[0]]?'bad':''),text:String(c[l[0]])}),h('div',{class:'lbl',text:l[1]})));});
+    app.appendChild(h('h2',{text:'لوحة الإدارة'}));app.appendChild(cards);
+    var box=h('div',{class:'panel stop'},h('h3',{text:'يحتاج انتباهك ('+d.attention.length+')'}));
+    if(!d.attention.length)box.appendChild(empty('لا شيء يحتاج تدخلًا الآن.'));
+    d.attention.forEach(function(a){var href=a.kind==='task'?'#/task/'+encodeURIComponent(a.id):a.kind==='agent'?'#/agent/'+a.id:a.projectId?'#/project/'+encodeURIComponent(a.projectId):'#/';box.appendChild(h('div',{class:'row'},h('a',{href:href,text:a.text}),' ',pill(a.reason)));});
+    app.appendChild(box);
+    var pb=h('div',{class:'panel',style:'margin:10px 0'},h('h3',{text:'المشاريع'}));
+    d.projects.forEach(function(p){pb.appendChild(h('div',{class:'row'},h('a',{href:'#/project/'+encodeURIComponent(p.projectId),text:p.name}),' ',h('span',{class:'mute',text:p.done+'/'+p.tasks+' تاسكات مكتملة'+(p.lastDone?' · آخر إنجاز: '+p.lastDone:'')})));});
+    app.appendChild(pb);
+    var cr=r[1];app.appendChild(sect('آخر '+cr.days+' أيام',h('div',{},h('div',{class:'mute',text:'مراجعات معلقة: '+cr.pendingReviews}),h('div',{class:'mute',text:'عبء العمل: '+(cr.workload.map(function(w){return w.agent+' ('+w.openTasks+')';}).join('، ')||'-')}),h('div',{class:'mute',text:'اختناقات: '+(cr.bottlenecks.map(function(b){return b.title+' ('+b.status+', '+b.idleDays+' يوم)';}).join('، ')||'-')}))));
+    app.appendChild(h('p',{class:'mute',text:'قاعدة البيانات: '+d.health.database+' · schema '+d.health.schemaVersion}));
+  }).catch(function(e){clear();app.appendChild(h('p',{class:'bad',text:e.message}));});
+}
+
+function projectsView(){
+  clear();app.appendChild(h('h2',{text:'المشاريع'}));
+  api('/projects').then(function(r){
+    var box=h('div',{class:'panel'});r.projects.forEach(function(p){box.appendChild(h('div',{class:'row'},h('a',{href:'#/project/'+encodeURIComponent(p.projectId),text:p.name}),' ',pill(p.status),' ',h('span',{class:'mute',text:p.agents+' Agents · '+p.tasksDone+'/'+p.tasks+' تاسكات'+(p.managerName?' · المدير: '+p.managerName:'')})));});
+    app.appendChild(box);
+    var n=inp('','text','اسم المشروع'),g=inp('','text','الهدف الرئيسي'),b=h('button',{text:'إنشاء مشروع'}),m=msgBox();
+    b.addEventListener('click',function(){run(b,m,function(){return post('/manage/project',{name:n.value,objective:g.value});},function(x){nav('#/project/'+encodeURIComponent(x.projectId));});});
+    app.appendChild(sect('مشروع جديد',h('div',{},n,g,b,' ',m)));
+  });
+}
+
+function projectView(id){
+  clear();app.appendChild(h('p',{class:'mute',text:'جارِ التحميل...'}));
+  Promise.all([api('/projects/'+encodeURIComponent(id)),api('/projects/'+encodeURIComponent(id)+'/report'),api('/meta')]).then(function(x){clear();var d=x[0],p=d.project,rep=x[1];
+    app.appendChild(h('p',{},h('a',{href:'#/projects',text:'← المشاريع'}),' · ',h('a',{href:'#/tasks?project='+encodeURIComponent(id),text:'لوحة التاسكات'})));
+    app.appendChild(h('h2',{text:p.name}));app.appendChild(h('div',{},pill(p.status),h('span',{class:'mute',text:p.objective?'  الهدف: '+p.objective:''})));
+    app.appendChild(sect('التقرير (محسوب من التاسكات وشروط القبول)',h('div',{},
+      h('div',{text:'التاسكات: '+rep.completed+'/'+rep.tasks+' مكتملة'+(rep.completionByCriteria!=null?' · شروط القبول المثبتة: '+rep.completionByCriteria+'%':'')}),
+      h('div',{class:'mute',text:'أدلة مؤكدة: '+rep.evidence.confirmed+' · مبلغ عنها فقط: '+rep.evidence.reportedOnly}),
+      h('div',{class:'mute',text:'متأخرة: '+(rep.overdue.join('، ')||'-')+' · مشاكل مفتوحة: '+rep.openIssues.length}))));
+    var f={};['name','description','objective','instructions','rules'].forEach(function(k){f[k]=k==='name'?inp(p[k]):ta(p[k],k==='instructions'||k==='rules'?4:2);});
+    f.tech=inp((p.technologies||[]).join('، '));f.repos=inp((p.repositories||[]).join('، '));f.links=inp((p.links||[]).join('، '));
+    f.status=sel([['active','نشط'],['paused','متوقف'],['completed','مكتمل'],['archived','مؤرشف']],p.status);f.prio=sel([['','-'],['1','1 (عالية)'],['2','2'],['3','3'],['4','4']],p.priority==null?'':String(p.priority));
+    f.mgr=sel([['','-']].concat(d.agents.map(function(a){return [a.agentId,a.name];})),p.managerAgentId||'');
+    var sv=h('button',{text:'حفظ'}),sm=msgBox(),split=function(v){return v.split(/[،,]/).map(function(z){return z.trim();}).filter(Boolean);};
+    sv.addEventListener('click',function(){run(sv,sm,function(){return post('/manage/project',{projectId:p.projectId,name:f.name.value,description:f.description.value,objective:f.objective.value,instructions:f.instructions.value,rules:f.rules.value,status:f.status.value,priority:f.prio.value||null,managerAgentId:f.mgr.value||null,technologies:split(f.tech.value),repositories:split(f.repos.value),links:split(f.links.value)});});});
+    var det=h('details',{},h('summary',{text:'تعديل بيانات المشروع (الوصف، التعليمات، القواعد، التقنيات، المستودعات، المدير)'}));
+    [['الاسم',f.name],['الوصف',f.description],['الهدف الرئيسي',f.objective],['التعليمات العامة',f.instructions],['قواعد العمل',f.rules],['التقنيات (مفصولة بفاصلة)',f.tech],['GitHub Repositories',f.repos],['روابط المواقع',f.links],['الحالة',f.status],['الأولوية',f.prio],['مدير المشروع',f.mgr]].forEach(function(r){det.appendChild(h('div',{style:'margin:6px 0'},h('div',{class:'mute',text:r[0]}),r[1]));});
+    det.appendChild(sv);det.appendChild(sm);app.appendChild(det);
+    app.appendChild(sect('الفريق ('+d.agents.length+')',list(d.agents,function(a){return h('div',{class:'row'},h('a',{href:'#/agent/'+a.agentId,text:(a.avatar||'')+' '+a.name}),' ',pill(ROLE_AR[a.role]||'بدون دور'),' ',pill(a.status),' ',h('span',{class:'mute',text:a.openTasks+' تاسكات مفتوحة'+(a.archivedAt?' · مؤرشف':'')}));},'لا Agents.')));
+    var mt=inp('','text','عنوان مرحلة جديدة'),md=inp('','date'),mb=h('button',{text:'إضافة مرحلة'}),mm=msgBox();
+    mb.addEventListener('click',function(){run(mb,mm,function(){return post('/manage/milestone',{projectId:p.projectId,title:mt.value,dueDate:md.value||null});},function(){projectView(id);});});
+    app.appendChild(sect('Milestones',h('div',{},list(d.milestones,function(m){return h('div',{class:'row'},h('span',{text:m.title}),' ',pill(m.status),h('span',{class:'mute',text:'  '+m.done+'/'+m.tasks+' تاسكات'+(m.dueDate?' · '+day(m.dueDate):'')}));},'لا مراحل.'),mt,md,mb,' ',mm)));
+    app.appendChild(sect('التاسكات ('+d.tasks.length+')',list(d.tasks,function(t){return h('div',{class:'row'},tlink(t),' ',pill(STATUS_AR[t.status]||t.status));},'لا تاسكات.')));
+    var dt1=inp('','text','قرار جديد'),db=h('button',{text:'تسجيل قرار'}),dm=msgBox();
+    db.addEventListener('click',function(){run(db,dm,function(){return post('/manage/decision',{projectId:p.projectId,decision:dt1.value});},function(){projectView(id);});});
+    app.appendChild(sect('القرارات',h('div',{},list(d.decisions,function(x){var rb=h('button',{text:'حذف',title:'حذف قرار مسجّل بالخطأ'}),rm3=msgBox();rb.addEventListener('click',function(){if(confirm('حذف هذا القرار نهائيًا؟'))run(rb,rm3,function(){return post('/manage/record/remove',{kind:'decision',id:x.decisionId});},function(){projectView(id);});});return h('div',{class:'row'},h('div',{text:x.decision}),h('div',{class:'mute',text:dt(x.createdAt)}),rb,' ',rm3);},'لا قرارات.'),dt1,db,' ',dm)));
+    var it=inp('','text','مشكلة جديدة'),ib=h('button',{text:'تسجيل مشكلة'}),im=msgBox();
+    ib.addEventListener('click',function(){run(ib,im,function(){return post('/manage/issue',{projectId:p.projectId,title:it.value});},function(){projectView(id);});});
+    app.appendChild(sect('المشاكل',h('div',{},list(d.issues,function(x){var rs=inp(x.resolution||'','text','الحل'),b=h('button',{text:x.status==='open'?'تم الحل':'إعادة فتح'}),m2=msgBox();b.addEventListener('click',function(){run(b,m2,function(){return post('/manage/issue',{issueId:x.issueId,status:x.status==='open'?'resolved':'open',resolution:rs.value||null});},function(){projectView(id);});});return h('div',{class:'row'},h('div',{},pill(x.status),' '+x.title),rs,b,' ',m2);},'لا مشاكل.'),it,ib,' ',im)));
+    app.appendChild(sect('المعرفة المشتركة ('+d.knowledge.length+')',h('div',{},list(d.knowledge,function(k){return h('div',{class:'row'},pill(k.kind),' '+k.title+' ',pill(k.certainty==='confirmed'?'مؤكد':'افتراض'));},'لا معرفة بعد.'),h('a',{href:'#/knowledge?project='+encodeURIComponent(id),text:'إدارة المعرفة'}))));
+    app.appendChild(sect('النشاط',list(d.activity,function(a){return h('div',{class:'row'},h('span',{class:'mute',text:dt(a.createdAt)+' · '+a.type+' · '+(a.message||'')}));},'لا نشاط.')));
+    projectExtras(id,d);
+  }).catch(function(e){clear();app.appendChild(h('p',{class:'bad',text:e.message}));});
+}
+
+function qparam(k){var m=new RegExp('[?&]'+k+'=([^&]*)').exec(location.hash);return m?decodeURIComponent(m[1]):'';}
+
+function tasksView(){
+  clear();var proj=qparam('project'),agent=qparam('agent');app.appendChild(h('h2',{text:'التاسكات'}));
+  Promise.all([api('/projects'),api('/team'),api('/tasks?'+(proj?'project='+encodeURIComponent(proj)+'&':'')+(agent?'agent='+encodeURIComponent(agent):'')),api('/meta')]).then(function(r){
+    var ps=r[0].projects.filter(function(p){return p.status!=='archived';}),ag=r[1].agents.filter(function(a){return !a.archivedAt;}),tasks=r[2].tasks;
+    var fp=sel([['','كل المشاريع']].concat(ps.map(function(p){return [p.projectId,p.name];})),proj),fa=sel([['','كل الـ Agents']].concat(ag.map(function(a){return [a.agentId,a.name];})),agent);
+    var go=h('button',{text:'تطبيق',on:{click:function(){nav('#/tasks?project='+encodeURIComponent(fp.value)+'&agent='+encodeURIComponent(fa.value));}}});
+    app.appendChild(h('div',{class:'panel'},field('المشروع',fp),field('الـ Agent',fa),go));
+    var cols=['backlog','assigned','in-progress','waiting','blocked','needs-review','changes-requested','approved','completed'];
+    var board=h('div',{style:'display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;margin:12px 0'});
+    cols.forEach(function(s){var col=h('div',{class:'panel'},h('h3',{text:(STATUS_AR[s]||s)}));var mine=tasks.filter(function(t){return t.status===s||(s==='backlog'&&['pending','ready'].indexOf(t.status)>=0);});
+      mine.forEach(function(t){col.appendChild(h('div',{class:'row'},tlink(t),h('div',{class:'mute',text:(t.agentName||'غير مسند')+prog(t)+(t.openDependencies?' · ينتظر '+t.openDependencies:'')+(t.deadline?' · '+day(t.deadline):'')})));});
+      if(!mine.length)col.appendChild(empty('-'));board.appendChild(col);});
+    app.appendChild(board);
+    var f={proj:sel(ps.map(function(p){return [p.projectId,p.name];}),proj||(ps[0]&&ps[0].projectId)),title:inp('','text','عنوان التاسك'),desc:ta('',2),obj:inp('','text','الهدف'),agent:sel([['','غير مسند']],''),prio:sel([['','-'],['1','1'],['2','2'],['3','3'],['4','4']],''),dl:inp('','date'),crit:ta('',3)};
+    function fillAgents(){var cur=f.agent.value;while(f.agent.firstChild)f.agent.removeChild(f.agent.firstChild);[['','غير مسند']].concat(ag.filter(function(a){return a.projectId.toLowerCase()===f.proj.value.toLowerCase();}).map(function(a){return [a.agentId,a.name+(a.role?' ('+(ROLE_AR[a.role]||a.role)+')':'')];})).forEach(function(o){f.agent.appendChild(h('option',{value:o[0],text:o[1]}));});f.agent.value=cur;}
+    f.proj.addEventListener('change',fillAgents);fillAgents();
+    var b=h('button',{text:'إنشاء تاسك'}),m=msgBox();
+    b.addEventListener('click',function(){run(b,m,function(){return post('/manage/task',{projectId:f.proj.value,title:f.title.value,description:f.desc.value,objective:f.obj.value,assignedAgentId:f.agent.value||null,priority:f.prio.value||null,deadline:f.dl.value||null,criteria:f.crit.value.split('\n').map(function(z){return z.trim();}).filter(Boolean)});},function(x){nav('#/task/'+encodeURIComponent(x.taskId));});});
+    var form=h('div',{});[['المشروع',f.proj],['العنوان',f.title],['الوصف',f.desc],['الهدف',f.obj],['المسؤول',f.agent],['الأولوية',f.prio],['الموعد النهائي',f.dl],['شروط القبول (سطر لكل شرط)',f.crit]].forEach(function(z){form.appendChild(h('div',{style:'margin:6px 0'},h('div',{class:'mute',text:z[0]}),z[1]));});
+    form.appendChild(b);form.appendChild(m);app.appendChild(sect('تاسك جديدة',form));
+  }).catch(function(e){app.appendChild(h('p',{class:'bad',text:e.message}));});
+}
+
+function taskView(id){
+  clear();app.appendChild(h('p',{class:'mute',text:'جارِ التحميل...'}));
+  Promise.all([api('/tasks/'+encodeURIComponent(id)),api('/team'),api('/tasks')]).then(function(r){clear();var d=r[0],t=d.task,ag=r[1].agents.filter(function(a){return a.projectId.toLowerCase()===t.projectId.toLowerCase()&&!a.archivedAt;}),all=r[2].tasks.filter(function(x){return x.projectId.toLowerCase()===t.projectId.toLowerCase()&&x.taskId!==t.taskId;});
+    function reload(){taskView(id);}
+    app.appendChild(h('p',{},h('a',{href:'#/project/'+encodeURIComponent(t.projectId),text:'← المشروع'}),' · ',h('a',{href:'#/tasks?project='+encodeURIComponent(t.projectId),text:'اللوحة'})));
+    app.appendChild(h('h2',{text:t.title}));
+    app.appendChild(h('div',{},pill(STATUS_AR[t.status]||t.status),' ',h('span',{class:'mute',text:'المسؤول: '+(t.agentName||'غير مسند')+(t.progress!=null?' · الإنجاز (من شروط القبول): '+t.progress+'%':' · لا توجد شروط قبول بعد')+(t.deadline?' · الموعد: '+day(t.deadline):'')}))); 
+    if(t.description)app.appendChild(h('p',{text:t.description}));if(t.objective)app.appendChild(h('p',{class:'mute',text:'الهدف: '+t.objective}));
+    // status actions
+    var NEXT={'backlog':['assigned','cancelled'],'pending':['assigned','ready','cancelled'],'ready':['assigned','in-progress','cancelled'],'assigned':['in-progress','waiting','blocked','cancelled'],'in-progress':['needs-review','waiting','blocked','cancelled'],'waiting':['in-progress','needs-review','blocked','cancelled'],'blocked':['in-progress','waiting','needs-review','cancelled'],'changes-requested':['in-progress','needs-review','cancelled'],'needs-review':['cancelled'],'approved':['completed'],'completed':[],'cancelled':['backlog']};
+    var note=inp('','text','ملاحظة (اختياري)'),sm=msgBox(),acts=h('div',{});
+    (NEXT[t.status]||[]).forEach(function(s){var b=h('button',{text:'→ '+(STATUS_AR[s]||s),style:'margin:2px'});b.addEventListener('click',function(){run(b,sm,function(){return post('/manage/task/status',{taskId:t.taskId,status:s,note:note.value});},reload);});acts.appendChild(b);});
+    app.appendChild(sect('نقل الحالة',h('div',{},acts,note,sm)));
+    // edit
+    var f={title:inp(t.title),desc:ta(t.description,3),obj:inp(t.objective||''),agent:sel([['','غير مسند']].concat(ag.map(function(a){return [a.agentId,a.name];})),t.agentId||''),sup:sel([['','-']].concat(ag.map(function(a){return [a.agentId,a.name];})),t.supervisorId||''),prio:sel([['','-'],['1','1'],['2','2'],['3','3'],['4','4']],t.priority==null?'':String(t.priority)),dl:inp(day(t.deadline),'date'),next:ta(t.nextAction,2)};
+    var sv=h('button',{text:'حفظ'}),em=msgBox();sv.addEventListener('click',function(){run(sv,em,function(){return post('/manage/task',{taskId:t.taskId,title:f.title.value,description:f.desc.value,objective:f.obj.value,assignedAgentId:f.agent.value||null,supervisorId:f.sup.value||null,priority:f.prio.value||null,deadline:f.dl.value||null,nextAction:f.next.value,parentTaskId:t.parentTaskId||null,milestoneId:t.milestoneId||null});},reload);});
+    var det=h('details',{},h('summary',{text:'تعديل التاسك'}));[['العنوان',f.title],['الوصف',f.desc],['الهدف',f.obj],['المسؤول',f.agent],['المشرف',f.sup],['الأولوية',f.prio],['الموعد',f.dl],['الخطوة التالية',f.next]].forEach(function(z){det.appendChild(h('div',{style:'margin:6px 0'},h('div',{class:'mute',text:z[0]}),z[1]));});det.appendChild(sv);det.appendChild(em);app.appendChild(det);
+    // criteria
+    var cb=h('div',{});d.criteria.forEach(function(c){var ev=inp(c.evidence||'','text','الدليل (مخرجات اختبار، رابط، Commit...)'),b=h('button',{text:c.state==='verified'?'إلغاء الإثبات':'إثبات'}),m=msgBox();b.addEventListener('click',function(){run(b,m,function(){return post('/manage/task/criterion/verify',{criterionId:c.criterionId,state:c.state==='verified'?'open':'verified',evidence:ev.value});},reload);});cb.appendChild(h('div',{class:'row'},h('div',{},pill(c.state==='verified'?'مُثبت':'مفتوح'),' '+c.text),ev,b,' ',m));});
+    if(!d.criteria.length)cb.appendChild(empty('لا شروط قبول.'));var ct=inp('','text','شرط قبول جديد'),cbtn=h('button',{text:'إضافة'}),cm=msgBox();cbtn.addEventListener('click',function(){run(cbtn,cm,function(){return post('/manage/task/criterion',{taskId:t.taskId,text:ct.value});},reload);});cb.appendChild(ct);cb.appendChild(cbtn);cb.appendChild(cm);app.appendChild(sect('شروط القبول',cb));
+    // dependencies
+    var db=h('div',{});d.dependencies.forEach(function(x){var b=h('button',{text:'إزالة'}),m=msgBox();b.addEventListener('click',function(){run(b,m,function(){return post('/manage/task/dependency',{taskId:t.taskId,dependsOn:x.taskId,remove:true});},reload);});db.appendChild(h('div',{class:'row'},h('a',{href:'#/task/'+encodeURIComponent(x.taskId),text:x.title}),' ',pill(STATUS_AR[x.status]||x.status),' ',b,m));});
+    if(!d.dependencies.length)db.appendChild(empty('بلا اعتماديات.'));var ds=sel([['','تعتمد على...']].concat(all.map(function(x){return [x.taskId,x.title];})),''),dbtn=h('button',{text:'إضافة'}),dm=msgBox();dbtn.addEventListener('click',function(){run(dbtn,dm,function(){return post('/manage/task/dependency',{taskId:t.taskId,dependsOn:ds.value});},reload);});db.appendChild(ds);db.appendChild(dbtn);db.appendChild(dm);app.appendChild(sect('الاعتماديات',db));
+    // links / evidence
+    var lb=h('div',{});d.links.forEach(function(l){lb.appendChild(h('div',{class:'row'},pill(l.type),' '+l.ref+' ',pill(l.confirmed?'مؤكد':'مبلغ عنه فقط'),h('span',{class:'mute',text:l.note?'  '+l.note:''})));});
+    if(!d.links.length)lb.appendChild(empty('لا أدلة أو روابط.'));var lt=sel([['github','GitHub (Commit/PR)'],['test','نتيجة اختبار'],['evidence','دليل'],['file','ملف'],['conversation','محادثة'],['message','رسالة'],['decision','قرار']],'github'),lr=inp('','text','المرجع (SHA، رابط، مسار...)'),ln=inp('','text','ملاحظة'),lc=h('input',{type:'checkbox'}),lbtn=h('button',{text:'إضافة'}),lm=msgBox();
+    lbtn.addEventListener('click',function(){run(lbtn,lm,function(){return post('/manage/task/link',{taskId:t.taskId,type:lt.value,ref:lr.value,note:ln.value,confirmed:lc.checked});},reload);});
+    lb.appendChild(lt);lb.appendChild(lr);lb.appendChild(ln);lb.appendChild(h('label',{class:'mute'},lc,' مؤكد (تم التحقق منه بشكل مستقل، لا مجرد قول الـ Agent)'));lb.appendChild(lbtn);lb.appendChild(lm);app.appendChild(sect('الأدلة والروابط',lb));
+    // review
+    if(t.status==='needs-review'){var rv=sel([['approved','اعتماد'],['changes-requested','طلب تعديلات']],'approved'),rr=sel([['','-- مراجع --']].concat(ag.filter(function(a){return a.agentId!==t.agentId&&['reviewer','supervisor','project-manager','owner'].indexOf(a.role)>=0;}).map(function(a){return [a.agentId,a.name+' ('+(ROLE_AR[a.role]||a.role)+')'];})),''),rn=ta('',2),rb=h('button',{text:'تسجيل المراجعة'}),rm=msgBox();rb.addEventListener('click',function(){run(rb,rm,function(){return post('/manage/task/review',{taskId:t.taskId,decision:rv.value,reviewerId:rr.value||null,notes:rn.value});},reload);});app.appendChild(sect('المراجعة',h('div',{},rv,rr,rn,rb,' ',rm)));}
+    d.reviews.forEach(function(x){});
+    if(d.reviews.length)app.appendChild(sect('سجل المراجعات',list(d.reviews,function(x){return h('div',{class:'row'},pill(x.decision),' '+(x.notes||''),h('div',{class:'mute',text:dt(x.createdAt)}));},'')));
+    // execution
+    if(t.agentId&&['assigned','ready','in-progress','changes-requested'].indexOf(t.status)>=0){var ins=ta('',2),eb=h('button',{text:'تجهيز طلب تنفيذ (Context Package)'}),em2=msgBox(),out=h('div',{});
+      eb.addEventListener('click',function(){run(eb,em2,function(){return post('/manage/task/execute',{taskId:t.taskId,instruction:ins.value});},function(x){out.textContent='';out.appendChild(h('p',{class:'mute',text:'الطلب جاهز في طابور الـ Agent داخل الـ Extension. الإرسال الفعلي لا يتم إلا بضغطك أنت (Send) هناك.'}));out.appendChild(h('div',{class:'msg',text:x.prompt}));});});
+      app.appendChild(sect('التنفيذ',h('div',{},h('div',{class:'mute',text:'تعليمات إضافية (اختياري)'}),ins,eb,' ',em2,out,list(d.runs,function(x){return h('div',{class:'row'},pill(x.status),h('span',{class:'mute',text:' طلب #'+x.requestId+' · '+dt(x.createdAt)}));},''))));}
+    if(d.subtasks.length)app.appendChild(sect('التاسكات الفرعية',list(d.subtasks,function(x){return h('div',{class:'row'},tlink(x),' ',pill(STATUS_AR[x.status]||x.status));},'')));
+    app.appendChild(sect('سجل التاسك',list(d.events,function(e){return h('div',{class:'row'},h('span',{class:'mute',text:dt(e.createdAt)+' · '+e.kind+(e.toStatus?' → '+e.toStatus:'')+(e.message?' · '+e.message:'')}));},'')));
+    taskExtras(t,ag,reload);
+  }).catch(function(e){clear();app.appendChild(h('p',{class:'bad',text:e.message}));});
+}
+
+function teamView(){
+  clear();app.appendChild(h('h2',{text:'الفريق'}));
+  api('/team').then(function(r){var by={};r.agents.forEach(function(a){(by[a.projectName]=by[a.projectName]||[]).push(a);});
+    Object.keys(by).forEach(function(k){app.appendChild(h('h3',{text:k}));var g=h('div',{class:'agents'});by[k].forEach(function(a){g.appendChild(h('a',{class:'card agent',href:'#/agent/'+a.agentId},h('h3',{text:(a.avatar||'')+' '+a.name}),h('div',{},pill(ROLE_AR[a.role]||'بدون دور'),' ',pill(a.status),' ',pill(a.execution||'idle')),h('div',{class:'mute',text:(a.title||'')+(a.reviewReason?' · مراجعة: '+a.reviewReason:'')+(a.archivedAt?' · مؤرشف':'')})));});app.appendChild(g);});});
+}
+
+function agentManage(a,box){
+  Promise.all([api('/agents/'+a+'/fields'),api('/projects'),api('/agents/'+a+'/report'),api('/team')]).then(function(r){var f0=r[0],ps=r[1].projects.filter(function(p){return p.status!=='archived';}),rep=r[2],team=r[3].agents;
+    var me=team.filter(function(x){return x.agentId===a;})[0];var mates=team.filter(function(x){return me&&x.projectId.toLowerCase()===me.projectId.toLowerCase()&&x.agentId!==a;});
+    var f={title:inp(f0.title||''),spec:inp(f0.specialty||''),role:sel([['','-']].concat(Object.keys(ROLE_AR).map(function(k){return [k,ROLE_AR[k]];})),f0.role||''),sup:sel([['','-']].concat(mates.map(function(x){return [x.agentId,x.name];})),f0.supervisorId||''),avatar:inp(f0.avatar||''),skills:inp((f0.skills||[]).join('، ')),perms:inp((f0.permissions||[]).join('، ')),ins:ta(f0.instructions,3)};
+    var split=function(v){return v.split(/[،,]/).map(function(z){return z.trim();}).filter(Boolean);},sv=h('button',{text:'حفظ'}),sm=msgBox();
+    sv.addEventListener('click',function(){run(sv,sm,function(){return post('/manage/agent',{agentId:a,title:f.title.value,specialty:f.spec.value,role:f.role.value||null,supervisorId:f.sup.value||null,avatar:f.avatar.value,skills:split(f.skills.value),permissions:split(f.perms.value),instructions:f.ins.value});});});
+    var det=h('details',{open:'open'},h('summary',{text:'الملف الوظيفي'}));[['المسمى الوظيفي',f.title],['التخصص',f.spec],['الدور',f.role],['المدير/المشرف',f.sup],['رمز/أفاتار',f.avatar],['المهارات',f.skills],['الصلاحيات',f.perms],['تعليمات خاصة',f.ins]].forEach(function(z){det.appendChild(h('div',{style:'margin:6px 0'},h('div',{class:'mute',text:z[0]}),z[1]));});det.appendChild(sv);det.appendChild(sm);box.appendChild(det);
+    var mv=sel(ps.map(function(p){return [p.projectId,p.name];}),me?me.projectId:''),force=h('input',{type:'checkbox'}),mb=h('button',{text:'نقل'}),mm=msgBox();
+    mb.addEventListener('click',function(){run(mb,mm,function(){return post('/manage/agent/move',{agentId:a,projectId:mv.value,force:force.checked});},function(){agent(a);});});
+    var ab=h('button',{text:f0.archivedAt?'إلغاء الأرشفة':'أرشفة (يحتفظ بالتاريخ)'}),am=msgBox();ab.addEventListener('click',function(){run(ab,am,function(){return post('/manage/agent/archive',{agentId:a,archived:!f0.archivedAt});},function(){agent(a);});});
+    box.appendChild(sect('النقل والأرشفة',h('div',{},h('div',{class:'mute',text:'النقل يحافظ على المحادثات والذاكرة والتاريخ مع الـ Agent، ولا يسرّب بيانات المشروع القديم.'}),mv,h('label',{class:'mute'},force,' فك إسناد تاسكاته المفتوحة'),mb,' ',mm,h('hr'),ab,' ',am)));
+    box.appendChild(sect('تقرير الـ Agent',h('div',{class:'mute',text:'مكتملة '+(rep.completed||0)+' · معلقة '+(rep.pending||0)+' · متوسط زمن التنفيذ '+(rep.avgMinutes==null?'-':Math.round(rep.avgMinutes)+' دقيقة')+' · مراجعات '+(rep.reviews||0)+' (اعتماد '+(rep.approved||0)+') · تشغيلات '+(rep.runs||0)+' ('+(rep.cycles||0)+' دورة — نشاط وليس إنجازًا)'})));
+    box.appendChild(agentInitPanel(a));box.appendChild(h('p',{},h('a',{href:'#/tasks?agent='+a,text:'تاسكات هذا الـ Agent'}),' · ',h('a',{href:'/agents/'+a+'/package',text:'Context Package (JSON)'})));
+  });
+}
+
+function knowledgeView(){
+  clear();var proj=qparam('project');app.appendChild(h('h2',{text:'المعرفة'}));
+  Promise.all([api('/knowledge?'+(proj?'project='+encodeURIComponent(proj):'')),api('/projects')]).then(function(r){
+    app.appendChild(list(r[0].records,function(k){return h('div',{class:'row'},h('div',{},pill(k.kind),' ',h('b',{text:k.title}),' ',pill(k.certainty==='confirmed'?'مؤكد':'افتراض')),h('div',{text:k.body}),h('div',{class:'mute',text:(k.source||'')+' · '+dt(k.updatedAt)}),(function(){var rb=h('button',{text:'حذف'}),m4=msgBox();rb.addEventListener('click',function(){if(confirm('حذف هذا السجل نهائيًا؟'))run(rb,m4,function(){return post('/manage/record/remove',{kind:'knowledge',id:k.knowledgeId});},knowledgeView);});return h('span',{},rb,' ',m4);})());},'لا سجلات.'));
+    var f={p:sel([['','عام (كل المشاريع)']].concat(r[1].projects.filter(function(p){return p.status!=='archived';}).map(function(p){return [p.projectId,p.name];})),proj),k:sel([['rule','قاعدة'],['fact','معلومة'],['solution','حل'],['lesson','درس']],'fact'),t:inp('','text','العنوان'),b:ta('',3),c:sel([['assumed','افتراض'],['confirmed','مؤكد']],'assumed'),s:inp('','text','المصدر')};
+    var b=h('button',{text:'حفظ'}),m=msgBox();b.addEventListener('click',function(){run(b,m,function(){return post('/manage/knowledge',{projectId:f.p.value||null,kind:f.k.value,title:f.t.value,body:f.b.value,certainty:f.c.value,source:f.s.value});},knowledgeView);});
+    app.appendChild(sect('إضافة / تحديث (نفس العنوان يحدّث السجل بدل التكرار)',h('div',{},f.p,f.k,f.c,f.t,f.b,f.s,b,' ',m)));
+  });
+}
+/* ============ collaboration / office / files / github ============ */
+var STAT_COL={connected:'#3fb950',working:'#7BF36A',blocked:'#ff7b7b',offline:'#6b7686',review:'#f0b24a',ready:'#58c4f0',paused:'#a78bfa'};var STAT_AR={connected:'متصل',working:'يعمل',blocked:'محجوب',offline:'غير متصل',review:'يحتاج مراجعة',ready:'جاهز',paused:'متوقف'};
+function svgEl(tag,attrs,text){var e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(var k in attrs||{})e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;return e;}
+function officeView(){
+  clear();app.appendChild(h('h2',{text:'المكتب الافتراضي'}));app.appendChild(h('p',{class:'mute',text:'كل شيء هنا من قاعدة البيانات الفعلية: كل غرفة مشروع، وكل مكتب Agent بحالته وتاسكه الحالي. اضغط على أي Agent أو مشروع. يتحدث تلقائيًا.'}));
+  var holder=h('div');app.appendChild(holder);
+  function draw(){api('/office').then(function(d){
+    if(!document.body.contains(holder))return;
+    var by={};d.agents.forEach(function(a){(by[a.projectId.toLowerCase()]=by[a.projectId.toLowerCase()]||[]).push(a);});
+    var W=1000,roomH=300,cols=2,rows=Math.ceil(d.projects.length/cols)||1,H=rows*roomH+20;
+    var svg=svgEl('svg',{viewBox:'0 0 '+W+' '+H,class:'office',role:'img','aria-label':'office'});
+    d.projects.forEach(function(p,i){
+      var ox=20+(i%cols)*490,oy=20+Math.floor(i/cols)*roomH,cx=ox+235,cy=oy+170;
+      var g=svgEl('g',{});
+      // isometric floor
+      g.appendChild(svgEl('polygon',{points:[cx,oy+30,cx+225,cy-10,cx,cy+95,cx-225,cy-10].join(' '),fill:'none',stroke:'var(--line)','stroke-width':'2'}));
+      g.appendChild(svgEl('polygon',{points:[cx,oy+30,cx+225,cy-10,cx,cy+95,cx-225,cy-10].join(' '),fill:'var(--bg)','fill-opacity':'.6'}));
+      var title=svgEl('g',{class:'clk',tabindex:'0'});title.appendChild(svgEl('text',{x:cx,y:oy+18,'text-anchor':'middle','font-size':'16','font-weight':'700'},p.name+'  ·  '+p.done+'/'+p.tasks+' مكتملة'+(p.plannedMeetings?'  ·  🗓 '+p.plannedMeetings:'')));
+      title.addEventListener('click',function(){officeProjectPanel(p,draw);});g.appendChild(title);
+      var list=by[p.projectId.toLowerCase()]||[];
+      if(!list.length)g.appendChild(svgEl('text',{x:cx,y:cy+10,'text-anchor':'middle',class:'mutet','font-size':'14'},'لا Agents في هذا المشروع'));
+      list.forEach(function(a,j){
+        var n=list.length,gx=j%3,gy=Math.floor(j/3);
+        var x=cx+(gx-gy)*95-(Math.min(n,3)-1)*0+0,y=oy+75+(gx+gy)*50+ (j%3===1?8:0);
+        var state=a.blocked?'blocked':a.reviewReason?'review':a.execution==='running'?'working':(a.execution==='paused'||a.execution==='stopped')?'paused':a.readiness==='ready'&&a.connection==='connected'?'ready':a.connection==='connected'?'connected':'offline';
+        var ag=svgEl('g',{class:'clk',tabindex:'0',role:'link','aria-label':a.name});
+        // desk (isometric box)
+        ag.appendChild(svgEl('polygon',{points:[x,y+22,x+38,y+41,x,y+60,x-38,y+41].join(' '),fill:'var(--card)',stroke:'var(--line)'}));
+        ag.appendChild(svgEl('polygon',{points:[x-38,y+41,x,y+60,x,y+70,x-38,y+51].join(' '),fill:'var(--line)'}));
+        ag.appendChild(svgEl('polygon',{points:[x+38,y+41,x,y+60,x,y+70,x+38,y+51].join(' '),fill:'var(--mute)','fill-opacity':'.5'}));
+        ag.appendChild(svgEl('circle',{cx:x,cy:y+6,r:'17',fill:STAT_COL[state],stroke:'var(--ink)','stroke-width':'1.5'}));
+        ag.appendChild(svgEl('text',{x:x,y:y+12,'text-anchor':'middle','font-size':'17'},a.avatar||(a.name||'?').slice(0,1)));
+        ag.appendChild(svgEl('text',{x:x,y:y+84,'text-anchor':'middle','font-size':'13','font-weight':'600'},a.name+(a.role?' · '+(ROLE_AR[a.role]||a.role):'')));
+        ag.appendChild(svgEl('text',{x:x,y:y+99,'text-anchor':'middle',class:'mutet','font-size':'11'},(a.currentTask?'⚙ '+a.currentTask.slice(0,26):'—')+(a.openTasks?'  ('+a.openTasks+')':'')));
+        if(a.openMessages){ag.appendChild(svgEl('text',{x:x+20,y:y-8,'font-size':'15'},'✉'));}
+        if(a.reviewReason||a.blocked){ag.appendChild(svgEl('text',{x:x-30,y:y-8,'font-size':'15'},'⚠'));}
+        ag.appendChild(svgEl('title',{},a.name+' — '+(STAT_AR[state]||state)+(a.currentTask?' — '+a.currentTask:'')));
+        ag.addEventListener('click',function(){officeAgentPanel(a,draw);});g.appendChild(ag);
+      });
+      svg.appendChild(g);
+    });
+    holder.replaceChildren(svg,h('p',{class:'mute',text:'● أخضر فاتح: ينفّذ الآن · ● أخضر: متصل · ● أحمر: محجوب/عنده تاسك Blocked · ● رمادي: غير متصل · ✉ رسائل مفتوحة · ⚠ يحتاج مراجعة'}));
+  }).catch(function(e){holder.textContent=e.message;});}
+  draw();var iv=setInterval(function(){if(!document.body.contains(holder)){clearInterval(iv);return;}draw();},10000);
+}
+
+function inboxView(){
+  clear();app.appendChild(h('h2',{text:'الرسائل والطلبات'}));
+  Promise.all([api('/messages?owner=1&status=open'),api('/messages'),api('/team'),api('/projects')]).then(function(r){
+    var ag=r[2].agents.filter(function(a){return !a.archivedAt;});
+    var box=h('div',{class:'panel stop'},h('h3',{text:'موجهة لك (مفتوحة) — '+r[0].messages.length}));
+    if(!r[0].messages.length)box.appendChild(empty('لا شيء مفتوح.'));
+    r[0].messages.forEach(function(m){var b=h('button',{text:'تمت المعالجة'}),mm=msgBox();b.addEventListener('click',function(){run(b,mm,function(){return post('/manage/message/resolve',{messageId:m.messageId,status:'resolved'});},inboxView);});
+      box.appendChild(h('div',{class:'row'},h('div',{},pill(m.kind),' ',h('b',{text:(m.fromName||'النظام')}),m.taskTitle?h('a',{href:'#/task/'+encodeURIComponent(m.taskId),text:'  ← '+m.taskTitle}):''),h('div',{class:'msg',text:m.body}),b,' ',mm));});
+    app.appendChild(box);
+    var f={p:sel(r[3].projects.filter(function(p){return p.status!=='archived';}).map(function(p){return [p.projectId,p.name];}),''),to:sel([['','← أنا / عام']].concat(ag.map(function(a){return [a.agentId,a.name+' ('+a.projectName+')'];})),''),k:sel([['message','رسالة'],['request','طلب'],['question','سؤال'],['decision','قرار']],'message'),b:ta('',3)};
+    var sb=h('button',{class:'primary',text:'إرسال'}),sm=msgBox();
+    sb.addEventListener('click',function(){var t=ag.filter(function(a){return a.agentId===f.to.value;})[0];run(sb,sm,function(){return post('/manage/message',{projectId:t?t.projectId:f.p.value,toAgentId:f.to.value||null,kind:f.k.value,body:f.b.value});},inboxView);});
+    app.appendChild(sect('رسالة جديدة لـ Agent (يلتقطها في الـ Context عند التنفيذ)',h('div',{},f.p,f.to,f.k,f.b,sb,' ',sm)));
+    app.appendChild(sect('كل الرسائل',list(r[1].messages,function(m){return h('div',{class:'row'},h('div',{class:'mute',text:dt(m.createdAt)+' · '+(m.fromName||'أنا/النظام')+' ← '+(m.toName||'أنا')+(m.auto?' · تلقائية':'')}),pill(m.kind),' ',pill(m.status),h('div',{text:m.body.slice(0,300)}));},'لا رسائل.')));
+  }).catch(function(e){app.appendChild(h('p',{class:'bad',text:e.message}));});
+}
+
+function meetingsView(){
+  clear();var proj=qparam('project');app.appendChild(h('h2',{text:'الاجتماعات والقرارات'}));
+  Promise.all([api('/meetings'+(proj?'?project='+encodeURIComponent(proj):'')),api('/projects')]).then(function(r){
+    app.appendChild(list(r[0].meetings,function(m){return h('div',{class:'row'},h('a',{href:'#/meeting/'+m.meetingId,text:m.title}),' ',pill(m.status),h('span',{class:'mute',text:'  '+m.participants+' مشاركين · '+m.decisions+' قرارات · '+m.actions+' مهام'+(m.scheduledAt?' · '+dt(m.scheduledAt):'')}));},'لا اجتماعات.'));
+    var ps=r[1].projects.filter(function(p){return p.status!=='archived';});
+    var f={p:sel(ps.map(function(p){return [p.projectId,p.name];}),proj||(ps[0]&&ps[0].projectId)),t:inp('','text','عنوان الاجتماع'),a:ta('',2),d:inp('','datetime-local')};
+    var b=h('button',{class:'primary',text:'إنشاء اجتماع'}),m=msgBox();
+    b.addEventListener('click',function(){run(b,m,function(){return api('/team').then(function(tm){var ids=tm.agents.filter(function(a){return !a.archivedAt&&a.projectId.toLowerCase()===f.p.value.toLowerCase();}).map(function(a){return a.agentId;});return post('/manage/meeting',{projectId:f.p.value,title:f.t.value,agenda:f.a.value,scheduledAt:f.d.value?new Date(f.d.value).toISOString():null,participantIds:ids});});},function(x){nav('#/meeting/'+x.meetingId);});});
+    app.appendChild(sect('اجتماع جديد (يضم كل Agents المشروع)',h('div',{},f.p,f.t,f.a,f.d,b,' ',m)));
+  });
+}
+function meetingView(id){
+  clear();api('/meetings/'+id).then(function(d){var m=d.meeting;
+    app.appendChild(h('p',{},h('a',{href:'#/meetings',text:'← الاجتماعات'}),' · ',h('a',{href:'#/project/'+encodeURIComponent(m.projectId),text:'المشروع'})));
+    app.appendChild(h('h2',{text:m.title}));app.appendChild(h('div',{},pill(m.status),h('span',{class:'mute',text:'  المشاركون: '+d.participants.map(function(a){return a.name;}).join('، ')})));
+    if(m.agenda)app.appendChild(h('p',{text:m.agenda}));
+    app.appendChild(sect('البنود',list(d.items,function(i){return h('div',{class:'row'},pill({note:'ملاحظة',decision:'قرار',action:'مهمة'}[i.kind]),' '+i.body+' ',i.taskId?h('a',{href:'#/task/'+encodeURIComponent(i.taskId),text:'← التاسك'}):'');},'لا بنود.')));
+    if(m.status==='planned'){
+      var kind=sel([['note','ملاحظة'],['decision','قرار (يُحفظ في قرارات المشروع)'],['action','مهمة (تُنشأ كتاسك فعلية)']],'note'),body=inp('','text','النص'),asg=sel([['','بدون مسؤول']].concat(d.participants.map(function(a){return [a.agentId,a.name];})),''),ab=h('button',{text:'إضافة'}),am=msgBox();
+      ab.addEventListener('click',function(){run(ab,am,function(){return post('/manage/meeting/item',{meetingId:m.meetingId,kind:kind.value,body:body.value,assigneeId:asg.value||null});},function(){meetingView(id);});});
+      app.appendChild(sect('إضافة بند',h('div',{},kind,body,asg,ab,' ',am)));
+      var sm=ta('',3),cb=h('button',{class:'primary',text:'إنهاء الاجتماع وحفظ الملخص'}),cm=msgBox(),xb=h('button',{text:'إلغاء الاجتماع'});
+      cb.addEventListener('click',function(){run(cb,cm,function(){return post('/manage/meeting/close',{meetingId:m.meetingId,summary:sm.value});},function(){meetingView(id);});});
+      xb.addEventListener('click',function(){run(xb,cm,function(){return post('/manage/meeting/close',{meetingId:m.meetingId,cancel:true});},function(){meetingView(id);});});
+      app.appendChild(sect('الإنهاء',h('div',{},sm,cb,' ',xb,' ',cm)));
+    } else if(m.summary)app.appendChild(sect('الملخص (محفوظ في معرفة المشروع)',h('p',{text:m.summary})));
+  }).catch(function(e){app.appendChild(h('p',{class:'bad',text:e.message}));});
+}
+
+function uploadBox(ctx,reload){
+  var f=h('input',{type:'file'}),note=inp('','text','ملاحظة (اختياري)'),b=h('button',{text:'رفع'}),m=msgBox();
+  b.addEventListener('click',function(){var file=f.files[0];if(!file){m.className='bad';m.textContent='اختر ملفًا';return;}
+    run(b,m,function(){return file.arrayBuffer().then(function(buf){var hd={'content-type':file.type||'application/octet-stream','X-DRVO-File-Name':encodeURIComponent(file.name),'X-DRVO-Note':encodeURIComponent(note.value)};if(ctx.projectId)hd['X-DRVO-Project']=ctx.projectId;if(ctx.taskId)hd['X-DRVO-Task']=ctx.taskId;
+      return fetch('/manage/file',{method:'POST',headers:hd,body:buf}).then(function(r){return r.json();}).then(function(r){if(r.error)throw new Error(r.error);return r;});});},reload);});
+  return h('div',{},f,note,b,' ',m);
+}
+function filesPanel(ctx,reload){
+  var qs=(ctx.taskId?'task='+encodeURIComponent(ctx.taskId):'project='+encodeURIComponent(ctx.projectId));
+  var box=h('div',{});api('/files?'+qs).then(function(r){box.appendChild(list(r.files,function(x){return h('div',{class:'row'},h('a',{href:'#',text:x.name,on:{click:function(e){e.preventDefault();window.DRVO_DL(x.fileId,x.name);}}}),h('span',{class:'mute',text:'  '+Math.round(x.size/1024)+' KB · '+dt(x.createdAt)+(x.note?' · '+x.note:'')}));},'لا ملفات.'));box.appendChild(uploadBox(ctx,reload));});
+  return sect('الملفات والمرفقات (تُحفظ محليًا خارج قاعدة البيانات)',box);
+}
+
+function projectExtras(id,d){
+  var p=d.project;
+  aiProjectPanel(p,function(){projectView(id);});
+  app.appendChild(filesPanel({projectId:p.projectId},function(){projectView(id);}));
+  var rb=h('div',{});api('/repos?project='+encodeURIComponent(id)).then(function(r){
+    r.repos.forEach(function(x){var sb=h('button',{text:'مزامنة (قراءة فقط)'}),rm=h('button',{text:'إزالة'}),m=msgBox();
+      sb.addEventListener('click',function(){run(sb,m,function(){return post('/manage/repo/sync',{repoId:x.repoId});},function(){projectView(id);});});
+      rm.addEventListener('click',function(){run(rm,m,function(){return post('/manage/repo/remove',{repoId:x.repoId});},function(){projectView(id);});});
+      rb.appendChild(h('div',{class:'row'},h('b',{text:x.fullName}),h('span',{class:'mute',text:'  '+x.commits+' commits · '+x.prs+' PRs'+(x.lastSyncAt?' · آخر مزامنة '+dt(x.lastSyncAt):'')}),x.lastError?h('div',{class:'bad',text:x.lastError}):'',sb,' ',rm,' ',m));});
+    if(!r.repos.length)rb.appendChild(empty('لا مستودعات.'));
+    r.commits.slice(0,8).forEach(function(c){rb.appendChild(h('div',{class:'row'},h('span',{class:'mute',text:c.sha.slice(0,7)+' · '+(c.author||'')+' · '+dt(c.committedAt)+' — '}),h('span',{text:String(c.message||'').split('\n')[0]})));});
+    var rn=inp('','text','owner/repo (مستودع عام، قراءة فقط، بدون Token)'),ra=h('button',{text:'ربط مستودع'}),rm2=msgBox();
+    ra.addEventListener('click',function(){run(ra,rm2,function(){return post('/manage/repo',{projectId:id,fullName:rn.value});},function(){projectView(id);});});
+    rb.appendChild(rn);rb.appendChild(ra);rb.appendChild(rm2);
+  });
+  app.appendChild(sect('GitHub (قراءة فقط): الـ Commit الموجود هنا يؤكّد أدلة التاسكات تلقائيًا',rb));
+  app.appendChild(h('p',{},h('a',{href:'#/meetings?project='+encodeURIComponent(id),text:'اجتماعات هذا المشروع'})));
+}
+
+function taskExtras(t,ag,reload){
+  aiTaskPanel(t,reload);
+  var to=sel([['','نقل إلى...']].concat(ag.filter(function(a){return a.agentId!==t.agentId;}).map(function(a){return [a.agentId,a.name];})),''),why=inp('','text','السبب / ملاحظة التسليم'),tb=h('button',{text:'نقل التاسك'}),tm=msgBox();
+  tb.addEventListener('click',function(){run(tb,tm,function(){return post('/manage/task/transfer',{taskId:t.taskId,toAgentId:to.value,reason:why.value,note:why.value});},reload);});
+  app.appendChild(sect('نقل التاسك لـ Agent آخر (يحمل سياقه وآخر نقطة)',h('div',{},to,why,tb,' ',tm)));
+  app.appendChild(filesPanel({projectId:t.projectId,taskId:t.taskId},reload));
+}
+
+// ---------- Intelligence: provider-optional AI (proposals only; a human approves everything) ----------
+var AIERR={'project-manager-agent-required':'عيّن Agent بدور Project Manager للمشروع أولاً (من صفحة الفريق/المشروع)','supervisor-agent-required':'عيّن Agent بدور Supervisor أو Reviewer للمشروع أولاً','knowledge-agent-required':'لا يوجد Agent مناسب للمشروع','agent-not-in-project':'الـ Agent ليس في هذا المشروع','not-awaiting-reply':'مفيش طلب منتظر رد','ai-invalid-json':'الرد مش JSON صالح — اطلب من ChatGPT يرد بـ JSON فقط داخل code block','ai-plan-has-no-tasks':'الرد مفيهوش تاسكات','ai-extracted-nothing':'ماطلعش معرفة صالحة من الرد','reply-required':'الصق الرد أولاً','prompt-too-long':'السياق أكبر من الحد المسموح للإرسال','request-already-prepared':'الطلب جاهز بالفعل في طابور الإضافة','no-provider-configured':'لا يوجد مزوّد ذكاء مُفعّل — الميزة متوقفة ولن تُعرض نتائج وهمية (من صفحة النظام)','confirm-remote-send-required':'المزوّد خارجي: لازم تأكيد الإرسال','goal-too-short':'اكتب الهدف بتفصيل أكبر','plan-must-be-approved-first':'الخطة لازم تتعتمد أولاً','plan-already-applied':'الخطة اتطبقت قبل كده','plan-not-in-draft':'الخطة ليست مسودة','text-too-short':'النص قصير','no-sent-execution-for-this-task':'لا يوجد طلب تنفيذ مُرسَل لهذا التاسك','result-summary-required':'اكتب ملخص النتيجة','analysis-already-decided':'القرار اتاخد قبل كده','ai-plan-has-a-dependency-cycle':'الخطة فيها اعتماد دائري'};
+for(var ek in AIERR)ERR[ek]=AIERR[ek];
+var PROV=null;
+function provInfo(){return api('/system').then(function(s){PROV=s.provider;return s;});}
+/** Calls an AI route. Remote providers need an explicit per-call confirmation that shows what is sent. */
+function aiPost(path,body){return post(path,body);}
+function previewBtn(path,getBody,out){
+  var b=h('button',{text:'معاينة ما سيُرسل'});
+  b.addEventListener('click',function(){out.textContent='...';post(path,Object.assign(getBody(),{dryRun:true})).then(function(d){out.textContent='المزوّد: '+d.provider+' / '+d.model+(d.isLocal?' (محلي)':' (خارجي)')+' — '+d.sentChars+' حرف\n\n'+d.preview;}).catch(function(e){out.textContent=e.message;});});
+  return b;
+}
+function awaitBox(kind,id,prompt,reload,agentName){
+  var box=h('div',{class:'panel'}),pt=ta(prompt,5),cp=h('button',{text:'نسخ البرومبت'}),rp=ta('',5),ib=h('button',{text:'استلام الرد والتحقق منه'}),m=msgBox();
+  pt.readOnly=true;cp.addEventListener('click',function(){pt.select();try{document.execCommand('copy');m.textContent='تم النسخ';}catch(e){m.textContent='انسخ يدويًا';}});
+  ib.addEventListener('click',function(){run(ib,m,function(){return post('/manage/ai/ingest',{kind:kind,id:id,reply:rp.value});},reload);});
+  box.appendChild(h('div',{class:'mute',text:'في انتظار رد محادثة ChatGPT'+(agentName?' ('+agentName+')':'')+'. البرومبت جاهز في طابور الـ Agent بالإضافة (Load ← راجع ← Send بموافقتك)، أو انسخه بنفسك. بعد الرد الصق نصه هنا.'}));
+  box.appendChild(pt);box.appendChild(h('div',{},cp,' ',m));box.appendChild(h('h4',{text:'الصق رد ChatGPT'}));box.appendChild(rp);box.appendChild(ib);return box;}
+function planCard(pl,reload){
+  var box=h('div',{class:'panel'});
+  box.appendChild(h('div',{},pill(pl.status),' ',h('b',{text:pl.goal.slice(0,140)}),' ',h('span',{class:'mute',text:dt(pl.createdAt)+(pl.model?' · '+pl.model:'')})));
+  if(pl.status==='awaiting-reply'){box.appendChild(awaitBox('plan',pl.planId,pl.prompt||'',reload));return box;}
+  var d=h('div',{class:'mute',text:'...'});box.appendChild(d);
+  api('/ai/plans/'+pl.planId).then(function(x){
+    d.textContent='';
+    (x.warnings||[]).forEach(function(w){d.appendChild(h('div',{class:'bad',text:'⚠ '+w}));});
+    (x.plan.milestones||[]).forEach(function(m){d.appendChild(h('div',{text:'● مرحلة: '+m.title}));});
+    (x.plan.tasks||[]).forEach(function(t){d.appendChild(h('div',{class:'row'},h('b',{text:t.title}),' ',h('span',{class:'mute',text:(t.milestone?'['+t.milestone+'] ':'')+(t.agentId?'→ '+t.agentId.slice(0,12)+' ':'بدون مسؤول ')+(t.dependsOn&&t.dependsOn.length?'· يعتمد على: '+t.dependsOn.join(','):'')}),(t.criteria||[]).length?h('div',{class:'mute',text:'شروط القبول: '+t.criteria.join(' | ')}):''));});
+  });
+  var m=msgBox();
+  if(pl.status==='draft'){var ok=h('button',{text:'اعتماد الخطة'}),no=h('button',{text:'رفض'});
+    ok.addEventListener('click',function(){run(ok,m,function(){return post('/manage/ai/plan/decide',{planId:pl.planId,approve:true});},reload);});
+    no.addEventListener('click',function(){run(no,m,function(){return post('/manage/ai/plan/decide',{planId:pl.planId,approve:false});},reload);});box.appendChild(h('div',{},ok,' ',no,' ',m));}
+  if(pl.status==='approved'){var ap=h('button',{text:'تطبيق: إنشاء المراحل والتاسكات'});ap.addEventListener('click',function(){run(ap,m,function(){return post('/manage/ai/plan/apply',{planId:pl.planId});},reload);});box.appendChild(h('div',{},ap,' ',m));}
+  return box;
+}
+function aiProjectPanel(p,reload){
+  var goal=ta('',3),b=h('button',{text:'تجهيز الهدف لمحادثة المدير (ChatGPT)'}),m=msgBox(),out=h('pre',{class:'mute',style:'white-space:pre-wrap;max-height:200px;overflow:auto'}),
+      pv=previewBtn('/manage/ai/plan',function(){return {projectId:p.projectId,goal:goal.value};},out),box=h('div',{});
+  b.addEventListener('click',function(){run(b,m,function(){return aiPost('/manage/ai/plan',{projectId:p.projectId,goal:goal.value});},reload);});
+  var adv=h('button',{text:'طلب مراجعة تقدم من المدير'}),am=msgBox();adv.addEventListener('click',function(){run(adv,am,function(){return aiPost('/manage/ai/advice',{projectId:p.projectId});},reload);});
+  api('/ai/plans?project='+encodeURIComponent(p.projectId)).then(function(r){r.plans.slice(0,5).forEach(function(pl){box.appendChild(planCard(pl,reload));});});
+  var props=h('div',{});api('/ai/analyses?project='+encodeURIComponent(p.projectId)).then(function(r){r.analyses.filter(function(a){return a.kind==='advice'&&(a.status==='proposed'||a.status==='awaiting-reply');}).forEach(function(a){props.appendChild(analysisCard(a,reload));});});
+  app.appendChild(sect('مدير المشروع (محادثة ChatGPT) — اقتراحات فقط، القرار لك',h('div',{},h('div',{class:'mute',text:'اكتب هدف المشروع/المرحلة؛ يجهز DRVO برومبت لمحادثة الـ Project Manager من قاعدة البيانات. بعد ما ترسله (بموافقتك) وتلصق الرد هنا، تتحول الخطة لمسودة بعد التحقق منها وتحتاج اعتمادك قبل التطبيق.'}),goal,b,' ',pv,' ',adv,' ',m,' ',am,out,box,props)));
+}
+function analysisCard(a,reload){
+  var r=a.result||{},box=h('div',{class:'panel'}),m=msgBox();
+  if(a.status==='awaiting-reply'){box.appendChild(h('div',{},pill(a.kind==='review'?'مراجعة المشرف':a.kind==='advice'?'اقتراح':'استخراج معرفة'),' ',pill('بانتظار الرد')));box.appendChild(awaitBox(a.kind,a.analysisId,a.prompt||'',reload));return box;}
+  box.appendChild(h('div',{},pill(a.kind==='review'?'مراجعة المشرف':a.kind==='advice'?'اقتراح':'استخراج معرفة'),' ',a.kind==='review'?pill(r.verdict):'',' ',h('span',{class:'mute',text:dt(a.createdAt)+' · '+(a.model||'')})));
+  if(a.kind==='review'){(r.reasons||[]).forEach(function(x){box.appendChild(h('div',{text:'• '+x}));});(r.missing||[]).forEach(function(x){box.appendChild(h('div',{class:'bad',text:'ناقص: '+x}));});(r.conflicts||[]).forEach(function(x){box.appendChild(h('div',{class:'bad',text:'تعارض: '+x}));});if(r.nextAction)box.appendChild(h('div',{text:'الخطوة التالية: '+r.nextAction}));if(r.forced)box.appendChild(h('div',{class:'mute',text:'تم تعديل القرار آليًا: شروط قبول غير مثبتة بأدلة.'}));}
+  else if(a.kind==='advice'){if(r.summary)box.appendChild(h('div',{text:r.summary}));(r.actions||[]).forEach(function(x){box.appendChild(h('div',{text:'• '+x.title+(x.why?' — '+x.why:'')}));});(r.risks||[]).forEach(function(x){box.appendChild(h('div',{class:'bad',text:'خطر: '+x}));});}
+  else{(r.items||[]).forEach(function(x){box.appendChild(h('div',{text:'• ['+x.kind+'] '+x.title+': '+x.body}));});box.appendChild(h('div',{class:'mute',text:'ستُحفظ كمعرفة "افتراض" ومصدرها: '+(a.sourceRef||'ai-extract')}));}
+  if(a.status==='proposed'){var ok=h('button',{text:a.kind==='review'?'قبول المراجعة':'قبول'}),no=h('button',{text:'تجاهل'});
+    ok.addEventListener('click',function(){run(ok,m,function(){return post('/manage/ai/analysis/decide',{analysisId:a.analysisId,accept:true});},reload);});
+    no.addEventListener('click',function(){run(no,m,function(){return post('/manage/ai/analysis/decide',{analysisId:a.analysisId,accept:false});},reload);});box.appendChild(h('div',{},ok,' ',no,' ',m));}
+  else box.appendChild(h('div',{class:'mute',text:'الحالة: '+a.status}));
+  return box;
+}
+function aiTaskPanel(t,reload){
+  var b=h('button',{text:'تجهيز المراجعة لمحادثة المشرف'}),m=msgBox(),out=h('pre',{class:'mute',style:'white-space:pre-wrap;max-height:200px;overflow:auto'}),pv=previewBtn('/manage/ai/review',function(){return {taskId:t.taskId};},out),box=h('div',{});
+  b.addEventListener('click',function(){run(b,m,function(){return aiPost('/manage/ai/review',{taskId:t.taskId});},reload);});
+  api('/ai/analyses?task='+encodeURIComponent(t.taskId)).then(function(r){r.analyses.slice(0,4).forEach(function(a){box.appendChild(analysisCard(a,reload));});});
+  // result recorded by the human from the agent's reply (never read from ChatGPT automatically)
+  var rs=ta('',3),rb=h('button',{text:'تسجيل النتيجة (من رد الـ Agent)'}),rm=msgBox(),eb=h('button',{text:'تجهيز استخراج المعرفة من النتيجة'}),em=msgBox();
+  rb.addEventListener('click',function(){run(rb,rm,function(){return post('/manage/execution/result',{taskId:t.taskId,summary:rs.value});},reload);});
+  eb.addEventListener('click',function(){run(eb,em,function(){return aiPost('/manage/ai/extract',{projectId:t.projectId,text:rs.value,sourceRef:'task:'+t.title});},reload);});
+  var tr=h('div',{});api('/tasks/'+encodeURIComponent(t.taskId)+'/trail').then(function(x){tr.appendChild(h('div',{class:'mute',text:'الهدف: '+(x.goal||'-')+' · الخطة: '+(x.plan?('#'+x.plan.planId):'-')+' · تشغيلات: '+x.runs.length}));x.runs.forEach(function(u){tr.appendChild(h('div',{class:'row'},pill(u.status),' ',h('span',{class:'mute',text:dt(u.at||u.createdAt)+(u.conversationId?' · '+u.conversationId:'')}),u.result?h('div',{text:'نتيجة (مُبلَّغ عنها، غير مؤكدة): '+u.result}):''));});}).catch(function(){});
+  app.appendChild(sect('المشرف (محادثة ChatGPT) — اقتراحات فقط، لا اعتماد بدون أدلة',h('div',{},b,' ',pv,' ',m,out,box,h('h4',{text:'نتيجة التنفيذ'}),h('div',{class:'mute',text:'الصق ملخص رد الـ Agent يدويًا؛ يُحفظ كنتيجة مُبلَّغ عنها وليس كإثبات.'}),rs,rb,' ',eb,' ',rm,em,h('h4',{text:'مسار التنفيذ'}),tr)));
+}
+function systemView(){
+  clear();app.appendChild(h('h2',{text:'النظام'}));
+  provInfo().then(function(s){
+    var rows=h('div',{class:'panel'});rows.appendChild(h('div',{class:'row',text:'إصدار الـ Backend: '+s.backendVersion+' · إصدار المخطط: '+s.schemaVersion}));
+    rows.appendChild(h('div',{class:'row',text:'الإضافة المطلوبة: 0.3.3 (يجب اقترانها مرة واحدة)'}));app.appendChild(rows);
+    var pb=h('button',{text:'اقتران الإضافة (نافذة 120 ثانية)'}),pm=msgBox();pb.addEventListener('click',function(){run(pb,pm,function(){return post('/manage/pair/open',{});},function(){pm.textContent='النافذة مفتوحة: افتح الـ side panel في الإضافة خلال دقيقتين';});});
+    app.appendChild(sect('اقتران الإضافة بالـ Backend',h('div',{},h('div',{class:'mute',text:'الـ Backend يرفض أي طلب بدون توكن. الإضافة تستلم توكنها مرة واحدة عند فتح هذه النافذة فقط.'}),pb,' ',pm)));
+    var p=s.provider,nm=inp(p?p.name:'','text','اسم'),url=inp(p?p.baseUrl:'http://127.0.0.1:11434/v1','text','عنوان OpenAI-compatible (مثال محلي: http://127.0.0.1:11434/v1)'),md=inp(p?p.model:'','text','اسم النموذج'),ke=inp(p?p.keyEnv:'','text','اسم متغير البيئة للمفتاح (اختياري، ليس المفتاح نفسه)'),sb=h('button',{text:'حفظ وتفعيل'}),db=h('button',{text:'إيقاف الذكاء'}),sm=msgBox();
+    sb.addEventListener('click',function(){run(sb,sm,function(){return post('/manage/ai/provider',{name:nm.value,baseUrl:url.value,model:md.value,keyEnv:ke.value||null});},systemView);});
+    db.addEventListener('click',function(){run(db,sm,function(){return post('/manage/ai/provider',{disable:true});},systemView);});
+    app.appendChild(h('details',{},h('summary',{text:'متقدم (اختياري، غير مستخدم): مزوّد API/نموذج محلي'}),sect('مزوّد الذكاء الاصطناعي ('+(p?(p.isLocal?'محلي — لا يغادر جهازك':'خارجي — يتطلب تأكيدًا لكل إرسال'):'غير مُفعّل: الميزات الذكية متوقفة ولا نتائج وهمية')+')',h('div',{},h('div',{class:'mute',text:'التخزين محلي 100%. عند تفعيل مزوّد، يُرسل إليه فقط نص الطلب (هدف/تاسك/أدلة) وتُسجّل كل نداء بنصه الكامل أدناه. المزوّد الخارجي يتطلب https وتأكيدًا قبل كل إرسال، والمفتاح يُقرأ من متغير بيئة ولا يُخزَّن.'}),nm,url,md,ke,sb,' ',db,' ',sm))));
+    var ib=h('button',{text:'فحص سلامة البيانات'}),io=h('div',{});ib.addEventListener('click',function(){io.textContent='...';api('/integrity').then(function(r){io.textContent='';io.appendChild(h('div',{class:r.ok?'':'bad',text:r.ok?'كل العلاقات سليمة':'توجد مشاكل'}));r.checks.forEach(function(c){io.appendChild(h('div',{class:'row'},h('span',{text:c.name+': '}),h('b',{class:c.count?'bad':'',text:String(c.count)})));});});});
+    app.appendChild(sect('سلامة البيانات',h('div',{},ib,io)));
+    var cl=h('div',{});api('/ai/calls').then(function(r){cl.appendChild(list(r.calls,function(c){return h('div',{class:'row'},pill(c.purpose||c.kind),' ',h('span',{class:'mute',text:dt(c.createdAt)+' · '+(c.model||'')+' · '+(c.isLocal?'محلي':'خارجي')+' · أُرسل '+c.sentChars+' حرف · '+(c.ok===false?'فشل':'نجح')}));},'لا نداءات.'));});
+    app.appendChild(sect('سجل نداءات الذكاء (ما أُرسل بالضبط)',cl));
+  });
+}
+function notificationsView(){
+  clear();app.appendChild(h('h2',{text:'مركز الانتباه والإشعارات'}));
+  api('/notifications').then(function(r){
+    app.appendChild(list(r.notifications,function(a){var href=a.kind==='task'?'#/task/'+encodeURIComponent(a.id):a.kind==='agent'?'#/agent/'+a.id:a.projectId?'#/project/'+encodeURIComponent(a.projectId):'#/';var d=h('button',{text:'إخفاء 24 ساعة'}),m=msgBox();d.addEventListener('click',function(){run(d,m,function(){return post('/manage/notification/dismiss',{key:a.key});},notificationsView);});return h('div',{class:'row'},pill(a.kind),' ',h('a',{href:href,text:a.text}),' ',pill(a.reason),' ',d,m);},'لا شيء يحتاج انتباهك الآن.'));
+  });
+}
+// ---------- Virtual Office: in-office operating panels (same backend/data; no separate system) ----------
+function modal(title,body){
+  var ov=h('div',{class:'ovl'}),box=h('div',{class:'mdl'}),x=h('button',{text:'إغلاق'});
+  x.addEventListener('click',function(){ov.remove();});ov.addEventListener('click',function(e){if(e.target===ov)ov.remove();});
+  box.appendChild(h('div',{class:'row'},h('b',{text:title}),' ',x));box.appendChild(body);ov.appendChild(box);document.body.appendChild(ov);return ov;}
+function miniList(items,render,none){var d=h('div',{});if(!items||!items.length)d.appendChild(empty(none));else items.slice(0,6).forEach(function(i){d.appendChild(render(i));});return d;}
+function agentInitPanel(agentId){
+  var b=h('button',{text:'تجهيز تعليمات تهيئة المحادثة (الدور/المشروع/الفريق/الذاكرة)'}),m=msgBox(),out=ta('',6);out.readOnly=true;out.style.display='none';
+  b.addEventListener('click',function(){run(b,m,function(){return post('/manage/agent/init',{agentId:agentId});},function(r){out.style.display='';out.value=r.prompt;m.textContent='تم تجهيزه في طابور الإضافة ('+r.chars+' حرف): افتح الـ side panel ← Load ← راجع ← Send بموافقتك.';});});
+  return sect('تهيئة محادثة ChatGPT لهذا الـ Agent',h('div',{},h('div',{class:'mute',text:'يُجهَّز من قاعدة البيانات حسب دور الـ Agent (بدون إرسال تاريخ المشروع كله). الإرسال يتم من الإضافة بموافقتك.'}),b,' ',m,out));
+}
+function officeAgentPanel(a,after){
+  var body=h('div',{},empty('...'));
+  modal((a.avatar||'')+' '+a.name+' — '+(ROLE_AR[a.role]||a.role||''),body);
+  Promise.all([api('/agents/'+a.agentId+'/hub'),api('/tasks?project='+encodeURIComponent(a.projectId))]).then(function(r){
+    var hub=r[0],tasks=r[1].tasks||[];body.replaceChildren();
+    body.appendChild(h('div',{},pill(a.connection||'-'),' ',pill(a.execution||'idle'),a.blocked?' ':'',a.blocked?pill('محجوب'):'',a.reviewReason?' ':'',a.reviewReason?pill('مراجعة: '+a.reviewReason):''));
+    body.appendChild(h('p',{class:'mute',text:(a.title||'')+(a.specialty?' · '+a.specialty:'')+' · المشروع: '+(a.projectName||a.projectId)}));
+    body.appendChild(h('div',{text:'التاسك الحالية: '+(hub.currentContext.currentTask||'—')}));
+    body.appendChild(h('div',{class:'mute',text:'آخر Checkpoint: '+(hub.currentContext.checkpoint||'—')}));
+    body.appendChild(h('div',{text:'الخطوة التالية: '+(hub.nextAction||'—')}));
+    body.appendChild(h('h4',{text:'طابور التاسكات ('+hub.taskQueue.length+')'}));
+    body.appendChild(miniList(hub.taskQueue,function(t){return h('div',{class:'row'},h('a',{href:'#/task/'+encodeURIComponent(t.taskId),text:t.title}),' ',pill(STATUS_AR[t.status]||t.status));},'لا تاسكات.'));
+    body.appendChild(h('h4',{text:'مراجعات وأسئلة وقرارات معلقة'}));
+    var pend=[].concat(hub.reviewRequests,hub.informationRequests,hub.pendingDecisions);
+    body.appendChild(miniList(pend,function(x){return h('div',{class:'row',text:'• '+(x.body||x.title||'')});},'لا شيء معلق.'));
+    body.appendChild(h('h4',{text:'آخر الرسائل ('+hub.inbox.length+')'}));
+    body.appendChild(miniList(hub.inbox,function(x){return h('div',{class:'row',text:(x.kind||'')+': '+(x.body||'')});},'لا رسائل.'));
+    // assign a task (single-field update)
+    var free=tasks.filter(function(t){return ['completed','cancelled'].indexOf(t.status)<0&&t.agentId!==a.agentId;});
+    var sl=sel([['','-- تعيين تاسك لهذا الـ Agent --']].concat(free.map(function(t){return [t.taskId,t.title+(t.agentId?' (معيّن لغيره)':'')];})),''),ab=h('button',{text:'تعيين'}),am=msgBox();
+    ab.addEventListener('click',function(){run(ab,am,function(){if(!sl.value)throw new Error('اختر تاسك');return post('/manage/task/assign',{taskId:sl.value,agentId:a.agentId});},function(){if(after)after();});});
+    body.appendChild(h('h4',{text:'تعيين تاسك'}));body.appendChild(h('div',{},sl,ab,' ',am));
+    // message / review request
+    var mk=sel([['message','رسالة'],['review','طلب مراجعة'],['question','طلب معلومات']],'message'),mb=inp('','text','نص الرسالة'),sb=h('button',{text:'إرسال'}),sm=msgBox();
+    sb.addEventListener('click',function(){run(sb,sm,function(){return post('/manage/message',{toAgentId:a.agentId,projectId:a.projectId,kind:mk.value,body:mb.value});},function(){mb.value='';});});
+    body.appendChild(h('h4',{text:'مراسلة / طلب مراجعة'}));body.appendChild(h('div',{},mk,mb,sb,' ',sm));
+    body.appendChild(h('p',{},h('a',{href:'#/agent/'+a.agentId,text:'الملف الكامل (الذاكرة، القرارات، النتائج، المحادثات)'}),' · ',h('a',{href:'#/tasks?agent='+a.agentId,text:'كل تاسكاته'})));
+    body.appendChild(agentInitPanel(a.agentId));
+  }).catch(function(e){body.replaceChildren(h('p',{class:'bad',text:e.message}));});
+}
+function officeProjectPanel(p,after){
+  var body=h('div',{},empty('...'));
+  modal('غرفة المشروع: '+p.name,body);
+  Promise.all([api('/projects/'+encodeURIComponent(p.projectId)),api('/tasks?project='+encodeURIComponent(p.projectId)),api('/meetings?project='+encodeURIComponent(p.projectId))]).then(function(r){
+    var d=r[0],tasks=r[1].tasks||[],mt=r[2].meetings||[];body.replaceChildren();
+    body.appendChild(h('div',{text:'الهدف: '+(d.project.objective||'—')}));
+    var done=tasks.filter(function(t){return t.status==='completed';}).length;
+    body.appendChild(h('div',{class:'mute',text:'الإنجاز الفعلي (تاسكات مكتملة بمراجعة معتمدة): '+done+'/'+tasks.length}));
+    body.appendChild(h('h4',{text:'الفريق ('+d.agents.length+')'}));
+    body.appendChild(miniList(d.agents,function(a){return h('div',{class:'row'},h('a',{href:'#/agent/'+a.agentId,text:(a.avatar||'')+' '+a.name}),' ',pill(ROLE_AR[a.role]||'بدون دور'),' ',h('span',{class:'mute',text:a.openTasks+' مفتوحة'}));},'لا فريق.'));
+    body.appendChild(h('h4',{text:'التاسكات'}));
+    body.appendChild(miniList(tasks.filter(function(t){return ['completed','cancelled'].indexOf(t.status)<0;}),function(t){return h('div',{class:'row'},tlink(t),' ',pill(STATUS_AR[t.status]||t.status),t.progress==null?'':' '+t.progress+'%');},'لا تاسكات مفتوحة.'));
+    body.appendChild(h('h4',{text:'الاجتماعات'}));
+    body.appendChild(miniList(mt,function(m){return h('div',{class:'row'},h('a',{href:'#/meeting/'+m.meetingId,text:m.title}),' ',pill(m.status));},'لا اجتماعات.'));
+    body.appendChild(h('h4',{text:'القرارات'}));
+    body.appendChild(miniList(d.decisions,function(x){return h('div',{class:'row',text:'• '+x.decision});},'لا قرارات.'));
+    body.appendChild(h('h4',{text:'المشاكل المفتوحة'}));
+    body.appendChild(miniList((d.issues||[]).filter(function(x){return x.status==='open';}),function(x){return h('div',{class:'row bad',text:'• '+x.title});},'لا مشاكل مفتوحة.'));
+    // quick create (task / meeting) without leaving the office
+    var tt=inp('','text','عنوان تاسك جديد'),tb=h('button',{text:'إنشاء تاسك'}),tm=msgBox();
+    tb.addEventListener('click',function(){run(tb,tm,function(){return post('/manage/task',{projectId:p.projectId,title:tt.value});},function(){tt.value='';if(after)after();});});
+    var mtn=inp('','text','عنوان اجتماع جديد'),mb=h('button',{text:'إنشاء اجتماع'}),mm=msgBox();
+    mb.addEventListener('click',function(){run(mb,mm,function(){return post('/manage/meeting',{projectId:p.projectId,title:mtn.value,participantIds:d.agents.filter(function(a){return !a.archivedAt;}).map(function(a){return a.agentId;})});},function(){mtn.value='';if(after)after();});});
+    body.appendChild(h('h4',{text:'إجراءات سريعة'}));body.appendChild(h('div',{},tt,tb,' ',tm));body.appendChild(h('div',{},mtn,mb,' ',mm));
+    body.appendChild(h('p',{},h('a',{href:'#/project/'+encodeURIComponent(p.projectId),text:'صفحة المشروع الكاملة (الخطة، الذاكرة، التقارير)'})));
+  }).catch(function(e){body.replaceChildren(h('p',{class:'bad',text:e.message}));});
+}
+// ---------- Execution Center: the whole team + everything that needs the human, in one screen ----------
+var ROLE_GUESS=function(n){n=String(n||'').toLowerCase();return /seo/.test(n)?'marketing':/ui|ux|design/.test(n)?'designer':'executor';};
+function teamSetupPanel(d,reload){
+  var byProj={};d.agents.forEach(function(a){(byProj[a.projectId]=byProj[a.projectId]||{name:a.projectName,test:a.isTest,agents:[]}).agents.push(a);});
+  var box=h('div',{});
+  Object.keys(byProj).forEach(function(pid){
+    var pj=byProj[pid],hasPM=pj.agents.some(function(a){return a.role==='project-manager';}),hasSup=pj.agents.some(function(a){return a.role==='supervisor';}),need=pj.agents.some(function(a){return !a.role;})||!hasPM||!hasSup;
+    if(!need)return;
+    var rows=[],roles=[['','-- الدور --'],['project-manager','Project Manager'],['supervisor','Supervisor'],['reviewer','Reviewer'],['executor','Executor'],['marketing','Marketing/SEO'],['designer','Designer'],['developer','Developer'],['researcher','Researcher']];
+    var wrap=h('div',{class:'panel'});wrap.appendChild(h('h4',{text:'مشروع: '+pj.name+(pj.test?' (تجربة معزولة)':'')}));
+    if(!hasPM||!hasSup)wrap.appendChild(h('div',{class:'bad',text:(!hasPM?'لا يوجد Project Manager. ':'')+(!hasSup?'لا يوجد Supervisor. ':'')+'الخطوة الوحيدة اليدوية: في الإضافة اضغط "Register agent" في قسم Agents واربطه بمحادثة ChatGPT جديدة (يظهر هنا تلقائيًا خلال ثوانٍ). بعدها اختر دوره هنا واضغط الزر: يُربط بالمشروع ويُجهَّز سياقه تلقائيًا.'}));
+    pj.agents.forEach(function(a){var s=sel(roles,a.role||ROLE_GUESS(a.name)),r=h('div',{class:'row'},h('b',{text:a.name}),' ',s);rows.push({a:a,sel:s});wrap.appendChild(r);});
+    var btn=h('button',{text:'تطبيق الأدوار وربط المدير والمشرف'}),m=msgBox();
+    btn.addEventListener('click',function(){run(btn,m,function(){
+      var mem=rows.filter(function(x){return x.sel.value;}).map(function(x){return {agentId:x.a.agentId,role:x.sel.value};});
+      var sup=mem.filter(function(x){return x.role==='supervisor';})[0];
+      return post('/manage/team/setup',{projectId:pid,members:mem,supervisorAgentId:sup?sup.agentId:null}).then(function(res){var fresh=rows.filter(function(x){return x.sel.value&&!x.a.role&&x.a.conversationUrl;});return Promise.all(fresh.map(function(x){return post('/manage/agent/init',{agentId:x.a.agentId}).catch(function(){return null;});})).then(function(){return res;});});},reload);});
+    wrap.appendChild(h('div',{},btn,' ',m));box.appendChild(wrap);
+  });
+  if(!box.childNodes.length)return null;
+  return sect('إعداد الفريق (أدوار ومدير ومشرف — الموظفون الحاليون يحتفظون بمحادثاتهم وذاكرتهم)',box);
+}
+// ---------- Setup Wizard: readiness of backend / DB / extension / pairing / team, with the next action ----------
+function setupWizard(st,reload){
+  var ST={ok:'✔',warn:'⚠',bad:'✖',manual:'☐'},box=h('div',{});
+  st.steps.forEach(function(x){
+    var row=h('div',{class:'row'},h('b',{text:(ST[x.status]||'•')+' '+x.label}),' ',h('span',{class:x.status==='bad'?'bad':'mute',text:x.detail}));
+    if(x.action==='pair'){var pb=h('button',{text:'فتح نافذة الاقتران (120 ثانية)'}),pm=msgBox();pb.addEventListener('click',function(){run(pb,pm,function(){return post('/manage/pair/open',{});},function(){pm.textContent='افتح الإضافة واضغط "اقتران" الآن.';setTimeout(reload,4000);});});row.appendChild(h('span',{},' ',pb,' ',pm));}
+    if(x.action==='isolate'){var ib=h('button',{text:'عزل المشاريع التجريبية القديمة (بدون حذف)'}),im=msgBox();ib.addEventListener('click',function(){run(ib,im,function(){return post('/manage/project/isolate',{projectIds:st.legacy.map(function(l){return l.projectId;})});},reload);});
+      row.appendChild(h('div',{class:'mute',text:st.legacy.map(function(l){return l.name+' ('+l.projectId+' · '+l.tasks+' تاسك)';}).join(' · ')}));row.appendChild(h('span',{},ib,' ',im));}
+    box.appendChild(row);});
+  return sect(st.ready?'جاهزية النظام':'جاهزية النظام — يوجد ما يحتاج إكمالًا',box);
+}
+function todoSection(title,items,render,none){return sect(title+' ('+items.length+')',items.length?h('div',{},items.map(render)):empty(none));}
+function executionView(){
+  clear();app.appendChild(h('h2',{text:'مركز التنفيذ'}));
+  Promise.all([api('/execution'),api('/system'),api('/ai/analyses?status=proposed'),api('/setup')]).then(function(r){
+    var d=r[0],sys=r[1],an=r[2].analyses||[],stp=r[3],reload=executionView;clear();
+    app.appendChild(h('h2',{text:'مركز التنفيذ'}));
+    // connectivity strip
+    var ago=sys.lastSyncAt?Math.round((Date.now()-new Date(sys.lastSyncAt).getTime())/60000):null;
+    var okc=ago!=null&&ago<10;
+    app.appendChild(h('div',{class:'panel'},h('span',{class:okc?'':'bad',text:'الإضافة: '+(ago==null?'لم تتزامن أبدًا — لازم الاقتران':ago<1?'متزامنة الآن':'آخر مزامنة منذ '+ago+' دقيقة'+(okc?'':' — تحقق من تحميل 0.3.3 والاقتران'))}),' · Backend '+sys.backendVersion+' · Schema '+sys.schemaVersion+' · ',h('a',{href:'#/system',text:'النظام والاقتران'})));
+    app.appendChild(setupWizard(stp,reload));
+    var ts=teamSetupPanel(d,reload);if(ts)app.appendChild(ts);
+    // everything that needs the human
+    var t=d.todo;
+    app.appendChild(h('h3',{text:'محتاج منك الآن ('+d.total+')'}));
+    app.appendChild(todoSection('① برومبتات جاهزة للإرسال (من الإضافة بتأكيدك)',t.send,function(x){var c=h('button',{text:'إلغاء'}),m=msgBox(),pv=h('button',{text:'عرض'}),box=ta('',5);box.readOnly=true;box.style.display='none';
+      c.addEventListener('click',function(){run(c,m,function(){return post('/manage/execution/cancel',{requestId:x.requestId});},reload);});
+      pv.addEventListener('click',function(){api('/agents/'+x.agentId+'/queue').then(function(q){var r0=(q.requests||[]).filter(function(y){return y.requestId===x.requestId;})[0];box.value=r0?r0.prompt:'';box.style.display='';});});
+      return h('div',{class:'row'},pill(x.purpose||'task'),' ',h('b',{text:x.agentName}),' ',h('span',{text:x.title}),' ',h('span',{class:'mute',text:x.chars+' حرف'}),' ',pv,' ',c,m,box);},'لا برومبتات منتظرة. (الإرسال: side panel ← اختر الـ Agent ← Load ← راجع ← أكّد ← Send)'));
+    app.appendChild(todoSection('② ردود ChatGPT تنتظر لصقها',t.paste,function(x){var b=h('div',{class:'panel'});b.appendChild(h('div',{},pill(x.kind),' ',h('b',{text:x.agentName||''}),' '+(x.title||'')));b.appendChild(awaitBox(x.kind,x.id,x.prompt||'',reload,x.agentName));return b;},'لا ردود منتظرة.'));
+    app.appendChild(todoSection('③ نتائج تنفيذ تنتظر تسجيلها (بعد رد الـ Agent)',t.record,function(x){var rs=ta('',3),b=h('button',{text:'حفظ النتيجة وإرسالها للمراجعة'}),m=msgBox();
+      b.addEventListener('click',function(){run(b,m,function(){return post('/manage/execution/result',{requestId:x.requestId,taskId:x.taskId,summary:rs.value,toReview:true});},reload);});
+      return h('div',{class:'row'},h('div',{},h('b',{text:x.agentName}),' ',h('a',{href:'#/task/'+encodeURIComponent(x.taskId),text:x.title})),rs,b,' ',m);},'لا نتائج منتظرة.'));
+    app.appendChild(todoSection('④ خطط للاعتماد',t.plans,function(x){return planCard({planId:x.id,status:x.status,goal:x.goal||x.title,createdAt:x.createdAt},reload);},'لا خطط.'));
+    app.appendChild(todoSection('⑤ مراجعات/اقتراحات للقبول',an.filter(function(a){return a.status==='proposed';}),function(a){return analysisCard(a,reload);},'لا اقتراحات.'));
+    app.appendChild(todoSection('⑥ تاسكات تنتظر المراجعة',t.reviews,function(x){return h('div',{class:'row'},h('a',{href:'#/task/'+encodeURIComponent(x.taskId),text:x.title}));},'لا مراجعات.'));
+    // the team
+    app.appendChild(h('h3',{text:'الفريق'}));
+    var g=h('div',{class:'panel'});
+    d.agents.forEach(function(a){
+      var ib=h('button',{text:'تهيئة المحادثة'}),im=msgBox();ib.addEventListener('click',function(){run(ib,im,function(){return post('/manage/agent/init',{agentId:a.agentId});},reload);});
+      g.appendChild(h('div',{class:'row'},
+        h('div',{},h('a',{href:'#/agent/'+a.agentId,text:a.name}),' ',pill(ROLE_AR[a.role]||'بدون دور'),' ',h('span',{class:'mute',text:a.projectName+(a.isTest?' (تجربة)':'')})),
+        h('div',{},pill(a.connection||'-'),' ',pill(a.readiness||'-'),' ',pill(a.execution||'idle')),
+        h('div',{class:'mute',text:'التاسك: '+(a.currentTask||'—')+' · مفتوحة '+a.openTasks+' · طابور '+a.queued+' · بانتظار نتيجة '+a.awaitingResult+' · بانتظار رد '+a.awaitingReply+' · طلبات '+a.requests}),
+        h('div',{class:'mute'},'المحادثة: ',a.conversationUrl?h('a',{href:a.conversationUrl,target:'_blank',rel:'noopener noreferrer',text:'فتح'}):'—',' ('+a.conversations+' محادثات)'),
+        h('div',{text:'الخطوة التالية: '+a.next}),
+        a.stopReasons.length?h('div',{class:'bad',text:'أسباب التوقف: '+a.stopReasons.join(' · ')}):'',
+        ib,' ',im));
+    });
+    if(!d.agents.length)g.appendChild(empty('لا Agents.'));
+    app.appendChild(g);
+    // per-project helpers
+    var projs={};d.agents.forEach(function(a){projs[a.projectId]=a.projectName;});
+    var pb=h('div',{});Object.keys(projs).forEach(function(pid){var b=h('button',{text:'تجهيز تعليمات كل التاسكات الجاهزة: '+projs[pid]}),m=msgBox();b.addEventListener('click',function(){run(b,m,function(){return post('/manage/execution/prepare-all',{projectId:pid});},function(r){m.textContent='جُهّز '+r.prepared.length+' وتخطى '+r.skipped.length+(r.skipped.length?' ('+r.skipped.map(function(s){return s.reason;}).filter(function(v,i,a2){return a2.indexOf(v)===i;}).join('، ')+')':'');});});pb.appendChild(h('div',{},b,' ',m));});
+    app.appendChild(sect('تجهيز دفعة تعليمات',pb));
+    var tn=inp('DRVO Team Trial','text','اسم مشروع التجربة'),tb=h('button',{text:'إنشاء مشروع تجربة معزول'}),tm=msgBox();
+    tb.addEventListener('click',function(){run(tb,tm,function(){return post('/manage/project',{name:tn.value,isTest:true,objective:'تجربة الفريق قبل تشغيله على الأعمال الفعلية'});},reload);});
+    app.appendChild(sect('بيئة تجربة معزولة (لا تظهر في اللوحة ولا المكتب)',h('div',{},tn,tb,' ',tm)));
+  }).catch(function(e){app.appendChild(h('p',{class:'bad',text:e.message}));});
+  var iv=setInterval(function(){if(location.hash!=='#/execution'){clearInterval(iv);return;}},30000);
+}
+function route(){var hs=location.hash;if(hs==='#/execution')return executionView();if(hs==='#/system')return systemView();if(hs==='#/notifications')return notificationsView();if(hs===''||hs==='#/'||hs==='#')return dashboardView();if(hs==='#/memory')return home();if(hs==='#/projects')return projectsView();var pm=/^#\/project\/([^?]+)/.exec(hs);if(pm)return projectView(decodeURIComponent(pm[1]));if(/^#\/tasks/.test(hs))return tasksView();var tm=/^#\/task\/([^?]+)/.exec(hs);if(tm)return taskView(decodeURIComponent(tm[1]));if(hs==='#/team')return teamView();if(hs==='#/office')return officeView();if(hs==='#/inbox')return inboxView();if(hs==='#/meetings'||/^#\/meetings\?/.test(hs))return meetingsView();var mm=/^#\/meeting\/(\d+)/.exec(hs);if(mm)return meetingView(mm[1]);if(/^#\/knowledge/.test(hs))return knowledgeView();var m=/^#\/agent\/(.+)$/.exec(location.hash);if(m)return agent(decodeURIComponent(m[1]));if(location.hash==='#/conversations')return conversations();if(location.hash==='#/import')return importer();var cv=/^#\/conv\/(.+)$/.exec(location.hash);if(cv)return conv(decodeURIComponent(cv[1]));var s=/^#\/search\/(.*)$/.exec(location.hash);if(s)return results(decodeURIComponent(s[1]));home();}
+var t=null;qi.addEventListener('input',function(){clearTimeout(t);t=setTimeout(function(){var v=qi.value.trim();location.hash=v?'#/search/'+encodeURIComponent(v):'#/';},350);});
+function applyTheme(v){if(v)document.documentElement.setAttribute('data-theme',v);}
+try{applyTheme(localStorage.getItem('drvo-theme'));}catch(e){}
+document.getElementById('theme').addEventListener('click',function(){var cur=document.documentElement.getAttribute('data-theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');var nx=cur==='dark'?'light':'dark';applyTheme(nx);try{localStorage.setItem('drvo-theme',nx);}catch(e){}});
+function cur(){var hs=location.hash||'#/';document.querySelectorAll('header a').forEach(function(a){a.classList.toggle('cur',a.getAttribute('href')===hs.split('?')[0]||(a.getAttribute('href')!=='#/'&&hs.indexOf(a.getAttribute('href'))===0));});}
+function badge(){api('/messages?owner=1&status=open').then(function(r){var e=document.getElementById('inb');e.textContent='';if(r.messages.length)e.appendChild(h('span',{class:'badge',text:String(r.messages.length)}));}).catch(function(){});}
+window.addEventListener('hashchange',function(){cur();badge();});cur();badge();
+window.addEventListener('hashchange',route);route();
+api('/health').then(function(x){document.getElementById('st').textContent='DB schema '+x.schemaVersion;}).catch(function(){});
+})();
+</script>
+</body>
+</html>

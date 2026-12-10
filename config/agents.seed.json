@@ -1,0 +1,4 @@
+{
+  "_comment": "Optional first-run seed. Conversation URLs are operator-local and must not be committed. Existing Chrome profiles keep already-registered agents; this file is applied at most once per profile.",
+  "agents": []
+}

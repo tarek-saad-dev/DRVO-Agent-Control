@@ -1,0 +1,281 @@
+# Architecture — DRVO Agent Control 0.2.5 (Phase 02 + readiness and Auto Continue)
+
+## Conversation state monitoring
+
+The mock-page transport asks a separate observer for readiness before dispatch and after an acknowledged send. Each attempt is bound to one registered agent, task, tab, origin, canonical path, and mock document identity. The monitor assigns a unique cycle ID. Wrong-agent and stale-cycle events cannot advance another cycle.
+
+The local fixture exposes monotonic accepted, started, and finished markers plus independent composer, submission, busy, loading, connection, error and approval signals. The observer watches only the mock composer subtree and reads composer contents solely to establish emptiness. A durable start and completion marker gives short responses the same evidence requirements as longer responses. Readiness must remain stable for a configurable interval (150 ms by default). Each cycle has a bounded response observation deadline. Observers disconnect on success, interruption or timeout. There is no periodic service-worker polling.
+
+The observer provides a conversation readiness signal, while the scheduler still controls task acceptance, dependencies, pause, stop, approvals and project isolation. Its persisted pre-dispatch checkpoint prevents automatic resends on restart. An ambiguous or interrupted response moves the task to review. Simulated task results come from the fixture's separate scheduler-result field. The observer does not read response bodies. Transition logs carry IDs, states, reasons and timestamps within existing retention limits. Agent Monitor shows the latest observation and session cycle count.
+
+The Chrome ChatGPT adapter retains operator-assisted response-state confirmation and has no autonomous observer or dispatch route. The production release channel excludes the local mock route.
+
+
+
+## Phase 02 overview
+**Vision kept:** existing ChatGPT conversations in the user's authenticated Chrome profile are the agents. Phase 02 adds management and orchestration *around* them. It does not replace them with API conversations, and no API is a mandatory dependency.
+
+```
+ side panel / workspace window (ui/sidepanel.js, ui/workspace-ui.js)  — renders snapshots, every write via messages
+        │ chrome.runtime messages (own extension pages only)
+ service worker (background/service-worker.js)
+   ├─ registry + binding (lib/registry.js, lib/binding.js)        conversations ↔ agent identities, exact-id binding
+   ├─ submission engine (lib/engine.js + adapters/page-agent.js)  Phase 01, unchanged rules: one confirmed send
+   ├─ ONE orchestration engine (orchestrator/orchestrator.js)     projects, agents, tasks, criteria, comms, checkpoints
+   │     routes: mock-virtual (sim), mock-page (dev only) — NO route for chrome-chatgpt
+   └─ history (lib/history.js)                                     per project/task/agent, retention, audit export
+```
+
+### Prompt readiness (automatic, read-only)
+Each connected agent gets one `readiness-monitor` session (`lib/readiness-monitor.js`): the service worker injects a single self-contained `readiness-observer` (`adapters/readiness-observer.js`) into the bound tab. The observer watches only permitted composer/control UI via a `MutationObserver`, emits a `readiness.hint` when its UI fingerprint changes, and never reads message text, types or clicks. The service worker validates each hint (extension page, matching token, exact bound tab and conversation) and re-samples through the Phase 01 page agent (`readiness` mode), publishing `READY` / `NOT_READY` / `UNKNOWN` to `chrome.storage.session.promptReadiness` for the panel badge. Tab `loading` drops the session (no stale state), `complete` re-attaches (reload recovery), injection is idempotent per token, and in-flight samples are deduplicated. A readiness result never authorizes a send; Refresh Status remains as a manual `revalidate` + resample.
+
+### Auto Continue (v0.2.5)
+`lib/auto-continue.js` adds per-agent continuation on top of the readiness monitor and the Phase 01 command engine. No new browser engine, observer, dependency or polling loop.
+
+- **Inputs.** Every readiness sample now carries a fixed reason code (`readiness.js` → `sampleReadiness`, page agent `readiness` mode with `detail`): e.g. `response-in-progress`, `draft-present`, `usage-limit`, `idle-control-missing`. No conversation text is read. The monitor hands each sample to Auto Continue (`onSample`), coalesces a hint that arrives during an in-flight sample into exactly one further sample, and re-attaches once (throttled) when a hint carries a token the worker no longer knows (service-worker restart).
+- **Cycle.** A cycle starts with a verified DRVO submission (operator send or Auto Continue's own). It needs generation evidence (`NOT_READY` / `response-in-progress`) and then a `READY` that is still `READY` on a fresh sample after the settle time (700 ms mock, 4 s ChatGPT). Only then is the cycle counted. READY without generation evidence never counts. If nothing is observed within 120 s the run stops (`cycle-not-observed`). A READY that simply persists never triggers anything.
+- **Modes, decided only by the adapter capability `unattendedSubmission`.** `mock-page` declares it → **Auto Continue**: the prompt is submitted through `engine.submit(..., { liveConfirmed: false })` exactly once per counted cycle. `chrome-chatgpt` does not → **Auto Prepare**: the prompt is staged, the run shows *Awaiting approval* and the toolbar badge counts waiting prompts. The operator loads it, ticks Confirm and presses Send (existing per-send approval, live toggle and 30 s interval). Because Auto Continue never passes a live confirmation, policy would refuse a ChatGPT target even if the mode check were bypassed (static scan in `live-isolation.test.mjs`). In prepare mode a response the operator starts directly in ChatGPT is accepted as an observed cycle, since it can only lead to another staged prompt.
+- **Stops.** Toggle off, Pause/Stop (immediate, not queued behind an in-flight event), `UNKNOWN` (freezes at once; the run stops when a fresh sample 1.5 s later is still `UNKNOWN`), binding change (tab, conversation, connection, removal), uncertain submission (never retried), draft present, usage/conversation limit, signed out, offline, review required, failed automatic submission, cycle limit. Every handler re-checks the run state after each await.
+- **State.** Settings per agent in `chrome.storage.local.autoContinue` (`enabled` false by default, `prompt` "كمل تنفيذ", `maxCycles` 5, range 1–50). Run state lives in `chrome.storage.session.autoContinueRuns`, which survives service-worker restarts. `chrome.storage.local.autoContinueActive` marks agents with an active run. A marker without a session run means the browser restarted, so the run is recorded as stopped (`browser-restart`) and never resumed. A worker restart during a submission is recorded as uncertain.
+- **Cycle count.** "Maximum execution cycles" counts completed response cycles in the run, including the one started by the operator's instruction. With 5, DRVO adds at most 4 continuations.
+
+### Data model (schema 2, `orchestrator.v2`)
+- **Project** `{ id, name, paused, decisions[], contracts{} }`. Isolation is enforced by the engine (`cross-project-*` errors).
+- **Agent identity** `{ id, name, role executor|supervisor, projectId, adapterId, session, conversation{key,url}, conversations[], availability }`.
+  - ChatGPT agents use the registry agent's id, so the identity is independent of the conversation and of the tab.
+- **Root task** `{ requirements, criteria[], dependsOn[], writes[], needsContracts[], blockers[], refs{repos,files,branches,commits,prs}, tests[], commands[] }`.
+  - A *group* root is a major task whose checklist is its subtasks (child roots, each with its own criteria and dependencies).
+- **Unit** (a step of a root): `work` (round 0, rework N, continuation), `review`, `plan`, `comm` (information request) or `context` (handover).
+  - Statuses: queued, awaiting-approval, blocked, **awaiting-operator** (prepared, live), dispatching, awaiting-response, completed, failed, needs-review, cancelled.
+- **Criterion** `{ text, state open|claimed|under-review|verified|rework, evidence[] }`. Evidence is never deleted; it is marked `superseded` on rework.
+- **Communication** `comms[]`, plus project decisions and contracts. Contracts go proposed → agreed, and are agreed when the publishing task is accepted or by the operator. A new version of an agreed contract puts dependent verified work back under review and records a conflict.
+- **Conflicts:** tasks in one project that change the same `writes` resource without a dependency between them. A shared-resource lock prevents both from being active at once. The operator can resolve a conflict with *serialize* (adds a dependency) or *accept*, and either is recorded as a decision.
+
+### Workflow per adapter (requirements → planning → executor → review → supervisor → next action → completion)
+| Step | Local MOCK adapters | Chrome ChatGPT adapter |
+|---|---|---|
+| Planning | planner unit dispatched; `SUBTASK` lines create subtasks | planning instruction prepared; operator records the plan |
+| Execution | dispatched automatically | instruction **prepared** (`awaiting-operator`) → operator loads it, confirms, sends (Phase 01 engine; `send` carries `unitId`) |
+| Result | parsed from the mock reply (`DONE:`, `REF`, `TEST`, `CONTRACT`, `DECISION`, `REQUEST`) | **entered by the operator** (claimed criteria, refs, tests, decisions); replies are never read |
+| Review | supervisor unit dispatched; `APPROVED` / `REWORK` (+ `REWORK-CRITERIA`) | review instruction prepared for the supervisor's conversation; operator records the verdict with evidence |
+| Next action | engine pumps the next unit | `nextAction()` names who must do what; the next instruction is prepared automatically |
+| Recovery | context limit → replacement conversation (same identity) + automatic handover | operator binds a new conversation; handover prepared first (or marked as sent manually) |
+
+Send guards for a task step: the step must belong to the sending agent (`wrong-task-association`), must be `awaiting-operator` (`not-awaiting-send`, so there are no duplicate sends), and global, project and agent must not be paused (`orchestration-paused`). After that the Phase 01 policy applies: live toggle, per-send confirmation, 30 s interval, locks, draft/path checks, single verified click. An unknown outcome sets the step to needs-review and pauses only that agent.
+
+### Verified progress
+Only criteria in state `verified` count. They are verified by a supervisor review (simulated or operator-recorded) or by the operator with mandatory evidence. Claimed, under-review and rework criteria are reported separately and count 0. Messages, turns and time are never inputs. Project, task and group percentages are computed from criteria counts.
+
+### Persistence, history and resources
+- `orchestrator.v2`: full engine snapshot, written before every dispatch and after every transition.
+  - The latest 2 structured checkpoints are kept per agent; the newest is always kept.
+  - Finished steps keep a hash of their instruction, not the text.
+  - Restore never auto-resumes. Interrupted mock dispatches become needs-review; live steps awaiting the operator are kept.
+- `history.v2`: audit records (sends, approvals, verifications, decisions, contracts, replacements) and diagnostic records.
+  - Diagnostics are bounded (1000 entries, 14 days) and deduplicated (60 s).
+  - Audit records are removed only when the task is closed, the record is older than the retention period (≥ 30, default 365 days) and it has been exported.
+  - Queries are paged, filtered and searched. Cleanup is event-driven: every 50 appends or on demand.
+- The Phase 01 `log` stays a 200-entry rolling list, forwarded to the history.
+- No timers or polling in the service worker; UI snapshots are coalesced per microtask.
+
+### Rollback compatibility
+v0.2 never changes the meaning of v0.1.0 keys. It reads `orchestratorCheckpoint` for migration (`migrate()` v1→v2) and writes `orchestrator.v2`. Registry agents gain optional fields (`previousConversations`). Chrome replaces an unpacked extension with the same id in place and keeps its storage. Upgrade, rollback and re-upgrade are verified in `tests/e2e/release-check.mjs`.
+
+### Official API adapter (optional)
+`OfficialApiAdapter` in `adapters/capabilities.js` is an interface: `capabilities`, `estimateCost`, `createConversation`, `dispatch` and `awaitResponse`. It is inert until it is explicitly enabled, paid execution is authorized and credentials are supplied by the user at runtime. In this build every method rejects. The engine accepts it neither as a transport (`simulated` is false) nor as an autonomous adapter. The engine is transport-independent: adapters only provide `dispatch` and `awaitResponse`.
+
+---
+
+
+## Final application architecture: evaluation and decision (2026-12-09)
+
+**What the terms mean (they are different things):**
+- **Embedded browser tab**: a real Chrome tab rendered *inside* another application's window. Chrome offers no supported way to embed its tabs or windows in a third-party app; reparenting Chrome's window with Win32 `SetParent` is unsupported and fragile.
+- **Embedded web view (WebView2 / Electron)**: a *separate* Chromium engine with its **own** profile, cookies and sign-ins. It does not share the user's Chrome profile, so existing signed-in ChatGPT sessions would not be preserved.
+- **Separate browser window**: a normal or app-style Chrome window (`chrome.windows.create`, `chrome --app=`), next to other Chrome windows, in the **same** profile.
+- **Chrome Side Panel**: Chrome's own panel docked beside the active tab in the same window.
+
+| Option | Preserves existing Chrome profile and sessions | Extra processes | Real ChatGPT tabs | Verdict |
+|---|---|---|---|---|
+| **A. Chrome MV3 extension** (side panel + workspace window) | Yes | None | Yes, by binding and switching to them | **Chosen core.** Already built and tested. |
+| B. Windows desktop app (WinUI/.NET) + **native messaging** to the extension | Yes; Chrome still owns the tabs | One small host process, only while connected | Via the extension | **Recommended Phase 02 add-on** for desktop features: tray, global hotkeys, window arrangement, local files. Not needed for the current feature set. |
+| C. Electron / WebView2 shell embedding ChatGPT | **No**: separate profile, new sign-in | A full extra Chromium | No: new sessions, not the existing ones | Rejected (duplicates Chromium, loses existing sessions). |
+| D. Win32 window reparenting of Chrome | Yes | None | Yes | Rejected: unsupported, breaks on Chrome updates, accessibility and security issues. |
+| E. Official OpenAI APIs for **unattended** orchestration | Not applicable (no browser) | None | No: API conversations, not ChatGPT chats | **Required for any unattended loop.** The Conversations API persists conversation state as a durable object used with the Responses API. There is no official API to drive or read existing ChatGPT web conversations, and community requests for even read-only access are open. Tools that use ChatGPT's internal `/backend-api` endpoints are unofficial and are excluded here (private API, session-token handling). |
+
+**Decision.**
+1. The product stays an extension-centred app. Its **workspace window** (`sidepanel.html?view=workspace`, opened by the panel button or by `desktop/DRVO-Workspace.cmd`) is the central DRVO application window.
+2. Real ChatGPT conversations stay in the user's own Chrome tabs and are bound and switched to, not embedded.
+3. A native-messaging desktop companion is the supported path for OS-level features (B). It is designed below but not built yet, because nothing in the current scope needs it and an untested binary would add risk.
+4. **Unattended multi-agent orchestration may only target official APIs (E) or local mocks.** Against ChatGPT web conversations, the controller remains single, operator-confirmed sends.
+
+### Native messaging design (Phase 02, not implemented)
+- **Host:** a small signed Windows executable registered under `HKCU\Software\Google\Chrome\NativeMessagingHosts\com.drvo.agent_control`. The registry value points at a manifest that lists **only** this extension's fixed origin in `allowed_origins`; wildcards are not allowed. Chrome starts the host as a separate process and talks to it over stdin/stdout.
+- **Extension:** add the `nativeMessaging` permission only then, and connect via `chrome.runtime.connectNative`. A native port is a new `BrowserAdapter` *peer*, not a bypass: every command still passes registry → binding → policy → probe → armed/Stop → one submit, and live sends still need operator confirmation in DRVO UI.
+- **Fixed extension ID:** the manifest now carries a public `key`, so the ID is always `eonbilgoipcmbfneflamndjcbifckpmc` regardless of install path. This is needed for `allowed_origins` and for the launcher. No private key is stored; it is only needed for CRX packaging.
+
+## Phase 01 component decision
+**Approach A: a Chrome Manifest V3 extension with a Side Panel.** It runs inside the user's existing, signed-in Chrome profile, so it preserves sessions without touching cookies or credentials, and it needs no extra processes.
+
+| Option | Verdict |
+|---|---|
+| A. MV3 extension + Side Panel | **Chosen.** Native Chrome APIs (`sidePanel`, `tabs`, `scripting`, `storage`), no extra process, works in the real profile. |
+| B. Desktop controller + extension (Native Messaging) | Deferred. It adds a second process and an installer, and Phase 01 doesn't need it. The adapter interface leaves room for it later. |
+| C. OS window integration / embedding Chrome in a desktop app | Rejected for Phase 01. Embedding the real signed-in Chrome tab in another app isn't supported without a separate Chromium (Electron/WebView2), and that would not share the user's profile. |
+
+> The Side Panel is **not** an embedded tab inside a standalone desktop application. It is Chrome's own panel, docked next to the real ChatGPT tab in the same browser window. The Phase 01 "Browser Workspace" section associates the agent with that real tab and can bring it to the front. It does not render the tab inside the panel.
+
+## Modules
+
+```
+manifest.json
+src/
+  background/service-worker.js   message router + event-driven tab monitoring (onRemoved/onUpdated/onReplaced)
+  lib/policy.js                  Permission & Policy Guard (pure, unit-tested): URL classification, live rules, error catalogue
+  lib/registry.js                Agent Registry (persistent identities, independent of tab ids)
+  lib/binding.js                 Conversation Binding: validate bound tab, or restore to the single tab showing the conversation
+  lib/engine.js                  Command Engine: one-shot submission state machine, locks, Stop, unknown-outcome handling
+  lib/logger.js                  Activity Logger (bounded: 200 entries)
+  lib/store.js                   Local Persistence (chrome.storage.local, serialized writes, in-flight markers)
+  adapters/browser-adapter.js    Browser Adapter interface + Chrome implementation (the only chrome.tabs/scripting user)
+  adapters/page-agent.js         One-shot injected page script + ChatGPT selectors
+  ui/sidepanel.{html,css,js}     UI Controller: side panel AND workspace window (?view=workspace); all writes via the service worker
+  ui/workspace-ui.js             Workspace: projects, agents, tasks, criteria, reviews, comms, conflicts, history (Phase 02)
+  orchestrator/orchestrator.js   ONE orchestration engine (pure): projects, identities, tasks, criteria, comms, checkpoints
+  orchestrator/work-model.js     mock-reply parsing, instruction and handover builders
+  orchestrator/sim-transport.js  In-process simulated agents (unit tests, MOCK demo)
+  scenarios/coordination-demo.js MOCK Cut Salon / Opal Poolside scenario (Phase 02)
+  lib/history.js                 Execution history with retention (audit vs diagnostic)
+  orchestrator/mock-page-transport.js  Real engine against local mock tabs only
+  adapters/capabilities.js       Adapter capability model (3 categories) + Official API adapter interface
+  (tests/fixtures/engineering-demo.js: the Phase 01 MOCK scenario, kept as a regression fixture)
+config/agents.seed.json          Pre-configured agents (applied once)
+desktop/Open-Extension-Setup.cmd One-time setup helper (opens chrome://extensions + folder, copies path)
+tools/build-release.mjs          Runtime-only release folder + zip + SHA256SUMS, with import/manifest verification
+tests/e2e/release-check.mjs      Isolated release verification (extracted zip, launcher --app handoff, restart persistence)
+desktop/DRVO-Workspace.cmd       Windows launcher: workspace as an app window in the existing Chrome profile
+tools/live-harness.mjs           Reproducible, self-verifying operator harness (Test conversations only)
+tests/
+  unit/policy.test.mjs           node:test unit tests
+  mock/                          locally owned mock conversation page + zero-dependency server
+  e2e/run-e2e.mjs                Playwright: loads the unpacked extension and drives it against the mock
+```
+
+## Command flow (single submission)
+
+```
+Panel "Send" ──► SW engine.submit(agentId, command)
+  1 lock: reject if this agent OR this conversation already has a command in flight   → busy
+  2 policy: empty/too long, needs-review, live rules (enabled + confirmed + 30 s)      → policy codes
+  3 binding: tab by id with same canonical URL; else exactly one tab with that URL     → tab-closed / url-changed / tab-ambiguous / tab-loading / tab-discarded
+  4 permission: chrome.permissions.contains(origin)                                    → permission-denied
+  5 probe (one-shot script): path, online, signed-in, limit banners, composer present/
+    enabled/EMPTY, no enabled Send (= non-text draft such as an attachment), not generating                                           → wrong-page / network-offline / signed-out / usage-limit /
+                                                                                         conversation-limit / input-unavailable / draft-present / submit-unavailable
+  6 armed window (default 1.5 s): Stop cancels                                          → stopped
+  7 re-validate binding (same tab id required)
+  8 mark in-flight (persisted) ─► submit script: re-check path & empty VISIBLE composer,
+    insert via a synthetic paste event (ProseMirror's own paste pipeline; focus-independent),
+    fallback execCommand('insertText'); verify text equals command (else remove it with the editor's
+    Mod-a + Backspace keymap), wait for the send button INSIDE the composer container, re-check path,
+    click ONCE, then wait ≤10 s for: composer empty AND user-turn count increased AND path unchanged
+  9 verified → log + idle;  not verified → "unknown outcome", agent blocked until operator acknowledges; NEVER resent
+```
+
+If the service worker dies mid-submission, the persisted in-flight marker is turned into an "unknown outcome" on the next start.
+
+## Identity and binding
+Agents have a UUID, name, project, environment (Test/Production), source (ui/seed), `profileInstanceId` (a random id created once per Chrome profile installation), target, canonical conversation URL (`origin + path`, query and hash ignored), conversation id, current tab id, connection state, review flag, last action and last live submit time. Tab ids are treated as hints. Before every command the binding is re-resolved by URL. If exactly one tab shows the conversation, the agent is rebound to it, which covers restarts and new tab ids. Zero or several matches stop the command.
+
+## Permissions
+- Required: `sidePanel`, `storage`, `tabs` (read tab URLs for binding), `scripting` (one-shot injection).
+- Host (granted when the extension is loaded): `https://chatgpt.com/*`, `https://chat.openai.com/*` (the product's purpose), `http://127.0.0.1/*` (local mock).
+- Optional: `http://localhost/*` (used by the permission-denied test). The panel keeps a "Grant site access" button for any optional/revoked origin; Chrome shows its own prompt.
+- No content scripts are registered, so nothing runs on ChatGPT pages unless a command is being sent.
+- Live submissions are still gated in software: global live toggle (off by default) + per-send confirmation + 30 s per-agent interval.
+
+## Live ChatGPT DOM (verified 2026-12-09 on chatgpt.com, signed-in Plus/Team UI)
+| Purpose | Live marker | Notes |
+|---|---|---|
+| Composer | `div.ProseMirror[contenteditable=true][role=textbox][aria-label="Ask ChatGPT"]` | `#prompt-textarea` no longer exists. The SPA keeps a **hidden** second composer (the New-chat view) in the DOM: only visible composers are used. |
+| Send | `button[type=submit][aria-label="Send"]` | No `data-testid`. Exists only while the composer has text. Accepted only inside the composer container (≤10 levels up, never past `<fieldset>/<form>`, never into an ancestor that holds `main/body` or chat turns). |
+| User turns | `[data-conversation-role="user"]`, `[data-user-message-bubble="true"]` | `data-message-author-role` no longer exists. Counted, never read. |
+| Insertion | synthetic `paste` event | `execCommand('insertText')` returned `false` on the live page; paste is handled by ProseMirror without keyboard focus. |
+| Clearing own text | synthetic `Ctrl+A`, `Backspace` keydown | Handled by ProseMirror's keymap without focus. |
+Older markers are kept as fallbacks and covered by a "legacy markup" e2e test.
+
+## Pre-configured agents
+`config/agents.seed.json` lists agents created on first start (each seed applied once; removing the agent does not re-create it). Phase 01 ships the *DRVO Test Agent* (Project *DRVO Agent Control*, Environment *Test*) bound to the dedicated non-production test conversation. When a tab with that conversation opens, the binding attaches automatically (event-driven via `tabs.onUpdated`).
+
+## Compliance notes
+The OpenAI Terms of Use prohibit automatically or programmatically extracting data or Output, circumventing rate limits or protective measures, and reverse engineering. This design:
+- never reads assistant output, and verification uses only counts and composer state;
+- uses no private APIs; it types into the visible composer and clicks the visible send button once;
+- enforces single, operator-confirmed live submissions with a 30 s per-agent minimum interval, and no loops or retries;
+- stops on signed-out, usage-limit and conversation-limit states and does not try to get around them.
+
+Whether automated input into ChatGPT's web UI is permitted for a given account is ultimately governed by OpenAI's terms and the user's own judgment. Live mode is therefore **off by default** and requires per-send confirmation.
+
+## Adapters
+| Adapter | Status | Notes |
+|---|---|---|
+| Chrome extension (`chrome.scripting`, isolated world) | **Primary**, implemented | Full chain: registry → binding → policy → probe → armed/Stop → single submit → verification. The operator's Send click in the panel is the human approval. |
+| External page-script adapter (Claude in Chrome) | Used for the 2026-12-09 live acceptance run | **Operator-only verification path that bypasses the extension's gates.** It doesn't apply the live toggle, confirmation, 30 s interval or review gate; its only guards are an in-page engine identity check (SHA-256), an exact conversation path, and a run-once flag that resets on page reload. `tools/live-harness.mjs` builds the snippet reproducibly from the engine source, which is plain ASCII so any text transport preserves it byte-for-byte. Use it on Test conversations only, with explicit authorization per message. |
+
+Install and interaction routes considered when the extension couldn't be loaded by an agent:
+- **`--load-extension` flag:** ignored by branded Chrome since v137.
+- **Chrome remote debugging (CDP) on the user's profile:** Chrome 136+ refuses it on the default profile, and it needs a relaunch, which would risk the session. Rejected.
+- **Enterprise policy force-install:** needs admin registry writes and a hosted CRX. Not available, and too invasive.
+- **`externally_connectable` / page-to-extension bridge:** would let web pages trigger sends, weakening the security boundary. Rejected.
+- **Desktop control clicks in Chrome:** browsers are view-only by design.
+
+Conclusion: keep the extension as the product architecture. Use the external page-script adapter only for verification runs.
+
+## Adapter capability model
+`src/adapters/capabilities.js` declares, for each adapter, every capability as `yes | limited | no | not-implemented`, along with its approval requirement (`none | per-send | operator`). There are three categories:
+- **Chrome ChatGPT Adapter** (`chrome-chatgpt`): association, per-send-approved submission and checkpoints are available. Response reading, task context and autonomous execution are **not supported**.
+- **Local Mock Adapter**: `mock-page` (real engine against local mock tabs) and `mock-virtual` (in-process agents). Everything is supported, simulation only.
+- **Official API Adapter** (`official-api`): an interface only, with every capability *not implemented*. `OfficialApiAdapter` methods reject with `official-api-not-configured`.
+
+Consumers read only these declarations:
+- `policy.canOrchestrate` / `canReadResponseText` (`supports(...)`);
+- the workspace capability matrix (`capabilityCell`, which never labels an unsupported capability as available);
+- the orchestration agent picker (agents whose adapter declares autonomous execution);
+- the service worker's orchestration setup.
+
+See INTEGRATION_READINESS.md §2 for the matrix.
+
+## Orchestration engine (Phase 01 notes — superseded by the Phase 02 overview above)
+`src/orchestrator/orchestrator.js` is a pure module with no `chrome.*` or DOM access.
+- **Projects, roles, routing:** projects hold executor and supervisor agents. Each agent has an `adapterId`, and a `RoutingTransport` sends each agent to its adapter's transport (only simulated transports exist).
+- **Dependencies:** `dependsOn` refers to *root* tasks. A dependency is satisfied when its latest rework round is completed and, if supervised, approved. If a dependency is failed, rejected or blocked, the dependent becomes **blocked**; it recovers automatically when the dependency recovers.
+- **Approvals:** `requiresApproval` tasks wait in **awaiting-approval** until the operator approves them. Pending approvals also list needs-review tasks.
+- **Context checkpoints:** each agent keeps a bounded record of accepted work. When a conversation is full (`conversation-limit`, detected before sending), the task is blocked and the agent paused. `restoreContext` (automatic for mock adapters that can create a replacement; operator-driven otherwise) sends the checkpoint to a replacement conversation **first**, moves pending work there, and retires the old agent.
+- **Verified progress:** only checklist items of accepted roots count. Unreviewed or rejected work counts 0.
+- **Controls:** global pause, resume and stop; per-project pause and resume; per-session pause and resume; `purge('demo-')` deletes the clearly marked demo.
+- **Sessions:** one per agent. Each session has a FIFO queue and at most one task in flight, and sessions run concurrently up to `maxConcurrent`.
+- **Tasks:** carry an idempotency key and a checklist, and move through `queued → dispatching → awaiting-response → completed | failed | needs-review | cancelled`.
+- **Checkpoints:** a checkpoint is saved after every transition, and **before** every dispatch. `restore()` turns interrupted tasks into *needs-review* and never re-dispatches them. A restored run starts paused.
+- **Retries:** only for failures that happened before anything was sent, with bounded attempts and backoff. A per-session safety cut-off counts terminal failures and pauses the session.
+- **Supervisor:** a supervisor agent reviews completed work. Its answer is `APPROVED` or `REWORK: …`; rework rounds are bounded.
+- **Safe stops:** operator stop, dispatch budget, deadline, a usage-limit response (pauses that session), and any unknown outcome (stops the run).
+- **Transports:** `SimulatedTransport` is in-process; `MockPageTransport` drives the *real* command engine against **local mock tabs only**. The orchestrator refuses any transport without `simulated === true`, `LIVE_ORCHESTRATION_ENABLED = false`, and `policy.canOrchestrate()` / `canReadResponseText()` allow only `mock` targets, so live ChatGPT agents are refused in both the service worker and the transport.
+- **UI:** the workspace window's Orchestration card provides run setup, queue, start, pause, resume and stop, per-session pause and resume, and operator review resolution.
+
+## Build channel
+`src/build-info.js` exports `CHANNEL`: `'dev'` in the repository and `'release'` in the built release. In the release:
+- the local mock target is not classified;
+- the mock-page route doesn't exist;
+- the mock-page capability is reported unavailable;
+- the manifest carries no `127.0.0.1`/`localhost` permissions.
+
+Permissions are `sidePanel`, `storage` and `scripting`; `tabs` was removed. Chrome therefore hides the URLs of tabs DRVO has no site access to, and such a bound tab is reported as `permission-denied`.
+
+## Release and startup
+- `npm run build:release` produces `release/DRVO-Agent-Control-0.1.0/`, the folder to *Load unpacked*. It contains only `manifest.json`, `src`, `icons`, `config`, `desktop` and `INSTALL.txt`; tests, tools and docs are excluded, and the build fails if any slip in.
+- **Startup:** both scripts share `desktop\find-chrome.cmd`, which looks in the standard paths, then the App Paths registry; an optional `desktop\chrome-profile.txt` becomes a quoted `--profile-directory`. `desktop\DRVO-Workspace.cmd` starts Chrome normally if it isn't running, waits about 4 s, then passes only `--app=chrome-extension://<fixed id>/src/ui/sidepanel.html?view=workspace`. Chrome's process singleton hands that to the running browser, so the window opens in the **existing** profile. This sequence was replayed in an isolated headed Chromium (release check). The cold-start variant without a running browser showed an extension-not-yet-loaded error page there, which is why the launcher starts Chrome first.
+
+## Extension points (not implemented)
+- `BrowserAdapter` → Native Messaging desktop controller or other browsers.
+- `TARGETS` in policy.js → additional conversation hosts.
+- The engine's `submit()` is the single entry point a future orchestrator would call, subject to the same guard.

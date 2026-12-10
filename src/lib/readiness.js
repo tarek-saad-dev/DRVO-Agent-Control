@@ -1,0 +1,44 @@
+import { resolveBinding } from './binding.js';
+import { pageAgent, SELECTORS } from '../adapters/page-agent.js';
+
+const STATES = ['READY', 'NOT_READY', 'UNKNOWN'];
+
+/**
+ * Read-only, point-in-time status with a reason code ({ status, reason }). A result never
+ * authorizes sending. Reasons are fixed codes (e.g. response-in-progress, draft-present,
+ * usage-limit); no conversation text is read.
+ */
+export async function sampleReadiness(agentId, { adapter, getAgent, isBusy }) {
+  const r = (status, reason = null) => ({ status, reason });
+  try {
+    const agent = await getAgent(agentId);
+    if (!agent) return r('UNKNOWN', 'agent-not-found');
+    if (agent.review) return r('NOT_READY', 'needs-review');
+    if (isBusy(agentId)) return r('NOT_READY', 'submission-in-progress');
+    const bound = await resolveBinding(agent, adapter);
+    if (!bound.ok) return ['tab-loading', 'tab-discarded'].includes(bound.code) ? r('NOT_READY', bound.code) : r('UNKNOWN', bound.code);
+    const { tab, canonicalUrl } = bound;
+    if (tab.frozen) return r('NOT_READY', 'tab-frozen');
+    if (!(await adapter.hasPermission(tab.url))) return r('UNKNOWN', 'permission-denied');
+    const url = new URL(canonicalUrl);
+    const result = await adapter.runInTab(tab.id, pageAgent, ['readiness', {
+      expectedPath: url.pathname, expectedOrigin: url.origin, selectors: SELECTORS, detail: true,
+    }]);
+    if (isBusy(agentId)) return r('NOT_READY', 'submission-in-progress');
+    const current = await getAgent(agentId);
+    if (current?.review) return r('NOT_READY', 'needs-review');
+    const currentTab = await adapter.getTab(tab.id);
+    if (!current || current.conversationUrl !== agent.conversationUrl || currentTab?.url !== tab.url) return r('UNKNOWN', 'binding-changed');
+    if (currentTab.discarded || currentTab.frozen || currentTab.status === 'loading') return r('NOT_READY', 'tab-loading');
+    const status = typeof result === 'string' ? result : result?.status;
+    const reason = typeof result === 'string' ? null : result?.reason ?? null;
+    return STATES.includes(status) ? { ...r(status, reason), ...(reason === 'draft-present' && result.draft ? { draft: result.draft } : {}) } : r('UNKNOWN', 'unrecognized');
+  } catch {
+    return r('UNKNOWN', 'inspection-failed');
+  }
+}
+
+/** Read-only, point-in-time status. A result never authorizes sending. */
+export async function isReadyForNextPrompt(agentId, deps) {
+  return (await sampleReadiness(agentId, deps)).status;
+}

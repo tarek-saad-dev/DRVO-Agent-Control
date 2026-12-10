@@ -1,0 +1,531 @@
+// UI Controller — renders state from storage; all writes go through the service worker.
+import { classifyUrl, ERRORS, DEFAULT_SETTINGS } from '../lib/policy.js';
+import { AC_DEFAULTS, AC_LIMITS, STOP_TEXT } from '../lib/auto-continue.js';
+import { supports, adapterForTarget } from '../adapters/capabilities.js';
+
+import { initWorkspaceUI } from './workspace-ui.js';
+
+const $ = (id) => document.getElementById(id);
+$('version').textContent = `v${chrome.runtime.getManifest().version}`; // shown at once; deploy details follow
+const isWorkspace = new URLSearchParams(location.search).get('view') === 'workspace';
+if (isWorkspace) { document.body.classList.add('workspace'); document.title = 'DRVO Agent Control — Workspace'; }
+const state = { agents: [], settings: { ...DEFAULT_SETTINGS }, log: [], runtime: {}, pendingTab: null, livePerm: false, orch: null, taskRef: null, ac: { config: {}, runs: {} } };
+
+function el(tag, attrs, ...kids) {
+  attrs = attrs || {};
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') n.className = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else if (k === 'dataset') Object.assign(n.dataset, v);
+    else if (v !== undefined && v !== null && v !== false) n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat()) if (c != null) n.append(c);
+  return n;
+}
+
+async function call(type, payload = {}) {
+  const r = await chrome.runtime.sendMessage({ type, ...payload });
+  if (!r) throw new Error('No response from controller');
+  if (!r.ok) throw new Error(r.error);
+  return r.data;
+}
+
+function setStatus(text, kind = '') { const s = $('status'); s.textContent = text; s.className = `status ${kind}`; }
+const selected = () => state.agents.find((a) => a.id === state.settings.selectedAgentId) || null;
+
+const CONN = {
+  connected: ['Connected', 'connected'], 'tab-closed': ['Tab closed', 'bad'], 'url-changed': ['Conversation changed', 'bad'],
+  ambiguous: ['Duplicate tabs', 'warn'], unknown: ['Not open', 'warn'],
+  'tab-loading': ['Loading', 'warn'], 'tab-discarded': ['Tab asleep', 'warn'],
+};
+const READINESS = { READY: ['Ready', 'ready'], NOT_READY: ['Not Ready', 'not-ready'], UNKNOWN: ['Unknown', 'unknown'] };
+let readiness = new Map();
+
+function applyReadinessMap(map) {
+  readiness = new Map(Object.entries(map || {}).map(([id, v]) => [id, v?.status || v]));
+}
+
+async function refreshReadiness() {
+  await call('refreshReadiness').catch(() => {});
+}
+
+// ---------- render ----------
+let agentsDeferred = false;
+let agentsSig = '';
+function renderAgents() {
+  const list = $('agent-list');
+  // Rebuild only when something shown in the list changed (log writes and other updates do not
+  // re-create the buttons under the operator's pointer), and never under the operator's cursor.
+  const sig = JSON.stringify([state.agents, [...readiness], state.ac, state.settings.selectedAgentId,
+    state.orch ? Object.entries(state.orch.agents || {}).map(([id, x]) => [id, x.role, x.session, state.orch.agentStates?.[id]]) : null]);
+  if (sig === agentsSig && list.childElementCount) return;
+  if (list.contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]), textarea')) { agentsDeferred = true; return; }
+  agentsDeferred = false;
+  agentsSig = sig;
+  const target = list;
+  const list2 = document.createElement('ul');
+  renderAgentItems(list2);
+  morphChildren(target, list2);
+}
+
+/**
+ * Update the existing list in place: unchanged elements (and the buttons under the pointer) stay in
+ * the DOM; only changed text, attributes or sub-trees are replaced. Handlers attached by el() only
+ * carry agent ids and read the current state when they run, so a kept element never acts on stale data.
+ */
+function morph(a, b) {
+  if (a.isEqualNode(b)) return;
+  if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName || (a.nodeType === 1 && (a.dataset.testid !== b.dataset.testid || a.dataset.agentId !== b.dataset.agentId))) { a.replaceWith(b); return; }
+  if (a.nodeType !== 1) { a.textContent = b.textContent; return; }
+  for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
+  for (const { name, value } of [...b.attributes]) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
+  if (a.tagName === 'INPUT') {
+    if (a.type === 'checkbox') a.checked = b.hasAttribute('checked');
+    else if (document.activeElement !== a) a.value = b.getAttribute('value') ?? '';
+  }
+  if (a.tagName === 'TEXTAREA') { if (document.activeElement !== a && a.value !== b.textContent) a.value = b.textContent; return; }
+  morphChildren(a, b);
+}
+function morphChildren(a, b) {
+  const x = [...a.childNodes]; const y = [...b.childNodes];
+  if (x.length !== y.length) { a.replaceChildren(...y); return; }
+  x.forEach((n, i) => morph(n, y[i]));
+}
+
+function renderAgentItems(list) {
+  $('agents-empty').hidden = state.agents.length > 0;
+  // Grouped by project, then by name.
+  const sorted = state.agents.slice().sort((x, y) => (x.project || '').localeCompare(y.project || '') || x.name.localeCompare(y.name));
+  let group = null;
+  for (const a of sorted) {
+    if (a.project !== group) { group = a.project; list.append(el('li', { class: 'group-h', 'data-testid': 'project-group' }, group || 'Default')); }
+    const [label, cls] = a.review ? ['Needs review', 'warn'] : (CONN[a.connection] || CONN.unknown);
+    const isSel = a.id === state.settings.selectedAgentId;
+    const [promptLabel, promptClass] = READINESS[readiness.get(a.id)] || READINESS.UNKNOWN;
+    const reason = blockReason(a);
+    const last = a.lastAction ? `${a.lastAction.type}${a.lastAction.detail ? ` (${a.lastAction.detail})` : ''} · ${new Date(a.lastAction.at).toLocaleTimeString()}` : null;
+    list.append(el('li', {
+      class: `agent${isSel ? ' sel' : ''}`, dataset: { agentId: a.id, testid: 'agent' },
+      onclick: (e) => { if (state.settings.selectedAgentId !== a.id && !e.target.closest('button,input,select,textarea,label,a,summary')) call('selectAgent', { agentId: a.id }).catch(showErr); },
+    },
+      el('div', { class: 'row', style: 'margin:0;justify-content:space-between' },
+        el('span', { class: 'name' }, a.name, isSel ? el('span', { class: 'sel-badge', 'data-testid': 'selected-badge' }, 'Selected') : null, el('span', { class: `env ${a.environment || 'Test'}` }, a.environment || 'Test')),
+        el('span', { class: `st ${cls}`, 'data-testid': 'conn' }, label)),
+      a.connection === 'connected' ? el('span', {
+        class: `prompt-readiness ${promptClass}`, 'data-testid': 'prompt-readiness',
+        title: promptClass === 'unknown' ? 'Inspect the bound conversation directly. Status updates automatically when the page UI changes.' : 'Automatic read-only check. Never authorizes a send.',
+      }, promptLabel) : null,
+      a.review ? el('div', { class: 'review small', 'data-testid': 'agent-review' }, a.review.reason) : null,
+      el('div', { class: 'meta' }, `${a.project} · ${a.targetId === 'chatgpt' ? 'ChatGPT' : 'Local mock'}${state.orch?.agents[a.id] && state.orch.agents[a.id].session !== 'retired' ? ` · ${state.orch.agents[a.id].role} · ${state.orch.agentStates?.[a.id] || ''}` : ''} · ${a.conversationUrl}`),
+      reason ? el('div', { class: 'block-reason', 'data-testid': 'block-reason' }, reason) : null,
+      last ? el('div', { class: 'last-action', 'data-testid': 'last-action' }, `Last action: ${last}`) : null,
+      autoContinueBox(a),
+      el('div', { class: 'row', style: 'margin:0' },
+        el('button', { class: 'ghost', 'data-testid': 'select', disabled: isSel, onclick: () => call('selectAgent', { agentId: a.id }).catch(showErr) }, isSel ? 'Selected' : 'Select'),
+        el('button', { class: 'ghost', 'data-testid': 'show-conversation', title: 'Focus the bound tab. If the conversation is open in another tab, the agent rebinds to it.', onclick: () => call('focusAgentTab', { agentId: a.id }).catch(showErr) }, 'Show conversation'),
+        el('button', { class: 'ghost', 'data-testid': 'remove', onclick: () => removeAgent(a) }, 'Remove'))));
+  }
+}
+
+/** Why this agent cannot start right now, in operator terms. Null when nothing blocks it. */
+function blockReason(a) {
+  if (a.review) return 'Resolve the review warning before any new command.';
+  if (a.connection !== 'connected') {
+    const [l] = CONN[a.connection] || CONN.unknown;
+    return `Not connected (${l}). Open the conversation in a tab, then press Refresh Status — the agent rebinds automatically.`;
+  }
+  const run = state.ac.runs[a.id];
+  if (run && !['running', 'paused'].includes(run.status) && run.stopReason && !['operator', 'disabled', 'cycle-limit'].includes(run.stopReason)) {
+    return `Auto ${run.mode === 'continue' ? 'Continue' : 'Prepare'} stopped: ${STOP_TEXT[run.stopReason] || run.stopReason}`;
+  }
+  return null;
+}
+$('agent-list').addEventListener('focusout', () => setTimeout(() => { if (agentsDeferred) renderAgents(); }, 0));
+
+// ---------- Auto Continue (per agent) ----------
+const AC_PHASE = {
+  'waiting-cycle': (r) => (r.mode === 'continue' ? 'Waiting for a verified instruction' : (r.cycles === 0 ? 'Send the initial prompt to start' : 'Waiting for the next response')),
+  'rolling-over': () => 'Conversation is full — starting a new chat with the last replies',
+  'waiting-send': (r) => r.waitReason === 'live-disabled' ? 'Enable Live sends to proceed' :
+    r.waitReason === 'live-rate-limited' ? 'Waiting for the 30-second send interval' : 'Waiting for Ready to send',
+  'in-cycle': (r) => (r.generationSeen ? 'Response in progress' : 'Waiting for the response to start'),
+  settling: () => 'Confirming Ready…',
+  submitting: () => 'Submitting the prompt…',
+  'awaiting-approval': () => 'Awaiting approval',
+};
+
+function acRunText(cfg, run) {
+  if (!run) return cfg.enabled ? 'Enabled — not started (press Start)' : 'Not started';
+  if (run.status === 'running') return `Running · ${(AC_PHASE[run.phase] || (() => run.phase))(run)}`;
+  if (run.status === 'paused') return 'Paused — press Resume to continue';
+  if (run.status === 'completed') return `Completed · ${STOP_TEXT[run.stopReason] || run.stopReason}`;
+  return `Stopped · ${STOP_TEXT[run.stopReason] || run.stopReason || ''}`;
+}
+
+function autoContinueBox(a) {
+  const cfg = { ...AC_DEFAULTS, ...(state.ac.config[a.id] || {}) };
+  const run = state.ac.runs[a.id] || null;
+  const active = run && ['running', 'paused'].includes(run.status);
+  const unattended = supports(adapterForTarget(a.targetId)?.id, 'unattendedSubmission');
+  const setCfg = (patch) => call('acConfig', { agentId: a.id, patch }).catch(showErr);
+  const toggle = el('label', { class: 'check ac-toggle' },
+    el('input', { type: 'checkbox', 'data-testid': 'ac-enabled', checked: cfg.enabled, onchange: (e) => setCfg({ enabled: e.target.checked }) }),
+    unattended ? 'Auto Continue' : 'Auto Prepare');
+  if (!cfg.enabled) return el('div', { class: 'ac off', 'data-testid': 'ac' }, toggle);
+  const [rl] = READINESS[readiness.get(a.id)] || READINESS.UNKNOWN;
+  const awaiting = run?.status === 'running' && run.phase === 'awaiting-approval';
+  const startWhy = a.review ? 'Resolve the review warning first'
+    : a.connection !== 'connected' ? 'The conversation is not connected — open it and press Refresh Status'
+    : active ? 'Already running or paused'
+    : `Start this agent's run (max ${cfg.maxCycles} cycles)`;
+  return el('div', { class: `ac${awaiting ? ' awaiting' : ''}`, 'data-testid': 'ac' },
+    toggle,
+    el('div', { class: 'muted small', 'data-testid': 'ac-mode' }, unattended
+      ? (a.targetId === 'chatgpt'
+        ? 'Auto Continue — Start sends the configured prompt when Ready, then repeats after each verified response. Live sends must be ON. The 30-second interval applies.'
+        : 'Auto Continue — sends the prompt automatically after each verified cycle (local mock adapter).')
+      : 'Auto Prepare — stages the prompt and waits for your approval before each send.'),
+    el('label', null, 'Continuation prompt',
+      el('textarea', { rows: '2', dir: 'auto', maxlength: String(AC_LIMITS.promptMax), 'data-testid': 'ac-prompt', disabled: active, onchange: (e) => setCfg({ prompt: e.target.value }) }, cfg.prompt)),
+    el('label', null, 'Maximum execution cycles',
+      el('input', { type: 'number', min: String(AC_LIMITS.cyclesMin), max: String(AC_LIMITS.cyclesMax), value: String(cfg.maxCycles), 'data-testid': 'ac-max', disabled: active, onchange: (e) => setCfg({ maxCycles: Number(e.target.value) }) })),
+    el('div', { class: 'small ac-line' },
+      el('span', null, 'Cycles ', el('strong', { 'data-testid': 'ac-cycles' }, `${run?.cycles ?? 0} / ${active ? run.maxCycles : cfg.maxCycles}`)),
+      el('span', null, ' · Status ', el('strong', { 'data-testid': 'ac-readiness' }, a.connection === 'connected' ? rl : 'Unknown'))),
+    el('div', { class: `small ac-state ${run?.status || 'idle'}`, 'data-testid': 'ac-state' }, acRunText(cfg, run)),
+    awaiting ? el('div', { class: 'review', 'data-testid': 'ac-awaiting' },
+      el('div', null, 'Continuation prompt prepared. Nothing was sent.'),
+      el('div', { class: 'small' }, 'Load it, tick Confirm and press Send to approve this one send.'),
+      el('div', { class: 'row' }, el('button', { class: 'primary', 'data-testid': 'ac-load', onclick: () => loadContinuation(a.id) }, 'Load prompt'))) : null,
+    el('div', { class: 'row', style: 'margin:0' },
+      el('button', { class: 'primary', 'data-testid': 'ac-start', disabled: active || a.connection !== 'connected' || !!a.review, title: startWhy, onclick: () => call('acStart', { agentId: a.id }).catch(showErr) }, 'Start'),
+      run?.status === 'paused'
+        ? el('button', { 'data-testid': 'ac-resume', onclick: () => call('acResume', { agentId: a.id }).catch(showErr) }, 'Resume')
+        : el('button', { 'data-testid': 'ac-pause', disabled: run?.status !== 'running', onclick: () => call('acPause', { agentId: a.id }).catch(showErr) }, 'Pause'),
+      el('button', { class: 'danger', 'data-testid': 'ac-stop', disabled: !active, onclick: () => call('acStop', { agentId: a.id }).catch(showErr) }, 'Stop')));
+}
+
+async function loadContinuation(agentId) {
+  const a = state.agents.find((x) => x.id === agentId);
+  const run = state.ac.runs[agentId];
+  if (!a || run?.phase !== 'awaiting-approval') return setStatus('No continuation is awaiting approval for this agent.', 'warn');
+  if (state.settings.selectedAgentId !== a.id) await call('selectAgent', { agentId: a.id }).catch(showErr);
+  state.settings.selectedAgentId = a.id;
+  state.taskRef = null;
+  $('cmd').value = run.staged?.prompt || run.prompt;
+  $('live-confirm').checked = false;
+  setStatus(`Continuation for ${a.name} loaded. Review it, tick Confirm and press Send — one send per approval.`, 'ok');
+  renderAll();
+  $('cmd').scrollIntoView({ block: 'center' });
+}
+
+async function removeAgent(a) {
+  const btn = document.querySelector(`[data-agent-id="${a.id}"] [data-testid=remove]`);
+  if (btn && btn.dataset.armed !== '1') { btn.dataset.armed = '1'; btn.textContent = 'Confirm remove'; return; }
+  await call('removeAgent', { agentId: a.id }).catch(showErr);
+}
+
+async function renderTabs() {
+  const list = $('tab-list');
+  if (!$('add-box').open) return;
+  const tabs = await chrome.tabs.query({});
+  const registered = new Set(state.agents.map((a) => a.conversationUrl));
+  list.replaceChildren();
+  const candidates = tabs.map((t) => ({ t, c: classifyUrl(t.url || '') })).filter((x) => x.c.ok);
+  if (!candidates.length) list.append(el('li', { class: 'muted small' }, 'No conversation tabs open (chatgpt.com/c/… or the local mock).'));
+  for (const { t, c } of candidates) {
+    const taken = registered.has(c.canonicalUrl);
+    list.append(el('li', { class: 'tabitem', 'data-testid': 'tab-item', dataset: { tabId: String(t.id) } },
+      el('div', null, t.title || c.canonicalUrl),
+      el('div', { class: 'meta' }, `${c.live ? 'ChatGPT' : 'Local mock'} · tab ${t.id} · ${c.canonicalUrl}`),
+      el('div', { class: 'row', style: 'margin:0' },
+        el('button', { class: 'ghost', disabled: taken, 'data-testid': 'use-tab', onclick: () => startAdd(t, c) }, taken ? 'Already an agent' : 'Add as agent'))));
+  }
+}
+
+function startAdd(tab, c) {
+  state.pendingTab = tab.id;
+  $('add-target').textContent = `Binding to ${c.canonicalUrl} (tab ${tab.id})`;
+  $('add-form').hidden = false;
+  $('add-name').focus();
+}
+
+function renderWorkspace() {
+  const ws = $('ws');
+  const a = selected();
+  ws.replaceChildren();
+  if (!a) { ws.append(el('p', { class: 'muted' }, 'Select an agent.')); return; }
+  const [label, cls] = CONN[a.connection] || CONN.unknown;
+  ws.append(
+    el('div', null, el('strong', null, a.name), ' — ', a.project, ' · ', a.environment || 'Test'),
+    el('div', { class: 'meta muted small' }, `Conversation ${a.conversationId}`),
+    el('div', { class: 'meta muted small' }, a.tabId == null ? 'No tab yet · ' : `Tab ${a.tabId} · `, el('span', { class: `st ${cls}` }, label)),
+    el('div', { class: 'muted small' }, `Last action: ${a.lastAction ? `${a.lastAction.type}${a.lastAction.detail ? ` (${a.lastAction.detail})` : ''} at ${new Date(a.lastAction.at).toLocaleTimeString()}` : '—'}`),
+    el('div', { class: 'row' }, el('button', { class: 'ghost', 'data-testid': 'focus-tab', onclick: () => call('focusAgentTab', { agentId: a.id }).catch(showErr) }, 'Show conversation tab')),
+    el('p', { class: 'muted small' }, 'The real Chrome tab stays in the main browser area; this panel sits beside it.'));
+  if (a.review) {
+    ws.append(el('div', { class: 'review', 'data-testid': 'review' },
+      el('div', null, a.review.reason),
+      el('div', { class: 'small' }, 'Look at the conversation yourself. The controller will not resend.'),
+      el('div', { class: 'row' }, el('button', { 'data-testid': 'ack', onclick: () => call('acknowledgeReview', { agentId: a.id }).catch(showErr) }, 'I checked — allow new commands'))));
+  }
+}
+
+// ---------- task association (Phase 02) ----------
+function stepFor(agentId) {
+  const o = state.orch;
+  if (!o || !agentId) return null;
+  const units = Object.values(o.tasks).filter((t) => t.agentId === agentId && (t.status === 'awaiting-operator' || (t.status === 'awaiting-response' && !o.agents[agentId]?.adapterId?.startsWith('mock'))));
+  return units.sort((x, y) => x.seq - y.seq)[0] || null;
+}
+
+function rootTitle(u) {
+  const r = state.orch?.tasks[u.rootId];
+  const g = r?.parentTaskId ? state.orch.tasks[r.parentTaskId] : null;
+  return g ? `${g.title} › ${r.title}` : (r?.title || u.title);
+}
+
+/** Load a prepared instruction into the controller and associate the next send with its task step. */
+async function loadInstruction(unitId) {
+  const u = state.orch?.tasks[unitId];
+  if (!u || u.status !== 'awaiting-operator') return setStatus('This step is no longer waiting for a send.', 'warn');
+  if (state.settings.selectedAgentId !== u.agentId) await call('selectAgent', { agentId: u.agentId });
+  state.settings.selectedAgentId = u.agentId;
+  state.taskRef = { unitId, agentId: u.agentId, text: u.prepared || '' };
+  $('cmd').value = u.prepared || '';
+  $('live-confirm').checked = false;
+  setStatus(`Instruction for “${rootTitle(u)}” loaded. Review it, confirm, then Send.`, 'ok');
+  renderAll();
+}
+
+function renderTaskStep() {
+  const a = selected();
+  const box = $('task-step');
+  if (state.taskRef && (!a || state.taskRef.agentId !== a.id || state.orch?.tasks[state.taskRef.unitId]?.status !== 'awaiting-operator')) {
+    // the step is no longer waiting for this send: never leave its text behind for an untracked send
+    if ($('cmd').value === state.taskRef.text) { $('cmd').value = ''; $('live-confirm').checked = false; }
+    state.taskRef = null;
+  }
+  const u = a ? stepFor(a.id) : null;
+  box.replaceChildren();
+  if (state.taskRef) {
+    const t = state.orch.tasks[state.taskRef.unitId];
+    box.append(el('div', null, el('strong', null, 'Task step: '), `${t.kind} · ${rootTitle(t)}`),
+      el('div', { class: 'muted small' }, `Step ${t.id}. You may edit the text; the sent version is fingerprinted and recorded with the task.`),
+      el('div', { class: 'row' }, el('button', { class: 'ghost', 'data-testid': 'detach-task', onclick: () => { if ($('cmd').value === state.taskRef.text) $('cmd').value = ''; state.taskRef = null; renderAll(); } }, 'Detach from task')));
+  } else if (u && u.status === 'awaiting-operator') {
+    box.append(el('div', null, el('strong', null, 'Prepared: '), `${u.kind} · ${rootTitle(u)}`),
+      el('div', { class: 'row' }, el('button', { class: 'primary', 'data-testid': 'load-step', onclick: () => loadInstruction(u.id) }, 'Load instruction')));
+  } else if (u) {
+    box.append(el('div', null, el('strong', null, 'Waiting for you: '), `record the ${u.kind === 'review' ? 'review verdict' : 'result'} of “${rootTitle(u)}” in the workspace.`));
+  }
+  box.hidden = !box.childNodes.length;
+}
+
+function renderController() {
+  const a = selected();
+  const rt = a ? state.runtime[a.id] : null;
+  const phase = rt?.phase || 'idle';
+  $('phase').textContent = phase === 'armed' ? 'armed — Stop to cancel' : phase;
+  $('phase').className = `pill${phase !== 'idle' ? ' busy' : ''}`;
+  const live = a?.targetId === 'chatgpt';
+  $('live-confirm-row').hidden = !live;
+  $('btn-send').disabled = !a || phase !== 'idle' || !!a.review || !$('cmd').value.trim() || (live && (!state.settings.liveEnabled || !$('live-confirm').checked));
+  $('btn-stop').disabled = !a || phase === 'idle' || phase === 'submitting';
+  const cmd = $('cmd').value.trim();
+  $('preview').hidden = !(a && cmd);
+  if (a && cmd) $('preview').textContent = `→ ${a.name} (${a.conversationId}${live ? ', LIVE ChatGPT' : ', local mock'})${state.taskRef ? ` · task step ${state.taskRef.unitId}` : ''}:\n${cmd}`;
+}
+
+function renderSettings() {
+  $('live-enabled').checked = !!state.settings.liveEnabled;
+  $('live-enabled').disabled = !state.livePerm && !state.settings.liveEnabled;
+  $('perm-state').textContent = state.livePerm ? 'ChatGPT site access: granted' : 'ChatGPT site access: not granted';
+  $('btn-grant').hidden = state.livePerm;
+  // Global live-send status is prominent in the header in BOTH views (workspace renderHeader mirrors this).
+  const on = !!state.settings.liveEnabled;
+  $('live-badge').textContent = on ? 'Live sends ON · manual sends require confirmation' : 'Live sends OFF';
+  $('live-badge').className = `pill ${on ? 'warnp' : ''}`;
+}
+
+function renderLog() {
+  const names = Object.fromEntries(state.agents.map((a) => [a.id, a.name]));
+  const ol = $('log');
+  ol.replaceChildren(...state.log.slice().reverse().map((e) =>
+    el('li', { class: e.level, 'data-event': e.event },
+      el('span', { class: 't' }, new Date(e.t).toLocaleTimeString(), ' '),
+      `${e.event}${e.agentId ? ` [${names[e.agentId] || e.agentId.slice(0, 6)}]` : ''}: ${e.msg}`)));
+}
+
+// ---------- installation / update status ----------
+async function renderDeploy() {
+  $('version').textContent = `v${chrome.runtime.getManifest().version}`;
+  try {
+    const d = await call('deployStatus');
+    const u = d.updateState;
+    const h = d.deployHealth;
+    const mode = d.deployInfo?.mode === 'stable-folder' ? 'stable installation folder' : 'release folder';
+    $('deploy-info').textContent = `Installed v${d.running} from the ${mode}${d.deployInfo?.previousVersion ? ` · rollback target v${d.deployInfo.previousVersion}` : ''}${h ? ` · last update ${h.from} → ${h.version}: ${h.ok ? 'health OK' : 'health check FAILED'}` : ''}`;
+    const show = u && ['deferred', 'incomplete', 'refused'].includes(u.state);
+    $('update-banner').hidden = !show;
+    if (show) $('update-banner').textContent = u.state === 'deferred'
+      ? `DRVO ${u.deployed} is ready and will be applied automatically as soon as no send is in progress.`
+      : `Deployed files (v${u.deployed}) were not applied: ${u.reason}. The running version v${u.running} stays active.`;
+  } catch { /* service worker starting */ }
+}
+
+function renderAll() { renderAgents(); renderWorkspace(); renderTaskStep(); renderController(); renderSettings(); renderLog(); renderTabs(); ws?.render(); }
+let ws = null;
+
+function showErr(e) { setStatus(ERRORS[e.message] || e.message, 'err'); }
+
+// ---------- execution requests prepared in the Memory Center (the human still reviews, confirms and sends) ----------
+async function refreshExecQueue() {
+  const a = selected();
+  const box = $('exec-queue');
+  box.replaceChildren();
+  const list = a ? await call('executionQueue', { agentId: a.id }).catch(() => []) : [];
+  box.hidden = !list.length;
+  for (const q of list) {
+    const b = el('button', { class: 'ghost' }, 'Load');
+    b.addEventListener('click', () => {
+      state.execRef = { requestId: q.requestId, agentId: a.id, text: q.prompt };
+      $('cmd').value = q.prompt; $('live-confirm').checked = false;
+      setStatus(`Task “${q.title}” loaded from the Memory Center. Review it, confirm, then Send.`, 'ok');
+      renderController();
+    });
+    box.appendChild(el('div', { class: 'row' }, el('span', { class: 'small' }, `Prepared task: ${q.title}`), b));
+  }
+}
+// Agent hub (read-only summary from the local backend): inbox, tasks, review/info requests, decisions, next action.
+async function refreshHub() {
+  const a = selected();
+  const box = $('agent-hub');
+  box.replaceChildren();
+  const hub = a ? await call('agentHub', { agentId: a.id }).catch(() => null) : null;
+  if (!hub) { box.hidden = true; return; }
+  const rows = [
+    ['Inbox', (hub.inbox || []).length], ['Tasks', (hub.taskQueue || []).length], ['Reviews', (hub.reviewRequests || []).length],
+    ['Questions', (hub.informationRequests || []).length], ['Decisions', (hub.pendingDecisions || []).length],
+  ].filter(([, n]) => n > 0);
+  box.hidden = !rows.length && !hub.nextAction;
+  if (rows.length) box.appendChild(el('div', { class: 'small' }, rows.map(([k, n]) => `${k}: ${n}`).join(' · ')));
+  if (hub.currentContext?.currentTask) box.appendChild(el('div', { class: 'small' }, `Current task: ${hub.currentContext.currentTask}`));
+  if (hub.nextAction) box.appendChild(el('div', { class: 'small' }, `Next: ${hub.nextAction}`));
+}
+setInterval(() => { refreshExecQueue(); refreshHub(); }, 15000);
+setTimeout(refreshHub, 1800);
+setTimeout(refreshExecQueue, 1500);
+
+// ---------- actions ----------
+$('btn-send').addEventListener('click', async () => {
+  const a = selected();
+  if (!a) return;
+  const command = $('cmd').value;
+  const liveConfirmed = $('live-confirm').checked;
+  $('btn-send').disabled = true;
+  setStatus('Validating…');
+  try {
+    const unitId = state.taskRef?.agentId === a.id ? state.taskRef.unitId : null;
+    const ex = state.execRef && state.execRef.agentId === a.id && state.execRef.text === command ? state.execRef.requestId : null;
+    const r = await call('send', { agentId: a.id, command, liveConfirmed, unitId, executionRequestId: ex });
+    const kind = r.status === 'verified' ? 'ok' : r.status === 'stopped' || r.status === 'rejected' ? 'warn' : 'err';
+    setStatus(r.status === 'verified' ? `Submitted once and verified.${unitId ? ' Recorded with the task — record the result when the agent has answered.' : ''}` : r.message, kind);
+    if (r.status === 'verified') { $('cmd').value = ''; state.taskRef = null; state.execRef = null; refreshExecQueue(); }
+  } catch (e) { showErr(e); }
+  $('live-confirm').checked = false; // confirmation is single-use
+  renderController();
+});
+
+$('btn-stop').addEventListener('click', async () => {
+  const a = selected();
+  if (!a) return;
+  const r = await call('stop', { agentId: a.id }).catch(showErr);
+  if (r && !r.stopped) setStatus(r.reason === 'already-submitting' ? 'Too late to stop: the single submission is already in progress.' : 'Nothing to stop.', 'warn');
+});
+
+$('cmd').addEventListener('input', () => { $('live-confirm').checked = false; renderController(); });
+$('btn-testmsg').addEventListener('click', () => { $('cmd').value = 'Respond with DRVO_CONTROL_TEST_OK only.'; $('live-confirm').checked = false; renderController(); });
+$('live-confirm').addEventListener('change', renderController);
+$('btn-refresh').addEventListener('click', async () => {
+  try { await call('revalidate'); await refreshReadiness(); } catch (error) { showErr(error); }
+});
+$('btn-workspace').addEventListener('click', () => call('openWorkspace').catch(showErr));
+$('btn-clear-log').addEventListener('click', () => call('clearLog').catch(showErr));
+$('add-box').addEventListener('toggle', renderTabs);
+$('add-cancel').addEventListener('click', () => { $('add-form').hidden = true; state.pendingTab = null; });
+$('add-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  try {
+    await call('addAgent', { tabId: state.pendingTab, name: $('add-name').value, project: $('add-project').value, environment: $('add-env').value });
+    $('add-form').reset(); $('add-form').hidden = true; state.pendingTab = null;
+    setStatus('Agent registered.', 'ok');
+  } catch (e) { showErr(e); }
+});
+$('live-enabled').addEventListener('change', (e) => {
+  // Optimistic: other storage updates re-render meanwhile and must not undo the operator's click.
+  const want = e.target.checked;
+  state.settings.liveEnabled = want;
+  call('setSettings', { patch: { liveEnabled: want } }).catch(async (err) => {
+    showErr(err);
+    const { settings = {} } = await chrome.storage.local.get('settings');
+    state.settings = { ...DEFAULT_SETTINGS, ...settings };
+    renderAll();
+  });
+});
+$('btn-grant').addEventListener('click', async () => {
+  // Must run in the page on a user gesture; Chrome shows its own permission prompt.
+  try {
+    const ok = await chrome.permissions.request({ origins: ['https://chatgpt.com/*'] });
+    setStatus(ok ? 'ChatGPT site access granted.' : 'Permission denied by user.', ok ? 'ok' : 'warn');
+  } catch (e) { showErr(e); }
+  await refreshPerm();
+});
+
+async function refreshPerm() {
+  state.livePerm = await chrome.permissions.contains({ origins: ['https://chatgpt.com/*'] });
+  renderSettings();
+}
+
+// ---------- state wiring (event-driven) ----------
+async function load() {
+  const { agents = [], settings = {}, log = [], autoContinue = {} } = await chrome.storage.local.get(['agents', 'settings', 'log', 'autoContinue']);
+  const { runtime = {}, orchestrator = null, promptReadiness = {}, autoContinueRuns = {} } = await chrome.storage.session.get(['runtime', 'orchestrator', 'promptReadiness', 'autoContinueRuns']);
+  Object.assign(state, { agents, settings: { ...DEFAULT_SETTINGS, ...settings }, log, runtime, orch: orchestrator, ac: { config: autoContinue, runs: autoContinueRuns } });
+  applyReadinessMap(promptReadiness);
+  await refreshPerm();
+  renderAll();
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local') {
+    if (changes.agents) state.agents = changes.agents.newValue || [];
+    if (changes.settings) {
+      const next = { ...DEFAULT_SETTINGS, ...(changes.settings.newValue || {}) };
+      // A live confirmation applies to one agent + one command only.
+      if (next.selectedAgentId !== state.settings.selectedAgentId) { $('live-confirm').checked = false; if (state.taskRef?.agentId !== next.selectedAgentId) state.taskRef = null; }
+      state.settings = next;
+    }
+    if (changes.log) state.log = changes.log.newValue || [];
+    if (changes.autoContinue) state.ac.config = changes.autoContinue.newValue || {};
+  }
+  if (area === 'session' && changes.autoContinueRuns) state.ac.runs = changes.autoContinueRuns.newValue || {};
+  if (area === 'session' && changes.runtime) state.runtime = changes.runtime.newValue || {};
+  if (area === 'session' && changes.orchestrator) state.orch = changes.orchestrator.newValue || null;
+  if (area === 'session' && changes.promptReadiness) applyReadinessMap(changes.promptReadiness.newValue);
+  if ((area === 'session' && (changes.updateState || changes.deployInfo)) || (area === 'local' && changes.deployHealth)) renderDeploy();
+  renderAll();
+});
+chrome.permissions.onAdded.addListener(refreshPerm);
+chrome.permissions.onRemoved.addListener(refreshPerm);
+for (const ev of [chrome.tabs.onCreated, chrome.tabs.onRemoved, chrome.tabs.onUpdated]) ev.addListener(() => renderTabs());
+
+load().then(async () => {
+  call('revalidate').catch(() => {});
+  try { state.orch = await call('orchStatus'); } catch { /* engine loading */ }
+  call('checkUpdate').catch(() => {}).finally(renderDeploy);
+  renderDeploy();
+  if (isWorkspace) ws = initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction });
+  renderAll();
+});

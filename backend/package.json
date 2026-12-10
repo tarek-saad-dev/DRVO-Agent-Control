@@ -1,0 +1,22 @@
+{
+  "name": "drvo-local-backend",
+  "version": "0.3.3",
+  "private": true,
+  "description": "DRVO Agent Control - local backend: persistent agent memory in the local SQL Server (DRVO_AgentControl).",
+  "type": "commonjs",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "migrate": "node dist/migrate.js",
+    "selftest": "node dist/selftest.js",
+    "start": "node dist/server.js"
+  },
+  "dependencies": {
+    "mssql": "12.8.4",
+    "msnodesqlv8": "6.3.0"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "@types/node": "22.19.1"
+  }
+}

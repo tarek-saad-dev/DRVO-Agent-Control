@@ -1,0 +1,253 @@
+import { strict as assert } from 'node:assert';
+import { chromium } from 'playwright';
+import { pageAgent, SELECTORS } from '../../src/adapters/page-agent.js';
+import { resolveBinding } from '../../src/lib/binding.js';
+
+const browser = await chromium.launch({ executablePath: process.env.DRVO_TEST_CHROMIUM });
+const context = await browser.newContext();
+const projectPath = '/g/g-p-test-project/c/test-conversation';
+const arabic = 'كمل تنفيذ';
+const run = (page, path, timeout = 1800) => page.evaluate(
+  ({ fn, cfg }) => new Function('return (' + fn + ')')()('submit', cfg),
+  { fn: String(pageAgent), cfg: { expectedPath: path, selectors: SELECTORS, command: arabic, verifyTimeoutMs: timeout } },
+);
+const markup = `
+  <article data-conversation-role="user" data-message-id="old"></article>
+  <form><div class="ProseMirror" contenteditable="true" role="textbox" dir="rtl"></div>
+  <button type="button" data-testid="send-button" disabled>Send</button></form>
+`;
+
+try {
+  const page = await context.newPage();
+  await context.route('http://localhost/**', (route) => route.fulfill({ body: markup, contentType: 'text/html' }));
+  const other = await context.newPage();
+  await page.goto('http://localhost' + projectPath);
+  await page.evaluate(() => {
+    document.querySelector('form').insertAdjacentHTML('beforebegin',
+      '<div data-testid="chatgpt-writing-block"><div class="ProseMirror" contenteditable="true" role="textbox">Writing block fixture</div></div>');
+    document.querySelector('form').insertAdjacentHTML('beforeend', '<button type="button" aria-label="Start Voice">Voice</button>');
+  });
+  const readDraft = () => page.evaluate(({ fn, cfg }) => new Function('return (' + fn + ')')()('readiness', cfg),
+    { fn: String(pageAgent), cfg: { selectors: SELECTORS, detail: true, expectedOrigin: 'http://localhost', expectedPath: projectPath } });
+  assert.equal((await readDraft()).status, 'READY', 'writing block must not be selected as the composer');
+  await page.locator('form .ProseMirror').fill('real draft');
+  const protectedDraft = await readDraft();
+  assert.equal(protectedDraft.reason, 'draft-present');
+  assert.deepEqual(protectedDraft.draft, {
+    textbox: 'div.ProseMirror[contenteditable="true"][role="textbox"]', cleanedTextLength: 9, attachmentCount: 0,
+    reason: 'composer-text', detector: 'preflight',
+  });
+  assert.equal(await page.locator('form .ProseMirror').innerText(), 'real draft');
+  for (const [html, attachment, expected] of [
+    ['  <br>\u200c\u2060\u200f&nbsp;<span data-testid="composer-placeholder">Ask anything</span>', '', null],
+    ['<p>Ask anything</p>', '', 'draft-present'],
+    ['', '<button type="button" aria-label="Remove attachment">Remove</button>', 'draft-present'],
+    ['', '<button type="button" aria-label="Add files">Add</button>', null],
+  ]) {
+    await page.goto('http://localhost' + projectPath);
+    await page.evaluate(({ html, attachment }) => {
+      document.querySelector('.ProseMirror').innerHTML = html;
+      document.querySelector('form').insertAdjacentHTML('beforeend', attachment);
+      document.querySelector('[data-testid="send-button"]').disabled = false;
+    }, { html, attachment });
+    const result = await page.evaluate(({ fn, cfg }) => new Function('return (' + fn + ')')()('readiness', cfg),
+      { fn: String(pageAgent), cfg: { selectors: SELECTORS, detail: true, expectedOrigin: 'http://localhost', expectedPath: projectPath } });
+    assert.equal(result.reason, expected, JSON.stringify(result));
+    assert.equal(await page.locator('.ProseMirror').innerHTML(), html);
+  }
+  for (const [path, command, rotate, delay] of [
+    ['/c/test-conversation', 'Run the test', false, 100],
+    [projectPath, arabic, true, 2250],
+  ]) {
+    await page.goto('http://localhost' + path);
+    await page.evaluate(({ rotate, delay }) => {
+      if (rotate) {
+        const hidden = document.createElement('div');
+        hidden.inert = true;
+        hidden.innerHTML = '<textarea id="prompt-textarea">untouched draft</textarea>';
+        document.body.prepend(hidden);
+      }
+      const editor = document.querySelector('.ProseMirror');
+      const send = document.querySelector('button');
+      if (rotate) editor.textContent = '\u200c \n\u2060';
+      window.sent = [];
+      editor.addEventListener('paste', (event) => {
+        event.preventDefault();
+        const text = event.clipboardData.getData('text/plain');
+        setTimeout(() => {
+          editor.textContent = text;
+          setTimeout(() => { send.disabled = false; }, delay);
+        }, rotate ? 750 : 0);
+      });
+      send.addEventListener('click', () => {
+        window.sent.push(editor.textContent);
+        editor.textContent = '';
+        send.disabled = true;
+        setTimeout(() => {
+          const turn = document.createElement('article');
+          turn.dataset.conversationRole = 'user';
+          turn.dataset.messageId = 'new';
+          if (rotate) document.querySelector('[data-message-id="old"]').replaceWith(turn);
+          else document.body.prepend(turn);
+        }, 450);
+      });
+    }, { rotate, delay });
+    await other.bringToFront();
+    const cfg = { expectedPath: path, selectors: SELECTORS, command, verifyTimeoutMs: 1800 };
+    const result = await page.evaluate(({ fn, cfg }) => new Function('return (' + fn + ')')()('submit', cfg),
+      { fn: String(pageAgent), cfg });
+    assert.equal(result.status, 'verified', JSON.stringify(result));
+    assert.deepEqual(await page.evaluate(() => window.sent), [command]);
+    if (rotate) assert.equal(await page.locator('textarea').inputValue(), 'untouched draft');
+  }
+  for (const [setup, state, clicked] of [
+    ['draft', 'EXISTING_DRAFT', false],
+    ['busy', 'RESPONSE_IN_PROGRESS', false],
+    ['disabled', 'SEND_UNAVAILABLE', false],
+    ['navigate', 'CONVERSATION_MISMATCH', false],
+    ['unknown', 'SUBMISSION_UNKNOWN', true],
+  ]) {
+    await page.goto('http://localhost' + projectPath);
+    await page.evaluate((setup) => {
+      const editor = document.querySelector('.ProseMirror');
+      const send = document.querySelector('button');
+      window.clicks = 0;
+      if (setup === 'draft') editor.textContent = 'Existing draft';
+      if (setup === 'busy') send.dataset.testid = 'stop-button';
+      editor.addEventListener('paste', (event) => {
+        editor.textContent = event.clipboardData.getData('text/plain');
+        if (setup === 'navigate') history.pushState({}, '', '/c/different-conversation');
+        if (setup === 'unknown') send.disabled = false;
+      });
+      send.addEventListener('click', () => { window.clicks++; editor.textContent = ''; });
+    }, setup);
+    const result = await run(page, projectPath, 300);
+    assert.equal(result.evidence.state, state, JSON.stringify(result));
+    assert.equal(result.clicked, clicked);
+    assert.equal(await page.evaluate(() => window.clicks), Number(clicked));
+    if (setup === 'draft') assert.equal(await page.locator('.ProseMirror').innerText(), 'Existing draft');
+  }
+  // Live ChatGPT (2026-12): turns are virtualized ([data-virtualized-turn][data-turn-key]) and carry no
+  // data-message-id. Mounting the new user turn unmounts the oldest one, so the count stays flat; the
+  // submission must still verify through the new turn key — and still fail when no new turn appears.
+  for (const appears of [true, false]) {
+    await page.goto('http://localhost' + projectPath);
+    await page.evaluate((appears) => {
+      const turn = (key) => `<section data-virtualized-turn data-turn-key="${key}"><h4 data-conversation-role="user"></h4>` +
+        '<div data-user-message-bubble="true"></div></section>';
+      document.body.innerHTML = `<div id="list">${turn('k1')}${turn('k2')}</div>` +
+        '<form><div class="ProseMirror" contenteditable="true" role="textbox" dir="rtl"></div>' +
+        '<button type="button" data-testid="send-button" disabled>Send</button></form>';
+      const editor = document.querySelector('.ProseMirror');
+      const send = document.querySelector('button');
+      window.clicks = 0;
+      editor.addEventListener('paste', (event) => {
+        event.preventDefault();
+        editor.textContent = event.clipboardData.getData('text/plain');
+        send.disabled = false;
+      });
+      send.addEventListener('click', () => {
+        window.clicks++;
+        editor.textContent = '';
+        send.disabled = true;
+        if (!appears) return;
+        setTimeout(() => {
+          const list = document.getElementById('list');
+          list.firstElementChild.remove();
+          list.insertAdjacentHTML('beforeend', turn('k3'));
+        }, 200);
+      });
+    }, appears);
+    const result = await run(page, projectPath, 800);
+    assert.equal(result.evidence.state, appears ? 'SUBMISSION_VERIFIED' : 'SUBMISSION_UNKNOWN', JSON.stringify(result));
+    assert.equal(result.evidence.userTurnsAfter, result.evidence.userTurnsBefore);
+    assert.equal(await page.evaluate(() => window.clicks), 1);
+  }
+  // v0.2.9/0.2.11 conversation rollover against markup like live ChatGPT (2026-12, from the operator's console):
+  // the notice is <aside role="alert"> inside the last [data-turn-key] turn; replies follow an H4 "ChatGPT said:";
+  // the newest turns are refused prompts with no reply; older turns mount only when the thread scrolls up;
+  // "Start new chat" opens chatgpt.com/ and carries the refused prompt over as a draft.
+  {
+    const fullPath = '/g/g-p-x-hawai/c/full-chat';
+    const PROMPT = 'كمل تنفيذ';
+    const setup = async ({ withButton = true, carried = PROMPT } = {}) => {
+      await page.goto('http://localhost' + fullPath);
+      await page.evaluate(({ withButton, carried, PROMPT }) => {
+        const turn = (k, a) => `<section data-virtualized-turn data-turn-key="${k}"><div><h4 data-conversation-role="user">You said:</h4><div data-user-message-bubble="true">${PROMPT}</div></div>` +
+          `<div><h4 data-conversation-role="assistant">ChatGPT said:</h4><div class="reply">${a}</div></div></section>`;
+        document.body.innerHTML = '<aside><button>New chat</button><a>Old chat about maximum length</a></aside><nav><button>New chat</button></nav>' +
+          '<main><div class="thread-scroll-container" style="height:300px;overflow-y:auto"><div id="list" style="padding-top:2000px">' +
+          turn('k6', 'reply 6') + turn('k7', 'Note: ChatGPT shows "maximum length for this conversation" when full.') +
+          turn('k8', '') + turn('k9', '') + turn('k10', '') + '</div></div>' +
+          '<form><div class="ProseMirror" contenteditable="true" role="textbox"></div><button type="button" data-testid="send-button" disabled>Send</button></form></main>';
+        document.querySelector('#list section:last-child').insertAdjacentHTML('beforeend',
+          `<div><div data-content-search-turn-key="x"><div><aside role="alert"><div><div><div><div>You've reached the <span>maximum</span> length for this conversation, but you can keep talking by starting a new chat.</div></div></div>${withButton ? '<button id="snc">Start new chat</button>' : ''}</div></aside></div></div></div>`);
+        const sc = document.querySelector('.thread-scroll-container');
+        sc.scrollTop = sc.scrollHeight;
+        let mounted = false;
+        sc.addEventListener('scroll', () => { // virtualization: older turns mount when scrolled up
+          if (mounted || sc.scrollTop > 1700) return;
+          mounted = true;
+          document.getElementById('list').insertAdjacentHTML('afterbegin', [1, 2, 3, 4, 5].map((i) => turn('k' + i, 'reply ' + i)).join(''));
+        });
+        window.sent = []; window.navClicks = 0;
+        document.querySelectorAll('nav button, aside:not([role]) button').forEach((b) => b.addEventListener('click', () => window.navClicks++));
+        document.getElementById('snc')?.addEventListener('click', () => {
+          history.pushState({}, '', '/');
+          setTimeout(() => {
+            document.querySelector('main').innerHTML = '<form><div class="ProseMirror" contenteditable="true" role="textbox"></div><button type="button" data-testid="send-button" disabled>Send</button></form>';
+            const editor = document.querySelector('.ProseMirror'); const send = document.querySelector('form button');
+            let all = false;
+            editor.addEventListener('keydown', (ev) => {
+              if (ev.ctrlKey && ev.key === 'a') all = true;
+              else if (ev.key === 'Backspace' && all) { editor.textContent = ''; send.disabled = true; all = false; }
+            });
+            editor.addEventListener('paste', (ev) => { ev.preventDefault(); editor.textContent += ev.clipboardData.getData('text/plain'); send.disabled = false; });
+            send.addEventListener('click', () => { window.sent.push(editor.textContent); editor.textContent = ''; send.disabled = true; setTimeout(() => history.pushState({}, '', '/g/g-p-x-hawai/c/new-chat'), 300); });
+            setTimeout(() => { if (carried) { editor.textContent = carried; send.disabled = false; } }, 600); // draft restored a moment later
+          }, 200);
+        });
+      }, { withButton, carried, PROMPT });
+    };
+    const call = (mode, cfg) => page.evaluate(({ fn, mode, cfg }) => new Function('return (' + fn + ')')()(mode, cfg), { fn: String(pageAgent), mode, cfg: { selectors: SELECTORS, ...cfg } });
+
+    await setup();
+    const ready = await call('readiness', { detail: true, expectedOrigin: 'http://localhost', expectedPath: fullPath });
+    assert.deepEqual(ready, { status: 'NOT_READY', reason: 'conversation-limit' }, 'the <aside role=alert> notice is detected');
+    const got = await call('rollover-collect', { expectedPath: fullPath, maxReplies: 5 });
+    assert.equal(got.status, 'ok', JSON.stringify(got));
+    assert.deepEqual(got.replies, ['reply 3', 'reply 4', 'reply 5', 'reply 6', 'Note: ChatGPT shows "maximum length for this conversation" when full.'],
+      'empty refused turns are skipped and older replies are reached by scrolling');
+    const sent = await call('rollover-send', { oldPath: fullPath, command: 'handover text', carriedDraft: PROMPT, verifyTimeoutMs: 3000, pageTimeoutMs: 3000 });
+    assert.equal(sent.status, 'verified', JSON.stringify(sent));
+    assert.equal(sent.evidence.newPath, '/g/g-p-x-hawai/c/new-chat');
+    assert.deepEqual(await page.evaluate(() => [window.sent, window.navClicks]), [['handover text'], 0], 'the carried draft was replaced, not appended');
+
+    // A different draft in the new chat is never touched: nothing is sent.
+    await setup({ carried: 'my own unsent note' });
+    assert.equal((await call('rollover-collect', { expectedPath: fullPath, maxReplies: 5 })).status, 'ok');
+    const blocked = await call('rollover-send', { oldPath: fullPath, command: 'handover text', carriedDraft: PROMPT, verifyTimeoutMs: 2000, pageTimeoutMs: 2000 });
+    assert.equal(blocked.clicked, false, JSON.stringify(blocked));
+    assert.deepEqual(await page.evaluate(() => [window.sent, document.querySelector('.ProseMirror').textContent]), [[], 'my own unsent note']);
+
+    await setup({ withButton: false });
+    const missing = await call('rollover-collect', { expectedPath: fullPath, maxReplies: 5 });
+    assert.deepEqual([missing.status, missing.code, missing.clicked], ['failed', 'new-chat-button-missing', false]);
+    assert.equal(await page.evaluate(() => window.navClicks), 0, 'the sidebar "New chat" is never used');
+
+    await page.evaluate(() => document.querySelector('[role="alert"]').remove());
+    const noNotice = await call('readiness', { detail: true, expectedOrigin: 'http://localhost', expectedPath: fullPath });
+    assert.notEqual(noNotice.reason, 'conversation-limit', 'a reply mentioning the limit is not the notice');
+    assert.equal((await call('rollover-collect', { expectedPath: fullPath })).code, 'limit-not-shown');
+  }
+  const url = 'https://chatgpt.com' + projectPath;
+  for (const [tabState, code] of [[{ discarded: true }, 'tab-discarded'], [{ status: 'loading' }, 'tab-loading']]) {
+    const binding = await resolveBinding({ tabId: 99, conversationUrl: url }, {
+      getTab: async () => ({ id: 99, url, ...tabState }),
+    });
+    assert.equal(binding.code, code);
+  }
+  console.log('20 browser reliability checks passed');
+} finally {
+  await browser.close();
+}
