@@ -13,7 +13,7 @@ Verification: 120 unit checks, 9 browser-reliability checks, 10 Auto Continue E2
 
 Also restored the v0.2.5 workspace-UX changes that an intermediate edit had reverted in `sidepanel.js` (agent cards, blocking reasons, Show conversation, live badge, review colours).
 
-Verified: **119/119 unit**, **10/10 Auto Continue e2e** (incl. the rewritten ChatGPT test: automatic continuation submitted with zero approvals, exactly once, cycle limit respected), **28/28 run e2e**, **7/7 release checks** — runtime-only zip (38 files, 368.5 KB), fixed id, launcher, crash recovery, 0.1.0 and **0.2.6 → 0.2.7 → 0.2.6** upgrade/rollback (same id, all data kept, no run resumes). `release/SHA256SUMS.txt` records all v0.2.7 hashes; `release/DRVO-Agent-Control-0.2.6` (and 0.2.5) preserved for rollback. Install: `Load unpacked` → `C:\Users\saadf\source\repos\DRVO-Agent-Control\release\DRVO-Agent-Control-0.2.7`.
+Verified: **119/119 unit**, **10/10 Auto Continue e2e** (incl. the rewritten ChatGPT test: automatic continuation submitted with zero approvals, exactly once, cycle limit respected), **28/28 run e2e**, **7/7 release checks** — runtime-only zip (38 files, 368.5 KB), fixed id, launcher, crash recovery, 0.1.0 and **0.2.6 → 0.2.7 → 0.2.6** upgrade/rollback (same id, all data kept, no run resumes). `release/SHA256SUMS.txt` records all v0.2.7 hashes; `release/DRVO-Agent-Control-0.2.6` (and 0.2.5) preserved for rollback. Install: `Load unpacked` → `release\DRVO-Agent-Control-0.2.7`.
 
 ---
 
@@ -23,7 +23,7 @@ Verified: **119/119 unit**, **10/10 Auto Continue e2e** (incl. the rewritten Cha
 
 Fix: starting Auto Prepare on an already-READY conversation with zero completed cycles now stages the initial continuation prompt immediately for operator approval (previously it waited in `waiting-cycle` for a cycle that could never start). Implemented in `src/lib/auto-continue.js` (`start()` triggers an immediate readiness resample; `handleSample` stages once when `phase === 'waiting-cycle' && cycles === 0 && mode !== 'continue'`). Remaining READY samples while `awaiting-approval` return early — no duplicate prompts. Mandatory approvals unchanged: staging never sends; every send still goes through the existing engine with per-send confirmation.
 
-Verified on this tree: **119/119 unit**, **7/7 release checks** — runtime-only zip (38 files, 365.2 KB unpacked), fixed extension id, launcher workspace, crash recovery, 0.1.0 upgrade/rollback, and **0.2.5 → 0.2.6 upgrade/rollback** (same id, agents/settings/Auto Continue config kept both ways, no run resumes). `release/SHA256SUMS.txt` records all 38 v0.2.6 hashes. `release/DRVO-Agent-Control-0.2.5` is preserved untouched as the rollback copy. Install: `Load unpacked` → `C:\Users\saadf\source\repos\DRVO-Agent-Control\release\DRVO-Agent-Control-0.2.6`.
+Verified on this tree: **119/119 unit**, **7/7 release checks** — runtime-only zip (38 files, 365.2 KB unpacked), fixed extension id, launcher workspace, crash recovery, 0.1.0 upgrade/rollback, and **0.2.5 → 0.2.6 upgrade/rollback** (same id, agents/settings/Auto Continue config kept both ways, no run resumes). `release/SHA256SUMS.txt` records all 38 v0.2.6 hashes. `release/DRVO-Agent-Control-0.2.5` is preserved untouched as the rollback copy. Install: `Load unpacked` → `release\DRVO-Agent-Control-0.2.6`.
 
 ---
 

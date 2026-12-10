@@ -75,3 +75,10 @@ These rules apply to every human or AI agent (Cursor, Claude, Codex, …) workin
 - Never act on hidden elements: ChatGPT keeps inactive composers in the DOM. Never click a button outside the composer container.
 - Do not depend on keyboard focus in page scripts (the operator's focus is in the side panel): insert via the editor's paste pipeline, clear via its keymap.
 - When probing the live page during development, use only read-only checks or the dedicated test conversation, and remove any text you insert.
+
+## Centralization handoff
+
+- Start with MASTER_IMPLEMENTATION_STATUS.md and MASTER_IMPLEMENTATION_PLAN.md. Complete P0 first. Verify actual source, deployed versions and build evidence independently.
+- Use the private GitHub repository for all distributable source. Install locked dependencies with npm ci at the root and in backend/. Run the clean-build workflow before handing off. Keep production SQL, conversations, files and credentials on the Windows node.
+- Reuse the existing staged deployment and rollback tools. Verify Chrome's loaded path and same-ID storage preservation before migrating it. Signed update delivery is pending.
+- Per-send approval is required for ChatGPT. Treat any existing unattended live path as a defect. Test automatically against local mocks and verify on the dedicated test conversation only using the supported approval flow.
