@@ -1,0 +1,19 @@
+[Unit]
+Description=DRVO central control plane
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/drvo
+EnvironmentFile=/etc/drvo/central.env
+ExecStart=/usr/bin/node /opt/drvo/central/server.mjs
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

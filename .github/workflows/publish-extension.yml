@@ -1,0 +1,62 @@
+name: Publish signed extension
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact version in the manifest (without v)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+concurrency:
+  group: signed-extension-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == 'tarek-saad-dev/DRVO-Agent-Control'
+    runs-on: ubuntu-latest
+    environment: drvo-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Validate release request
+        env:
+          DRVO_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$DRVO_VERSION" =~ ^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$ ]]
+          node -e 'if (require("./manifest.json").version !== process.env.DRVO_VERSION) process.exit(1)'
+          head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          [[ "$head" == "$GITHUB_SHA" ]]
+          tags="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$DRVO_VERSION" --jq '.[].ref')"
+          if grep -Fxq "refs/tags/v$DRVO_VERSION" <<< "$tags"; then
+            echo "This version tag already exists."
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm run test:unit
+      - run: npm run build:release
+      - name: Sign and locally verify
+        env:
+          DRVO_VERSION: ${{ inputs.version }}
+          DRVO_PUBLISHER_KEY: ${{ secrets.DRVO_ED25519_PRIVATE_KEY }}
+        run: node tools/sign-cloud-release.mjs
+      - name: Publish new tag and verified asset
+        env:
+          DRVO_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          [[ "$head" == "$GITHUB_SHA" ]]
+          gh release create "v$DRVO_VERSION" release/drvo-extension.signed.json \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "DRVO Agent Control v$DRVO_VERSION" --generate-notes

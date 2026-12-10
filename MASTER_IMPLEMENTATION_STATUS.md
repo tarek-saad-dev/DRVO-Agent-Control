@@ -1,5 +1,11 @@
 # DRVO implementation status
 
+## P0 live evidence and P1 foundation
+
+- The operator verified stable Chrome v0.3.6, visible agents, bindings and settings preserved, Auto Prepare active, and live sends off. The authenticated local /setup read reported extension and pairing OK with an authenticated extension request less than one minute old. Backend v0.3.3 and SQL schema 6 remain healthy. The stable deployment, fixed ID and v0.3.5 rollback were previously verified. Scope of preservation evidence is the visible Workspace inventory. An installed-extension draft/approval observation on the dedicated Test conversation and any live update-health banner remain pending manual Chrome access. No messages were sent and no unresolved Opal operation was retried. v0.3.6 was not rebuilt or republished.
+- Cloud release workflow is dispatch-only from current main, rejects existing version tags, gates the signing job behind the drvo-release environment, and reuses the existing build and updater envelope. The signing step pins the existing Ed25519 public fingerprint and verified an isolated copy of the already-built package. The absent-secret case fails closed. No production signing material was uploaded. Next: configure the protected GitHub environment and provision its encrypted secret through the approved secret-management path. Validate with the next approved version, keeping v0.3.6 unchanged.
+- The central service now starts without SQL or Chrome and serves a versioned authenticated device status API. The Windows bridge reads the existing localhost backend health and sends allowlisted version/schema/availability over outbound HTTPS. Local integration checked scoped credentials, private-field rejection, and offline expiry; the Nginx and systemd templates are preparation only. VPS rollout, management/task contracts, unified Workspace redesign and full remote integration remain pending.
+
 ## Published local update — v0.3.6
 
 - Private GitHub Release `v0.3.6` is published. The tag points to `e61859f063c865cd97803ed5f278f2b8196bfa9e`. Its only asset is `drvo-extension.signed.json` (SHA-256 `ec8b01029dbf16d1522965eb77a2ce2947f944765618a4878b478d30945e328d`). All 40 runtime files were verified against the approved source and release transforms before publication.
