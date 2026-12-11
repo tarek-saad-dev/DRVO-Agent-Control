@@ -10,7 +10,7 @@ const unattended = ['windows-bridge', 'workspace'];
 export function localUpdateCenter(dataDir: string, port: number) {
   const cache = process.env.DRVO_UPDATE_CACHE || path.join(dataDir, 'updates');
   const root = process.env.DRVO_SOURCE_ROOT || path.resolve(__dirname, '..', '..');
-  const script = path.join(root, 'tools', 'update-center.mjs');
+  const script = process.env.DRVO_UPDATER_ENTRY || path.join(root, 'tools', 'update-center.mjs');
   const policyFile = path.join(cache, 'automatic.json');
   let status: unknown = null;
   let checkedAt = 0;
@@ -20,7 +20,7 @@ export function localUpdateCenter(dataDir: string, port: number) {
     if (running) throw Object.assign(new Error('update-busy'), { status: 409 });
     running = run(process.execPath, [script, ...args], {
       cwd: root, windowsHide: true, timeout: 480_000, maxBuffer: 24 * 1024,
-      env: { ...process.env, DRVO_DATA_DIR: dataDir, DRVO_LOCAL_PORT: String(port), DRVO_UPDATE_HOST: 'windows' },
+      env: { ...process.env, DRVO_DATA_DIR: dataDir, DRVO_LOCAL_PORT: String(port), DRVO_UPDATE_HOST: 'windows', DRVO_SOURCE_ROOT: root },
     }).then(({ stdout }) => JSON.parse(stdout)).catch((error) => {
       const reason = typeof error.stderr === 'string' ? error.stderr.trim().split('\n').at(-1) : '';
       throw Object.assign(new Error(reason && !reason.includes('\\') && !reason.includes('/') ? reason : 'update-failed'), { status: 502 });

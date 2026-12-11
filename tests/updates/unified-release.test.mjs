@@ -30,7 +30,7 @@ test('unified signed catalog gates downloads, compatibility, and staged runtime 
   await file('artifact/PROVENANCE.json', JSON.stringify({ commit, version }));
   for (const name of ['dist/server.js', 'node_modules/native/test.node', 'migrations/006.sql', 'ui/index.html',
     'package.json', 'package-lock.json', 'backend/bridge/heartbeat.mjs', 'central/protocol.mjs',
-    'central/catalog.mjs', 'central/task-actions.mjs', 'backend/ui/index.html', 'central/workspace.mjs', 'central/workspace.css']) {
+    'central/catalog.mjs', 'central/task-actions.mjs', 'tools/update-release.mjs', 'tools/update-center.mjs', 'tools/signed-release.mjs', 'tools/deploy.mjs', 'tools/vps-runtime.mjs', 'backend/ui/index.html', 'central/workspace.mjs', 'central/workspace.css']) {
     await file('source/' + name, 'fixture ' + name);
   }
   const out = path.join(root, 'out');

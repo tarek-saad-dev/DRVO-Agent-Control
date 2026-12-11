@@ -1,12 +1,10 @@
-import { execFile } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile, open } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import { Deployer } from './deploy.mjs';
+import { vpsHead, vpsSelect } from './vps-runtime.mjs';
 import { CATALOG_ASSET, COMPONENTS, COMMIT, downloadAsset, latestApproved, stageComponent, verifyCatalog } from './update-release.mjs';
 
-const run = promisify(execFile);
 const RUNTIMES = ['windows-backend', 'windows-bridge', 'workspace'];
 const SAFE_AUTOMATIC = ['windows-bridge', 'workspace'];
 const empty = () => ({ current: {}, previous: {} });
@@ -83,12 +81,7 @@ async function verifyRollback(root, cache, prior, component, pem, fingerprint) {
   await stageComponent({ root, cache, catalog, component, file: path.join(catalogDir, catalog.components[component].asset), pem });
 }
 
-async function vpsApply(root, commit) {
-  if (!COMMIT.test(commit)) throw new Error('Approved commit required.');
-  await run('/usr/local/sbin/drvo-update', [commit], { timeout: 120_000 });
-  const { stdout } = await run('git', ['-C', root, 'rev-parse', 'HEAD'], { timeout: 5000 });
-  if (stdout.trim() !== commit) throw new Error('VPS checkout does not match the approved commit.');
-}
+
 
 export async function updateCenter(command, component, options = updatePaths(), { chromeIdle = false } = {}) {
   const { root, host, cache, key, localPort, request, fingerprint } = options;
@@ -132,7 +125,7 @@ export async function updateCenter(command, component, options = updatePaths(), 
         deployer.rollback();
       } else if (component === 'vps-backend') {
         if (!prior) throw new Error('No approved VPS rollback recorded.');
-        await vpsApply(root, prior.commit);
+        await vpsSelect(root, prior.commit, { rollback: true });
       } else if (prior && (!hashPattern.test(prior.sha256) ||
           (health?.schemaVersion ?? state.current[component]?.schema) !== prior.schema)) {
         throw new Error('Rollback package is incompatible with the active schema.');
@@ -204,7 +197,13 @@ export async function updateCenter(command, component, options = updatePaths(), 
         deployer.deploy(release.version);
       }
     }
-    if (updates.includes('vps-backend')) await vpsApply(root, catalog.commit);
+    if (updates.includes('vps-backend')) {
+      const previous = await vpsHead(root);
+      await vpsSelect(root, catalog.commit);
+      if (!state.current['vps-backend'] && previous !== catalog.commit) {
+        state.current['vps-backend'] = { commit: previous, baseline: true };
+      }
+    }
     for (const id of updates) {
       recordActivation(state, id, ref(catalog, id));
       if (id === 'vps-backend') recordActivation(state, 'workspace', ref(catalog, 'workspace'));

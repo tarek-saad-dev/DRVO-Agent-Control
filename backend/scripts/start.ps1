@@ -1,7 +1,8 @@
 # Starts the DRVO backend, using the signed updater's selected runtime when present.
 $ErrorActionPreference = 'Stop'
 $backend = Split-Path -Parent $PSScriptRoot
-$repoRoot = Split-Path -Parent $backend
+$repoRoot = if ($env:DRVO_SOURCE_ROOT) { $env:DRVO_SOURCE_ROOT } else { Split-Path -Parent $backend }
+$backend = Join-Path $repoRoot 'backend'
 $data = if ($env:DRVO_DATA_DIR) { $env:DRVO_DATA_DIR } else { Join-Path $env:LOCALAPPDATA 'DRVO' }
 $configFile = Join-Path $data 'backend.json'
 $port = if (Test-Path -LiteralPath $configFile) { (Get-Content -Raw -LiteralPath $configFile | ConvertFrom-Json).port } else { 47321 }
@@ -34,7 +35,8 @@ for ($i = 0; $i -lt 20; $i++) { Start-Sleep -Milliseconds 750; $h = Healthy; if 
 if (-not $h -or ($runtime -and $h.runtimeCommit -ne $runtime.commit)) {
   if (-not $process.HasExited) { Stop-Process -InputObject $process }
   if ($runtime -and -not $env:DRVO_ROLLBACK_IN_PROGRESS) {
-    node (Join-Path $repoRoot 'tools/update-center.mjs') rollback windows-backend
+    $updater = if ($env:DRVO_UPDATER_ENTRY) { $env:DRVO_UPDATER_ENTRY } else { Join-Path $repoRoot 'tools/update-center.mjs' }
+    node $updater rollback windows-backend
     if ($LASTEXITCODE -eq 0) {
       $env:DRVO_ROLLBACK_IN_PROGRESS = '1'
       try { & $PSCommandPath; return }
