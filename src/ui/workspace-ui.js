@@ -357,7 +357,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     const agentWarnings = [];
     for (const a of state.agents || []) {
       if (a.review) agentWarnings.push(`${a.name}: needs review — ${a.review.reason}`);
-      else if (a.connection !== 'connected') agentWarnings.push(`${a.name}: not connected (${AGENT_CONN_LABEL[a.connection] || a.connection}) — open the conversation and press Refresh Status`);
+      else if (a.connection !== 'connected') agentWarnings.push(`${a.name}: not connected (${AGENT_CONN_LABEL[a.connection] || a.connection}) — use Show conversation to reopen the saved tab`);
       const run = state.ac?.runs?.[a.id];
       if (run && !['running', 'paused'].includes(run.status) && run.stopReason && !['operator', 'disabled', 'cycle-limit'].includes(run.stopReason)) {
         agentWarnings.push(`${a.name}: Auto ${run.mode === 'continue' ? 'Continue' : 'Prepare'} stopped — ${STOP_TEXT[run.stopReason] || run.stopReason}`);

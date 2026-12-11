@@ -499,3 +499,6 @@ The user loaded the extension, enabled live submissions, confirmed and clicked S
 - Developer-mode install only (no Web Store packaging).
 - The e2e suite runs in the cloud workspace's Chromium on Linux. Live checks ran on the user's Windows Chrome.
 - Whether automated input into the ChatGPT web UI is acceptable for the account is governed by OpenAI's terms. Live mode is off by default and limited to single, confirmed submissions, and the controller never reads replies.
+
+## v0.4.7 candidate — saved conversation recovery
+Added mock unit cases for coalescing, matching, discarded tabs, permission, ambiguity and redirects; extended disposable Chromium E2E closure test to reopen through Show conversation and verify no sends until explicit submission. CI and real operator activation are pending at time of change.
