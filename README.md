@@ -1,6 +1,6 @@
 # DRVO Agent Control — v0.2.5 (Phase 02 + automatic readiness and Auto Continue)
 
-A Chrome extension that turns your **existing ChatGPT conversations** into managed agents, in your normal, signed-in Chrome profile. Each conversation is an agent with a persistent identity, a project and a role (executor or supervisor). DRVO organises the work into tasks with acceptance criteria, prepares each instruction, and records results and reviews. **You confirm every live send**, and DRVO never reads ChatGPT's replies.
+A Chrome extension that turns your **existing ChatGPT conversations** into managed agents, in your normal, signed-in Chrome profile. Each conversation is an agent with a persistent identity, a project and a role (executor or supervisor). DRVO organises the work into tasks with acceptance criteria, prepares each instruction, and records results and reviews. Manual and task sends require confirmation. Start authorizes one bounded Auto Continue run. DRVO never reads ChatGPT's replies.
 
 Automatic multi-agent execution exists only for local **MOCK** agents, which simulate the whole workflow. An official-API adapter is an optional, inert interface: not configured, no credentials, no cost.
 
@@ -29,7 +29,7 @@ Each agent card has an **Auto Continue** checkbox, off by default. When ticked, 
 Start arms the run. A cycle begins with a verified send, typically your own instruction. DRVO then waits until the reply has visibly been generated (*Not Ready*) and the conversation is *Ready* again, confirmed by a second check. A conversation that merely stays *Ready* never triggers anything.
 
 - **Local mock agents (Auto Continue).** DRVO sends the prompt itself, once per cycle, until the cycle limit.
-- **ChatGPT agents (Auto Prepare).** ChatGPT does not permit unattended sending, so DRVO stages the prompt, shows **Awaiting approval** and puts a number on the toolbar icon. Click **Load prompt**, tick *Confirm* and press **Send**: each send is one approval. A reply you start directly in ChatGPT also counts as a cycle, but it can only lead to another prepared prompt.
+- **ChatGPT agents (Auto Continue).** Start authorizes the selected agent, conversation, prompt and cycle limit. Live sends must be enabled. Each verified response allows the next prompt, and an uncertain send stops the run for review.
 
 A run stops by itself when:
 - you untick Auto Continue, or press Pause or Stop;

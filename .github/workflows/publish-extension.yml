@@ -45,6 +45,11 @@ jobs:
       - run: npm ci
       - run: npm run test:unit
       - run: npm run build:release
+      - run: npx playwright install --with-deps chromium
+      - name: Verify Auto Continue in the packaged extension
+        env:
+          DRVO_PACKAGED_AUTO_CONTINUE: '1'
+        run: npm run test:autocontinue
       - name: Sign and locally verify
         env:
           DRVO_VERSION: ${{ inputs.version }}

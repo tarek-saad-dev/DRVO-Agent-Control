@@ -295,7 +295,7 @@ test('UNKNOWN during settling never completes the cycle', async () => {
 });
 
 test('capability enforcement: adapters without unattendedSubmission (prepare mode) never submit; they stage the prompt and await approval', async () => {
-  assert.equal(supports('chrome-chatgpt', 'unattendedSubmission'), false);
+  assert.equal(supports('chrome-chatgpt', 'unattendedSubmission'), true);
   const w = await started({ mode: 'prepare', agents: [{ id: 'a1', targetId: 'chatgpt' }] });
   await w.operatorSend('a1');
   await w.respond('a1');

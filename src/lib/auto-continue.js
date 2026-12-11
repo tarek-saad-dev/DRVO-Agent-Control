@@ -173,6 +173,14 @@ export function createAutoContinue(deps) {
         await logDraft(r, 'restored');
         r.draftRestoreLogged = true;
       }
+      if (isActive(r) && r.mode === 'prepare') {
+        const agent = await getAgent(r.agentId);
+        if (agent?.targetId === 'chatgpt' && modeFor(agent) === 'continue') {
+          Object.assign(r, { status: 'stopped', stopReason: 'capability-changed', phase: null, staged: null, updatedAt: now() });
+          await log('autocontinue.stopped', STOP_TEXT['capability-changed'], { agentId: r.agentId, level: 'warn' });
+          continue;
+        }
+      }
       if (r.status !== 'running') continue;
       if (r.phase === 'submitting' || r.phase === 'rolling-over') {
         // The worker stopped while a continuation was being submitted: outcome unknown, never retried.
@@ -223,7 +231,7 @@ export function createAutoContinue(deps) {
       if (agent.connection !== 'connected') throw new Error('autocontinue-not-connected');
       const mode = modeFor(agent);
       runs[agentId] = {
-        agentId, runId: `${agentId}:${now()}`, status: 'running', mode,
+        agentId, targetId: agent.targetId, runId: `${agentId}:${now()}`, status: 'running', mode,
         phase: mode === 'continue' && agent.targetId === 'chatgpt' ? 'waiting-send' : 'waiting-cycle',
         prompt: cfg.prompt, maxCycles: cfg.maxCycles, cycles: 0, continuations: 0,
         binding: { tabId: agent.tabId, conversationId: agent.conversationId, conversationUrl: agent.conversationUrl },
@@ -500,7 +508,7 @@ export function createAutoContinue(deps) {
     return handleSubmission(agentId, result, { command: r.prompt, source: 'auto' });
   }
 
-  const canRollover = (r) => !!rollover && r.mode === 'continue' && (r.rollovers || 0) < AC_LIMITS.rolloversMax;
+  const canRollover = (r) => !!rollover && r.targetId !== 'chatgpt' && r.mode === 'continue' && (r.rollovers || 0) < AC_LIMITS.rolloversMax;
 
   async function startRollover(agentId, r) {
     for (const kind of ['settle', 'evidence', 'unknown', 'send-gate']) cancel(agentId, kind);

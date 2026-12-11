@@ -182,7 +182,7 @@ function autoContinueBox(a) {
   return el('div', { class: `ac${awaiting ? ' awaiting' : ''}`, 'data-testid': 'ac' },
     toggle,
     el('div', { class: 'muted small', 'data-testid': 'ac-mode' }, unattended
-      ? 'Auto Continue — sends the prompt automatically after each verified cycle (local mock adapter).'
+      ? 'Auto Continue — starts with Start and sends once per verified cycle, up to your limit.'
       : 'Auto Prepare — stages the prompt and waits for your approval before each send.'),
     el('label', null, 'Continuation prompt',
       el('textarea', { rows: '2', dir: 'auto', maxlength: String(AC_LIMITS.promptMax), 'data-testid': 'ac-prompt', disabled: active, onchange: (e) => setCfg({ prompt: e.target.value }) }, cfg.prompt)),

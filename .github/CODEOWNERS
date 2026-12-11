@@ -1,0 +1,12 @@
+# These paths require the project owner's review.
+/src/lib/auto-continue-policy.js @tarek-saad-dev
+/src/lib/auto-continue.js @tarek-saad-dev
+/src/adapters/capabilities.js @tarek-saad-dev
+/src/background/service-worker.js @tarek-saad-dev
+/tools/verify-auto-continue-policy.mjs @tarek-saad-dev
+/tools/build-release.mjs @tarek-saad-dev
+/tools/update-build.mjs @tarek-saad-dev
+/.github/auto-continue-owner-lock.json @tarek-saad-dev
+/.github/CODEOWNERS @tarek-saad-dev
+/.github/workflows/build-runtime-artifacts.yml @tarek-saad-dev
+/.github/workflows/publish-extension.yml @tarek-saad-dev

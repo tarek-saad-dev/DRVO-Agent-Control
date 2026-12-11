@@ -2,7 +2,7 @@
 import { adapterForTarget, supports } from '../adapters/capabilities.js';
 import { CHANNEL } from '../build-info.js';
 
-export const APP = { name: 'DRVO Agent Control', version: '0.3.8' };
+export const APP = { name: 'DRVO Agent Control', version: '0.4.1' };
 
 // Submission targets the controller is allowed to drive.
 // `live: true` means a real third-party service: stricter rules apply.

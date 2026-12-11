@@ -4,6 +4,7 @@
 //
 // support:  'yes' | 'limited' | 'no' | 'not-implemented'
 // approval: 'none' | 'per-send' (operator confirms each send) | 'operator' (operator decision on exceptions)
+import { CHATGPT_AUTO_CONTINUE } from '../lib/auto-continue-policy.js';
 import { CHANNEL } from '../build-info.js';
 
 export const CAPABILITIES = [
@@ -49,9 +50,9 @@ export const ADAPTERS = Object.freeze({
       preparedInstructions: cap('yes', 'per-send', 'DRVO prepares each task instruction and associates it with its task; the operator confirms every send.'),
       operatorResults: cap('yes', 'operator', 'The operator records results, claimed criteria and review verdicts with evidence (replies are never read by DRVO).'),
       agentCommunication: cap('limited', 'per-send', 'Requests/answers are routed by DRVO, delivered as prepared instructions and recorded by the operator.'),
-      contextHandover: cap('limited', 'per-send', 'DRVO generates the complete handover; the operator opens the new conversation and confirms the send. Auto Continue: when the conversation is full, DRVO copies its last 5 replies into a new chat ("Start new chat") and follows it — the only time ChatGPT replies are read.'),
+      contextHandover: cap('limited', 'per-send', 'DRVO generates the complete handover; the operator opens the new conversation and confirms the send.'),
       paidExecution: cap('no', 'none', 'Uses your existing ChatGPT subscription in Chrome; no API billing.'),
-      unattendedSubmission: cap('no', 'per-send', 'ChatGPT continuations are prepared for explicit operator approval.'),
+      unattendedSubmission: CHATGPT_AUTO_CONTINUE,
     },
   },
   'mock-page': {
