@@ -420,7 +420,8 @@ async function renderInlineUpdate() {
   inlineRefresh = true;
   disableInlineActions();
   try {
-    const [notice, local] = await Promise.all([getUpdateNotice(),call('inlineUpdateStatus')]);
+    const local = await call('inlineUpdateStatus');
+    const notice = local.hold && !local.deployment ? null : await getUpdateNotice();
     if (!updateDialog.open) return;
     const running = chrome.runtime.getManifest().version;
     $('inline-update-running').textContent = 'v'+running;
@@ -448,7 +449,7 @@ async function renderInlineUpdate() {
       $('inline-update-install').disabled = !notice?.extension?.update || !/^v\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(notice.latest || '');
       $('inline-update-rollback').disabled = notice?.extension?.rollback !== true;
     }
-    if (local.hold && job?.state === 'running') {
+    if (local.hold && job?.state === 'running' && updateDialog.open) {
       clearTimeout(inlineTimer);
       inlineTimer = setTimeout(renderInlineUpdate, 2000);
     }
@@ -468,7 +469,7 @@ async function performInlineUpdate(command) {
   try {
     await call(command === 'reload' ? 'inlineUpdateReload' : 'inlineUpdateStart', { command });
   } catch(e) { updateText(e.message); }
-  finally { inlineBusy = false; if(command !== 'reload') renderInlineUpdate(); }
+  finally { inlineBusy = false; if(command !== 'reload') renderInlineUpdate(); else $('inline-update-refresh').disabled = false; }
 }
 $('approved-update-button').addEventListener('click', openInlineUpdate);
 $('inline-update-nav').addEventListener('click', openInlineUpdate);

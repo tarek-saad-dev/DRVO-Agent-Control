@@ -326,10 +326,15 @@ async function inlineUpdateStatus() {
   let hold = await currentUpdateHold();
   let job = null;
   try { job = await extensionUpdateJob(); } catch { /* leave an uncertain hold intact */ }
+  const matchingJob = hold && job?.id === hold.id;
+  // Do not read a partially written deployment while the updater is active.
+  if (hold && (!matchingJob || !['done','failed'].includes(job.state))) {
+    return { hold: true, job: matchingJob ? job : null, deployment: null, idle: false };
+  }
   const deployment = await runUpdateCheck('inline-status');
-  // A failed job can release the lock only if the disk still matches the running package.
+  // A completed no-op or failed job can release the lock only after verifying the current package.
   // Unknown/lost receipts never trigger another install.
-  if (hold && job?.id === hold.id && job.state === 'failed' && deployment.state === 'current') {
+  if (matchingJob && ['done','failed'].includes(job.state) && deployment.state === 'current') {
     const verified = await inspectDeployment({ ...chromeDeps(), verifyCurrent: true });
     if (verified.state === 'current' && verified.files) {
       await chrome.storage.local.remove(HOLD_KEY);
@@ -377,7 +382,7 @@ let lastEventCheck = 0;
 function maybeCheckUpdate(trigger) {
   if (Date.now() - lastEventCheck < 5_000) return;
   lastEventCheck = Date.now();
-  runUpdateCheck(trigger).catch(() => {});
+  currentUpdateHold().then(hold => { if (!hold && !inlineUpdateAction) return runUpdateCheck(trigger); }).catch(() => {});
 }
 function runUpdateCheck(trigger) {
   updateCheck ||= (async () => {

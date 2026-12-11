@@ -1,16 +1,53 @@
-// Packaged extension UI only. Fresh Chrome profile, no real GitHub, SQL, conversations or sends.
+// Test the exact built UI in a temporary copy against a local fixture. No real GitHub,
+// SQL, conversation, publisher key, or production files are involved.
 import assert from 'node:assert/strict';
-import {readFile,mkdtemp,rm} from 'node:fs/promises';
+import {readFile,writeFile,mkdtemp,rm,cp,readdir} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {createServer} from 'node:http';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from 'playwright';
 const version=JSON.parse(await readFile('manifest.json','utf8')).version;
-const root=path.resolve('release','DRVO-Agent-Control-'+version);
-const profile=await mkdtemp(path.join(tmpdir(),'drvo-inline-update-'));
-let context;
+const next=version.split('.').map(Number); next[2]++; const nextVersion=next.join('.');
+const built=path.resolve('release','DRVO-Agent-Control-'+version);
+const temp=await mkdtemp(path.join(tmpdir(),'drvo-inline-update-'));
+const root=path.join(temp,'extension'),profile=path.join(temp,'profile');
+let context,server;
+let paired=false, job={state:'idle'}, requests=0, staged=false;
+const token='fixture-token-'.padEnd(40,'x');
+async function diskRecord(target,previous){
+ const m=JSON.parse(await readFile(path.join(root,'manifest.json'),'utf8'));m.version=target;
+ await writeFile(path.join(root,'manifest.json'),JSON.stringify(m));
+ const files={};
+ async function walk(dir,prefix=''){
+  for(const entry of await readdir(dir,{withFileTypes:true})){
+   const rel=prefix+entry.name,p=path.join(dir,entry.name);
+   if(entry.isDirectory())await walk(p,rel+'/');
+   else if(rel!=='deploy.json')files[rel]=createHash('sha256').update(await readFile(p)).digest('hex');
+  }
+ }
+ await walk(root);
+ await writeFile(path.join(root,'deploy.json'),JSON.stringify({version:target,previousVersion:previous,extensionId:'eonbilgoipcmbfneflamndjcbifckpmc',files}));
+}
 try{
- context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:true,args:[`--disable-extensions-except=${root}`,`--load-extension=${root}`,'--host-resolver-rules=MAP * ~NOTFOUND']});
- await context.route(/^https?:\/\//,r=>r.abort());
+ await cp(built,root,{recursive:true}); await diskRecord(version,null);
+ server=createServer(async(req,res)=>{
+  const send=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Access-Control-Allow-Origin':'chrome-extension://eonbilgoipcmbfneflamndjcbifckpmc','Access-Control-Allow-Headers':'Content-Type,X-DRVO-Token','Access-Control-Allow-Methods':'GET,POST,OPTIONS','Access-Control-Allow-Private-Network':'true'});res.end(JSON.stringify(value));};
+  if(req.method==='OPTIONS')return send(204,{});
+  if(!paired||req.headers['x-drvo-token']!==token)return send(403,{error:'fixture-unpaired'});
+  if(req.url==='/updates/extension')return send(200,{latest:'v'+nextVersion,extension:{installed:staged?nextVersion:version,available:nextVersion,update:!staged,rollback:staged}});
+  if(req.url==='/updates/extension/job'&&req.method==='GET')return send(200,job);
+  if(req.url==='/updates/extension/job'&&req.method==='POST'){
+   let body='';for await(const part of req)body+=part;
+   const b=JSON.parse(body);assert.equal(b.command,'install');assert.equal(b.chromeIdle,true);requests++;
+   job={id:b.id,command:b.command,state:'running'};return send(202,job);
+  }
+  if(req.url==='/sync')return send(200,{results:[]});
+  return send(404,{error:'fixture-only'});
+ });
+ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(47321,'127.0.0.1',resolve);});
+ context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:true,args:[`--disable-extensions-except=${root}`,`--load-extension=${root}`,'--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+ await context.route(/^https?:\/\//,r=>new URL(r.request().url()).origin==='http://127.0.0.1:47321'?r.continue():r.abort());
  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
  const id=new URL(worker.url()).host;
  assert.equal(id,'eonbilgoipcmbfneflamndjcbifckpmc');
@@ -20,12 +57,39 @@ try{
  await page.locator('#approved-update-button').click();
  await page.locator('#inline-update-dialog[open]').waitFor();
  assert.equal(context.pages().length,initial,'no external page opened');
+ await page.waitForFunction(()=>document.querySelector('#inline-update-status').textContent.includes('unavailable'));
  assert.equal(await page.locator('#inline-update-install').isDisabled(),true);
  assert.equal(await page.locator('#inline-update-reload').isDisabled(),true);
  await page.locator('#inline-update-close').click();
+ paired=true;
+ await page.evaluate(async token=>{await chrome.storage.local.set({backendToken:token,fixturePreservation:'keep'});},token);
  await page.locator('#inline-update-nav').click();
  await page.locator('#inline-update-dialog[open]').waitFor();
+ await page.waitForFunction(()=>!document.querySelector('#inline-update-install').disabled);
  assert.equal(context.pages().length,initial);
- await page.locator('#inline-update-close').click();
- console.log('PASS packaged in-window Update Center, both entry points and offline-safe actions');
-}finally{await context?.close();await rm(profile,{recursive:true,force:true});}
+ await page.locator('#inline-update-install').click();
+ await page.waitForFunction(()=>document.querySelector('#inline-update-status').textContent.includes('Downloading and verifying'));
+ assert.equal(requests,1);
+ const blocked=await page.evaluate(()=>chrome.runtime.sendMessage({type:'setSettings',patch:{liveEnabled:false}}));
+ assert.equal(blocked.ok,false,'maintenance rejects controller mutation while staging');
+ assert.equal(await page.locator('#inline-update-reload').isDisabled(),true);
+ await diskRecord(nextVersion,version);staged=true;job.state='done';
+ await page.waitForFunction(()=>!document.querySelector('#inline-update-reload').disabled,{},{timeout:30000});
+ assert.equal(requests,1);
+ assert.equal(await page.locator('#inline-update-install').isDisabled(),true);
+ // Explicit restart in the disposable profile. No live Chrome profile is touched.
+ await page.locator('#inline-update-reload').click().catch(()=>{});
+ let verified=false;
+ for(let i=0;i<20;i++){
+  try{
+   for(const sw of context.serviceWorkers()){
+    const v=await sw.evaluate(async()=>({version:chrome.runtime.getManifest().version,stored:(await chrome.storage.local.get('fixturePreservation')).fixturePreservation,health:(await chrome.storage.local.get('deployHealth')).deployHealth})).catch(()=>null);
+    if(v?.version===nextVersion&&v.stored==='keep'&&v.health?.ok===true){verified=true;break;}
+   }
+  }catch{}
+  if(verified)break;
+  await new Promise(r=>setTimeout(r,500));
+ }
+ assert.equal(verified,true,'reloaded fixture version and persisted storage health');
+ console.log('PASS packaged in-window update: offline refusal, fixed job, maintenance hold, verified restart and storage preservation');
+}finally{await context?.close();if(server)await new Promise(r=>server.close(r));await rm(temp,{recursive:true,force:true});}
