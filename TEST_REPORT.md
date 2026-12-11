@@ -502,3 +502,6 @@ The user loaded the extension, enabled live submissions, confirmed and clicked S
 
 ## v0.4.7 candidate — saved conversation recovery
 Added mock unit cases for coalescing, matching, discarded tabs, permission, ambiguity and redirects; extended disposable Chromium E2E closure test to reopen through Show conversation and verify no sends until explicit submission. CI and real operator activation are pending at time of change.
+
+## v0.4.8 candidate — immediate update badge sync
+Manual in-window status checks now synchronize the Agents header immediately and supersede older in-flight background checks. The isolated packaged update fixture asserts the header is updated before installation. No new runtime dependencies, backend version or database changes. This release is also the first real owner-receipt scheduled publisher acceptance candidate; enrollment alone is not proof of automatic publication.
