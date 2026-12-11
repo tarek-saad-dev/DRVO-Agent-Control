@@ -15,3 +15,5 @@ main{min-width:0;padding:clamp(1rem,3vw,2.5rem);max-width:80rem;width:100%;margi
 @media(max-width:480px){.top{flex-wrap:wrap}.top .tag{display:none}.directory li{flex-wrap:wrap}.task-action{width:100%;margin-inline-start:0}.component-list>div{grid-template-columns:1fr;gap:.2rem}.metric,.panel{padding:.85rem}.metric dd{font-size:1.15rem}}
 
 .development-metrics{margin:.9rem 0 0}.development-metrics .metric{background:var(--canvas)}.development-metrics dd{font-size:1.15rem;overflow-wrap:anywhere}.component-list dd .note{display:inline-block;margin:0 .35rem}
+
+.metric-link{display:inline-block;font-size:.75rem;margin-top:.35rem}.resource .button{align-self:flex-start;margin-top:.5rem}.resource .note{font-size:.8rem}.quick-start{border-inline-start:3px solid var(--accent)}

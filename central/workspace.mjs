@@ -54,6 +54,31 @@ function renderCatalog({ selection, available, rows, taskOutcome, actionId }) {
 
 const REPOSITORY = 'https://github.com/tarek-saad-dev/DRVO-Agent-Control';
 const LOCAL = 'http://127.0.0.1:47321/';
+const LOCAL_ROUTES = Object.freeze({
+  projects: 'projects', agents: 'team', tasks: 'tasks', conversations: 'conversations',
+  memory: 'knowledge', approvals: 'execution', plans: 'execution',
+});
+const WORKFLOWS = [
+  ['المكتب الافتراضي', 'Virtual Office', 'office', 'متابعة الفريق وتوزيع العمل.'],
+  ['مركز التنفيذ', 'Execution Center', 'execution', 'التخطيط والمراجعات والموافقات المحلية.'],
+  ['صندوق الرسائل', 'Inbox', 'inbox', 'المراسلات والتنسيق الداخلي.'],
+  ['الاجتماعات', 'Meetings', 'meetings', 'جلسات التنسيق والمتابعة.'],
+  ['الذاكرة', 'Memory Center', 'memory', 'البحث في الذاكرة المحلية.'],
+  ['المعرفة', 'Knowledge', 'knowledge', 'إدارة السجلات والسياق.'],
+  ['الانتباه', 'Attention', 'notifications', 'الإجراءات التي تحتاج مراجعتك.'],
+  ['إعدادات النظام', 'System', 'system', 'الربط وحالة التشغيل.'],
+];
+function renderLocalWorkflows(online, selection) {
+  const route = selection && LOCAL_ROUTES[selection.view];
+  if (route) return '<section class="panel"><h2>العمل الكامل على Windows</h2><p>هذه الصفحة تعرض البيانات المصرح بها فقط. التعديل والتفاصيل والموافقات متاحة في القسم المحلي الأصلي.</p>' +
+    (online ? externalLink(LOCAL + '#/' + route, 'فتح القسم المحلي', 'button primary') : '<p class="note">الجهاز غير متصل؛ القسم المحلي غير متاح الآن.</p>') +
+    '</section>';
+  return '<section class="panel"><div class="panel-heading"><div><h2>مساحة العمل المحلية</h2><p>استخدم الأقسام الأصلية على Windows لإدارة البيانات والتنفيذ. هذه الروابط ليست تنفيذًا عن بُعد.</p></div><span class="tag">Windows</span></div>' +
+    '<div class="resource-grid">' + WORKFLOWS.map(([label, en, target, description]) =>
+      '<div class="resource"><span class="eyebrow" lang="en">' + en + '</span><strong>' + label + '</strong><span>' + description + '</span>' +
+      (online ? externalLink(LOCAL + '#/' + target, 'فتح على Windows') : '<span class="note">يتطلب اتصال الجهاز</span>') + '</div>').join('') +
+    '</div>' + (online ? '<p class="note">الروابط تعمل على جهاز Windows الذي يشغّل DRVO نفسه.</p>' : '<p class="note">يمكنك متابعة التطوير والإصدارات حتى عندما يكون Windows غير متصل.</p>') + '</section>';
+}
 const developmentLinks = [
   ['المستودع', 'GitHub Repository', '', 'الكود الرئيسي للمشروع والفروع والملفات.'],
   ['التغييرات', 'Commits', '/commits/main/', 'سجل التطوير على الفرع الرئيسي.'],
@@ -156,15 +181,19 @@ export function renderWorkspace({ online, lastSeen, health }, catalog = {}) {
   const navLink = (href, label, active) => '<a' + (active ? ' aria-current="page"' : '') + ' href="' + href + '">' + label + '</a>';
   const nav = Object.entries(CATALOG_VIEWS).map(([view, spec]) =>
     navLink(catalogUrl(view), spec.label, section === 'overview' && catalog.selection?.view === view)).join('');
-  const cards = metrics.map(([label, value]) => `<div class="metric"><dt>${label}</dt><dd>${value}</dd></div>`).join('');
+  const cards = metrics.map(([label, value], index) => {
+    const view = ['projects', 'agents', 'tasks'][index];
+    return '<div class="metric"><dt>' + label + '</dt><dd>' + value + '</dd>' +
+      (view ? '<a class="metric-link" href="' + catalogUrl(view) + '">عرض القائمة</a>' : '') + '</div>';
+  }).join('');
   const heading = section === 'development' ? 'مركز التطوير' : section === 'updates' ? 'مركز التحديثات' :
     catalog.selection ? CATALOG_VIEWS[catalog.selection.view].label : 'نظرة عامة';
   const overview = '<dl class="metrics">' + cards + '</dl>' + renderCatalog(catalog) +
-    '<section class="panel"><h2>مساحة العمل المحلية</h2><p>المشاريع والوكلاء والمحادثات والملفات والموافقات الكاملة تظل على Windows. فتح الواجهة المحلية يتطلب استخدام جهاز Windows الذي يشغّل DRVO.</p>' +
-    (online ? externalLink(LOCAL, 'فتح Workspace المحلية', 'button primary') : '<p class="note">الجهاز غير متصل حاليًا.</p>') + '</section>';
+    (!catalog.selection ? '<section class="panel quick-start"><h2>التطوير والتحديثات</h2><p>تابع الكود والإصدارات من أي جهاز، دون تشغيل Windows.</p><div class="directory-actions"><a class="button primary" href="/?section=development">مركز التطوير</a><a class="button" href="/?section=updates">مركز التحديثات</a></div></section>' : '') +
+    renderLocalWorkflows(online, catalog.selection);
   return `<!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DRVO Workspace</title><style>${css}</style></head>
-<body><a class="skip" href="#main">انتقل للمحتوى</a><header class="top"><a href="/" class="brand"><span class="brand-mark" aria-hidden="true">D</span><span>DRVO <small>COMPANY OS</small></span></a><div class="directory-actions"><span class="tag">Hosted Workspace</span><a class="button" href="/">تحديث الحالة</a>${catalog.managerAvailable ? '<a class="button" href="/?view=tasks&amp;operator=1">إدارة المهام</a>' : ''}</div></header>
+<body><a class="skip" href="#main">انتقل للمحتوى</a><header class="top"><a href="/" class="brand"><span class="brand-mark" aria-hidden="true">D</span><span>DRVO <small>COMPANY OS</small></span></a><div class="directory-actions"><span class="tag">Hosted Workspace</span><a class="button" href="${section === 'overview' ? (catalog.selection ? catalogUrl(catalog.selection.view, catalog.selection.page) + (catalog.taskOutcome ? '&amp;action=' + encodeURIComponent(catalog.actionId) : '') : '/') : '/?section=' + section}">تحديث الحالة</a>${catalog.managerAvailable ? '<a class="button" href="/?view=tasks&amp;operator=1">إدارة المهام</a>' : ''}</div></header>
 <div class="shell"><aside class="sidebar"><nav class="sections" aria-label="أقسام Workspace"><span class="nav-caption">مساحة العمل</span>${navLink('/', 'نظرة عامة', section === 'overview' && !catalog.selection)}${nav}<span class="nav-caption">التطوير والنظام</span>${navLink('/?section=development', 'مركز التطوير', section === 'development')}${navLink('/?section=updates', 'مركز التحديثات', section === 'updates')}</nav><div class="sidebar-foot">DRVO TECH · Windows + VPS</div></aside>
 <main id="main"><div class="intro"><div><div class="eyebrow">DRVO WORKSPACE</div><h1>${heading}</h1><p>Windows · آخر اتصال <bdi>${last}</bdi></p></div><span class="state ${online ? 'online' : 'offline'}">${online ? 'الجهاز متصل' : 'الجهاز غير متصل'}</span></div>
 ${section === 'development' ? renderDevelopment(catalog.developmentStatus) : section === 'updates' ? renderUpdates(online, health, catalog) : overview}

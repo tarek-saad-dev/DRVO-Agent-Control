@@ -1,5 +1,10 @@
 # DRVO implementation status
 
+## Hosted Workspace — development-first handoff
+
+- Hosted DRVO shell and navigation, GitHub Development/Updates views, authenticated read-only GitHub metadata with cache, and negotiated Windows component inventory have been implemented. PRs #1 and #2 passed cloud clean-build and were merged. No new production release has been signed or deployed for these changes.
+- This change adds workflow-specific links to the existing local Workspace, shared navigation terminology, and local status/navigation fixes. It does not enable remote writes, modify SQL, or introduce a second management implementation. Live GitHub metadata requires a repository-scoped read-only token on the VPS. The existing signed release workflow remains the activation path.
+
 ## Current handoff — unified updates
 
 - Unified v0.3.8 published from GitHub Actions run 48709316506 and commit dd1d25a205f49f2e08f2edcabb2a72319d5c32db. Windows Backend, Bridge and Workspace activated; operator confirmed Chrome v0.3.8 at the stable path. Schema 6, preserved baseline counts and config hashes, fresh pairing, Workspace rollback and reactivation verified. Extension rollback v0.3.6 retained. Auto discovery enabled; auto install defaults off. VPS activation awaits the operator.

@@ -48,10 +48,12 @@ h2{font-size:17px;margin:22px 0 10px}h3{font-size:15px;margin:0 0 6px}
 .msg.user{border-inline-start:4px solid var(--acc)}.msg.assistant{border-inline-start:4px solid var(--ok)}
 .row{padding:8px 0;border-bottom:1px solid var(--line)}.row:last-child{border:0}
 .stop{border-inline-start:4px solid var(--warn)}
+.nav-group{display:flex;align-items:center;flex-wrap:wrap;gap:.35rem .7rem;border-inline-start:1px solid var(--line);padding-inline-start:.7rem}.nav-label{color:var(--mute);font-size:.72rem;white-space:nowrap}.quick-workflows{display:flex;flex-wrap:wrap;gap:.5rem;margin:0 0 1rem}.quick-workflows a{display:inline-block;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.5rem .8rem;text-decoration:none;color:var(--acc)}.quick-workflows a:hover{border-color:var(--acc)}
+@media(max-width:700px){header .nav-group{flex-wrap:nowrap}.nav-label{display:none}}
 </style>
 </head>
 <body>
-<header><a class="logo" href="#/">DRVO Workspace</a><a class="cloud" href="https://agents.drvotech.com/" rel="noreferrer">لوحة التشغيل</a><nav class="workspace-nav" aria-label="أقسام Workspace"><a href="#/execution">مركز التنفيذ</a><a href="#/projects">المشاريع</a><a href="#/tasks">التاسكات</a><a href="#/team">الفريق</a><a href="#/office">المكتب</a><a href="#/inbox">الرسائل<span id="inb"></span></a><a href="#/meetings">الاجتماعات</a><a href="#/memory">الذاكرة</a><a href="#/conversations">المحادثات</a><a href="#/knowledge">المعرفة</a><a href="#/notifications">الانتباه</a><a href="#/system">النظام</a><a href="#/updates">التحديثات</a><a href="https://agents.drvotech.com/?section=development" rel="noreferrer">التطوير</a><a href="#/import">استيراد</a></nav><input id="q" placeholder="ابحث في ذاكرة كل المشاريع والـ Agents..." autocomplete="off"><span class="mute" id="st"></span><button id="theme" aria-label="theme" title="داكن / فاتح">◐</button></header>
+<header><a class="logo" href="#/">DRVO Workspace</a><a class="cloud" href="https://agents.drvotech.com/" rel="noreferrer">Workspace المستضافة</a><nav class="workspace-nav" aria-label="أقسام Workspace"><span class="nav-group"><span class="nav-label">مساحة العمل</span><a href="#/projects">المشاريع</a><a href="#/team">الوكلاء</a><a href="#/tasks">المهام</a><a href="#/office">المكتب</a><a href="#/execution">مركز التنفيذ</a></span><span class="nav-group"><span class="nav-label">التنسيق والسياق</span><a href="#/inbox">الرسائل<span id="inb"></span></a><a href="#/meetings">الاجتماعات</a><a href="#/memory">الذاكرة</a><a href="#/conversations">المحادثات</a><a href="#/knowledge">المعرفة</a><a href="#/notifications">الانتباه</a></span><span class="nav-group"><span class="nav-label">التطوير والنظام</span><a href="https://agents.drvotech.com/?section=development" rel="noreferrer">التطوير</a><a href="#/updates">التحديثات</a><a href="#/system">النظام</a><a href="#/import">استيراد</a></span></nav><input id="q" placeholder="ابحث في ذاكرة كل المشاريع والـ Agents..." autocomplete="off"><span class="mute" id="st"></span><button id="theme" aria-label="theme" title="داكن / فاتح">◐</button></header>
 <main id="app"></main>
 <script>
 (function(){
@@ -61,7 +63,13 @@ for(var i=2;i<arguments.length;i++){var c=arguments[i];if(c==null)continue;e.app
 function api(p){return fetch(p,{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error(p+' '+r.status);return r.json();});}
 function dt(s){if(!s)return '';try{return new Date(s).toLocaleString('ar-EG',{hour12:false});}catch(e){return String(s);}}
 function clear(){while(app.firstChild)app.removeChild(app.firstChild);}
-function cls(s){return /connected|active|completed|verified|accepted|done/.test(s)?'ok':/review|stopped|unknown|paused/.test(s)?'warn':/fail|error|closed|rejected/.test(s)?'bad':'';}
+function cls(s){
+  s=String(s||'').toLowerCase();
+  if(/^(disconnected|inactive|unverified|blocked|cancelled|failed|failure|error|closed|rejected|not-connected)$/.test(s))return 'bad';
+  if(/^(needs-review|review|stopped|unknown|unknown-outcome|paused|waiting|awaiting-approval|changes-requested)$/.test(s))return 'warn';
+  if(/^(connected|active|completed|verified|accepted|done)$/.test(s))return 'ok';
+  return '';
+}
 function pill(s){return h('span',{class:'pill '+cls(String(s||'')),text:String(s||'-')});}
 function empty(t){return h('p',{class:'mute',text:t});}
 
@@ -191,7 +199,7 @@ function inp(v,type,ph){var e=h('input',{type:type||'text',placeholder:ph||'',st
 function day(v){return v?String(v).slice(0,10):'';}
 function msgBox(){return h('span',{class:'mute'});}
 function run(btn,box,fn,after){btn.disabled=true;box.className='mute';box.textContent='...';fn().then(function(r){box.textContent='تم';btn.disabled=false;if(after)after(r);}).catch(function(e){box.className='bad';box.textContent=e.message;btn.disabled=false;});}
-function nav(hash){location.hash=hash;route();}
+function nav(hash){if(location.hash===hash)route();else location.hash=hash;}
 function sect(title,body){return h('div',{class:'panel',style:'margin:10px 0'},h('h3',{text:title}),body);}
 function tlink(t){return h('a',{href:'#/task/'+encodeURIComponent(t.taskId),text:t.title});}
 function prog(t){return t.progress==null?'':' · '+t.progress+'%';}
@@ -201,7 +209,10 @@ function dashboardView(){
   Promise.all([api('/dashboard'),api('/reports/company?days=7')]).then(function(r){clear();var d=r[0],c=d.counts;
     var lab=[['projects','مشاريع'],['activeProjects','مشاريع نشطة'],['agents','Agents'],['connected','متصلون'],['working','يعملون الآن'],['tasksInProgress','قيد التنفيذ'],['tasksCompleted','مكتملة'],['tasksOverdue','متأخرة'],['conversations','محادثات'],['messages','رسائل']];
     var cards=h('div',{class:'cards'});lab.forEach(function(l){cards.appendChild(h('div',{class:'card'},h('div',{class:'num '+(l[0]==='tasksOverdue'&&c[l[0]]?'bad':''),text:String(c[l[0]])}),h('div',{class:'lbl',text:l[1]})));});
-    app.appendChild(h('h2',{text:'لوحة الإدارة'}));app.appendChild(cards);
+    app.appendChild(h('h2',{text:'لوحة الإدارة'}));
+    var quick=h('nav',{class:'quick-workflows','aria-label':'إجراءات سريعة'});
+    [['#/projects','المشاريع'],['#/team','الوكلاء'],['#/tasks','المهام'],['#/execution','الموافقات والتنفيذ'],['https://agents.drvotech.com/?section=development','مركز التطوير'],['#/updates','مركز التحديثات']].forEach(function(item){quick.appendChild(h('a',{href:item[0],text:item[1],rel:'noreferrer'}));});
+    app.appendChild(quick);app.appendChild(cards);
     var box=h('div',{class:'panel stop'},h('h3',{text:'يحتاج انتباهك ('+d.attention.length+')'}));
     if(!d.attention.length)box.appendChild(empty('لا شيء يحتاج تدخلًا الآن.'));
     d.attention.forEach(function(a){var href=a.kind==='task'?'#/task/'+encodeURIComponent(a.id):a.kind==='agent'?'#/agent/'+a.id:a.projectId?'#/project/'+encodeURIComponent(a.projectId):'#/';box.appendChild(h('div',{class:'row'},h('a',{href:href,text:a.text}),' ',pill(a.reason)));});
@@ -801,7 +812,12 @@ var t=null;qi.addEventListener('input',function(){clearTimeout(t);t=setTimeout(f
 function applyTheme(v){if(v)document.documentElement.setAttribute('data-theme',v);}
 try{applyTheme(localStorage.getItem('drvo-theme'));}catch(e){}
 document.getElementById('theme').addEventListener('click',function(){var cur=document.documentElement.getAttribute('data-theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');var nx=cur==='dark'?'light':'dark';applyTheme(nx);try{localStorage.setItem('drvo-theme',nx);}catch(e){}});
-function cur(){var hs=location.hash||'#/';document.querySelectorAll('header a').forEach(function(a){a.classList.toggle('cur',a.getAttribute('href')===hs.split('?')[0]||(a.getAttribute('href')!=='#/'&&hs.indexOf(a.getAttribute('href'))===0));});}
+function activeWorkspaceRoute(hash){
+  var p=(hash||'#/').split('?')[0], match=/^#\/(project|task|agent|meeting|conv)\/[^/]+$/.exec(p);
+  var parents={project:'#/projects',task:'#/tasks',agent:'#/team',meeting:'#/meetings',conv:'#/conversations'};
+  return match?parents[match[1]]:p;
+}
+function cur(){var current=activeWorkspaceRoute(location.hash);document.querySelectorAll('header a').forEach(function(a){var active=a.getAttribute('href')===current;a.classList.toggle('cur',active);if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});}
 function badge(){api('/messages?owner=1&status=open').then(function(r){var e=document.getElementById('inb');e.textContent='';if(r.messages.length)e.appendChild(h('span',{class:'badge',text:String(r.messages.length)}));}).catch(function(){});}
 window.addEventListener('hashchange',function(){cur();badge();});cur();badge();
 window.addEventListener('hashchange',route);route();
