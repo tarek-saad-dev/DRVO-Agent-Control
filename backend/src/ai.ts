@@ -4,7 +4,7 @@
 // AI output is only ever a PROPOSAL: plans need approval, reviews need acceptance, extracted knowledge is stored as "assumed".
 import { Pool, Tx, inTx, q, T, cut } from './db';
 import { Bad, upsertMilestone, upsertKnowledge } from './manage';
-import { saveTaskInTx, taskDetail, reviewTask, setStatus } from './tasks';
+import { saveTaskInTx, taskDetail, reviewTaskInTx, setStatusInTx } from './tasks';
 import { notify } from './collab';
 
 export const MAX_SENT = 24000;
@@ -320,30 +320,45 @@ export async function analysesList(pool: Pool, f: { projectId?: string | null; t
   return r.map((x: any) => ({ ...x, analysisId: Number(x.analysisId), result: JSON.parse(x.resultJson), resultJson: undefined }));
 }
 
-async function analysisGet(pool: Pool | Tx, id: number) {
+async function analysisGet(pool: Pool | Tx, id: number, lock = false) {
   if (!Number.isSafeInteger(id) || id < 1) throw new Bad('analysis-not-found');
-  const rows = await q(pool, `SELECT AnalysisId AS analysisId, Kind AS kind, ProjectId AS projectId, TaskId AS taskId, Status AS status, ResultJson AS resultJson, SourceRef AS sourceRef FROM ai.Analyses WHERE AnalysisId = @i`, { i: [T.big(), id] });
+  const rows = await q(pool, `SELECT AnalysisId AS analysisId, Kind AS kind, ProjectId AS projectId, TaskId AS taskId, Status AS status, ResultJson AS resultJson, SourceRef AS sourceRef, AgentId AS agentId, CreatedAt AS createdAt FROM ai.Analyses ${lock ? 'WITH (UPDLOCK, ROWLOCK)' : ''} WHERE AnalysisId = @i`, { i: [T.big(), id] });
   return rows.length ? { ...rows[0], result: JSON.parse(rows[0].resultJson) } : null;
 }
 
 /** Human decision on a proposal. Accepting a review applies it through the normal gated task functions. */
 export async function analysisDecide(pool: Pool, b: any) {
-  const a = await analysisGet(pool, Number(b.analysisId));
-  if (!a) throw new Bad('analysis-not-found');
-  if (a.status !== 'proposed') throw new Bad('analysis-already-decided');
-  if (b.accept) {
-    if (a.kind === 'review') {
-      const t: any = await taskDetail(pool, a.taskId);
-      const r = a.result;
-      if (r.verdict === 'escalate') await notify(pool, { projectId: a.projectId, to: null, taskId: a.taskId, kind: 'question', body: `المشرف الذكي يصعّد: ${r.reasons.join(' | ') || r.nextAction}`, auto: true });
-      else if (t.task.status === 'needs-review') await reviewTask(pool, { taskId: a.taskId, decision: r.verdict === 'approve' ? 'approved' : 'changes-requested', notes: [...r.reasons, r.nextAction].filter(Boolean).join(' — ').slice(0, 1500) });
-      else if (r.verdict === 'changes' && t.task.agentId) await notify(pool, { projectId: a.projectId, to: t.task.agentId, taskId: a.taskId, kind: 'review', body: `طلب تعديلات من المشرف: ${[...r.reasons, r.nextAction].filter(Boolean).join(' — ')}`, auto: true });
-    } else if (a.kind === 'extract') {
-      for (const k of a.result.items || []) await upsertKnowledge(pool, { projectId: a.projectId, kind: k.kind, title: k.title, body: k.body, certainty: 'assumed', source: a.sourceRef || 'ai-extract' });
+  if (typeof b.accept !== 'boolean') throw new Bad('invalid-decision');
+  return inTx(pool, async (tx) => {
+    const a = await analysisGet(tx, Number(b.analysisId), true);
+    if (!a) throw new Bad('analysis-not-found');
+    if (a.status !== 'proposed') throw new Bad('analysis-already-decided');
+    if (b.accept) {
+      if (a.kind === 'review') {
+        const rows = await q(tx, "SELECT ProjectId, Status, AssignedAgentId FROM work.Tasks WITH (UPDLOCK, ROWLOCK) WHERE TaskId = @t AND Origin = N'ui'", { t: [T.str(150), a.taskId] });
+        const task = rows[0];
+        if (!task || String(task.ProjectId).toLowerCase() !== String(a.projectId).toLowerCase()) throw new Bad('review-task-outside-project');
+        if (task.Status !== 'needs-review') throw new Bad('task-not-awaiting-review');
+        const later = await q(tx, 'SELECT TOP 1 ReviewId FROM work.TaskReviews WHERE TaskId = @t AND CreatedAt >= @at', { t: [T.str(150), a.taskId], at: [T.time(), a.createdAt] });
+        if (later.length) throw new Bad('review-proposal-stale');
+        const r = a.result;
+        if (!['approve','changes','escalate'].includes(r.verdict)) throw new Bad('invalid-decision');
+        const notes = [...(Array.isArray(r.reasons) ? r.reasons : []), r.nextAction].filter(Boolean).join(' — ').slice(0, 1500);
+        if (r.verdict === 'escalate') {
+          await notify(tx, { projectId: a.projectId, to: null, taskId: a.taskId, kind: 'question', body: 'المشرف يصعّد: ' + notes, auto: true });
+        } else {
+          await reviewTaskInTx(tx, { taskId: a.taskId, reviewerId: a.agentId || null, decision: r.verdict === 'approve' ? 'approved' : 'changes-requested', notes });
+        }
+      } else if (a.kind === 'extract') {
+        for (const k of a.result.items || []) {
+          const confirmed = await q(tx, "SELECT TOP 1 KnowledgeId FROM memory.KnowledgeRecords WITH (UPDLOCK, HOLDLOCK) WHERE ProjectId = @p AND AgentId IS NULL AND Kind = @k AND Title = @t AND Certainty = N'confirmed'", { p: [T.str(100), a.projectId], k: [T.str(20), k.kind], t: [T.str(300), cut(String(k.title).trim(), 300)] });
+          if (!confirmed.length) await upsertKnowledge(tx, { projectId: a.projectId, kind: k.kind, title: k.title, body: k.body, certainty: 'assumed', source: a.sourceRef || 'ai-extract' });
+        }
+      }
     }
-  }
-  await q(pool, `UPDATE ai.Analyses SET Status = @s, DecidedAt = SYSUTCDATETIME() WHERE AnalysisId = @i`, { i: [T.big(), b.analysisId], s: [T.str(20), b.accept ? 'accepted' : 'dismissed'] });
-  return { ok: true };
+    await q(tx, 'UPDATE ai.Analyses SET Status = @s, DecidedAt = SYSUTCDATETIME() WHERE AnalysisId = @i', { i: [T.big(), b.analysisId], s: [T.str(20), b.accept ? 'accepted' : 'dismissed'] });
+    return { ok: true };
+  });
 }
 
 // ---------------- advice (next action / plan updates) ----------------
@@ -443,13 +458,27 @@ export async function ingestReply(pool: Pool, b: any) {
 export async function recordResult(pool: Pool, b: any) {
   const summary = String(b.summary || '').trim();
   if (!summary) throw new Bad('result-summary-required');
-  const r = await q(pool, `SELECT TOP 1 RequestId, TaskId, Status FROM work.ExecutionRequests WHERE (@r IS NOT NULL AND RequestId = @r) OR (@r IS NULL AND TaskId = @t AND Status IN (N'sent', N'result-recorded')) ORDER BY RequestId DESC`, { r: [T.big(), b.requestId || null], t: [T.str(150), b.taskId || null] });
-  if (!r.length) throw new Bad('no-sent-execution-for-this-task');
-  if (r[0].Status === 'prepared' || r[0].Status === 'cancelled') throw new Bad('request-not-sent');
-  await q(pool, `UPDATE work.ExecutionRequests SET ResultSummary = @s, ResultAt = SYSUTCDATETIME(), Status = N'result-recorded' WHERE RequestId = @r`, { r: [T.big(), r[0].RequestId], s: [T.text(), summary] });
-  await q(pool, `INSERT work.TaskEvents (TaskId, Kind, Message) VALUES (@t, N'result', @m)`, { t: [T.str(150), r[0].TaskId], m: [T.str(1000), `${b.confirmed ? 'verified' : 'agent-reported'}: ${cut(summary, 300)}`] });
-  if (b.toReview) { try { await setStatus(pool, { taskId: r[0].TaskId, status: 'needs-review', note: 'result recorded' }); } catch { /* stays as is */ } }
-  return { ok: true, taskId: r[0].TaskId };
+  if (!b.taskId && !b.requestId) throw new Bad('no-sent-execution-for-this-task');
+  return inTx(pool, async (tx) => {
+    const params: Record<string, [any, any]> = { r: [T.big(), b.requestId || null], t: [T.str(150), b.taskId || null] };
+    const selected = await q(tx, "SELECT TOP 1 RequestId, TaskId FROM work.ExecutionRequests WHERE TaskId IS NOT NULL AND (@r IS NULL OR RequestId = @r) AND (@t IS NULL OR TaskId = @t) AND Status IN (N'sent', N'result-recorded') ORDER BY RequestId DESC", params);
+    if (!selected.length) throw new Bad('no-sent-execution-for-this-task');
+    const taskId = selected[0].TaskId;
+    const task = await q(tx, "SELECT TaskId FROM work.Tasks WITH (UPDLOCK, ROWLOCK) WHERE TaskId = @t AND Origin = N'ui'", { t: [T.str(150), taskId] });
+    if (!task.length) throw new Bad('task-not-found');
+    const key: Record<string, [any, any]> = { r: [T.big(), selected[0].RequestId], t: [T.str(150), taskId] };
+    const rows = await q(tx, 'SELECT Status, ResultSummary FROM work.ExecutionRequests WITH (UPDLOCK, ROWLOCK) WHERE RequestId = @r AND TaskId = @t', key);
+    const req = rows[0];
+    if (!req || !['sent','result-recorded'].includes(req.Status)) throw new Bad('request-not-sent');
+    if (req.Status === 'result-recorded') {
+      if (req.ResultSummary !== summary) throw new Bad('result-already-recorded');
+      return { ok: true, taskId, unchanged: true };
+    }
+    await q(tx, "UPDATE work.ExecutionRequests SET ResultSummary = @s, ResultAt = SYSUTCDATETIME(), Status = N'result-recorded' WHERE RequestId = @r AND TaskId = @t", { ...key, s: [T.text(), summary] });
+    await q(tx, "INSERT work.TaskEvents (TaskId, Kind, Message) VALUES (@t, N'result', @m)", { t: [T.str(150), taskId], m: [T.str(1000), 'agent-reported: ' + cut(summary, 300)] });
+    if (b.toReview === true) await setStatusInTx(tx, { taskId, status: 'needs-review', note: 'result recorded' });
+    return { ok: true, taskId };
+  });
 }
 
 export async function trail(pool: Pool, taskId: string) {

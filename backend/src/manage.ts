@@ -168,7 +168,7 @@ export async function upsertIssue(pool: Pool, b: any) {
   return { ok: true };
 }
 
-export async function upsertKnowledge(pool: Pool, b: any) {
+export async function upsertKnowledge(pool: Pool | Tx, b: any) {
   const kind = ['rule', 'fact', 'solution', 'lesson'].includes(b.kind) ? b.kind : 'fact';
   const title = String(b.title || '').trim(), body = String(b.body || '').trim();
   if (!title || !body) throw new Bad('title-and-body-required');

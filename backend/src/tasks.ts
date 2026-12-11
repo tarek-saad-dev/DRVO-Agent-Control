@@ -135,10 +135,13 @@ export async function setDependency(pool: Pool, b: any) {
 }
 
 export async function setStatus(pool: Pool, b: any) {
+  return inTx(pool, (tx) => setStatusInTx(tx, b));
+}
+
+export async function setStatusInTx(tx: Tx, b: any) {
   const to = String(b.status || '');
   if (!TASK_STATUSES.includes(to)) throw new Bad('invalid-status');
   if (to === 'approved') throw new Bad('use-review-to-approve');
-  return inTx(pool, async (tx) => {
     const r = await q(tx, 'SELECT ProjectId, Status, AssignedAgentId, StartedAt FROM work.Tasks WITH (UPDLOCK, ROWLOCK) WHERE TaskId = @t AND Origin = N\'ui\'', { t: [T.str(150), b.taskId] });
     if (!r.length) throw new Bad('task-not-found');
     const from = r[0].Status as string;
@@ -164,7 +167,6 @@ export async function setStatus(pool: Pool, b: any) {
       await notify(tx, { projectId: r[0].ProjectId, from: r[0].AssignedAgentId, to: await reviewerFor(tx, b.taskId), taskId: b.taskId, kind: 'review', body: `تاسك جاهزة للمراجعة: ${ti[0]?.Title}`, auto: true });
     }
     return { ok: true, from, to };
-  });
 }
 
 /** A task is done only with evidence: every acceptance criterion verified, or a confirmed (verified) link such as a commit or test result. */
@@ -209,12 +211,15 @@ export async function addLink(pool: Pool, b: any) {
 }
 
 export async function reviewTask(pool: Pool, b: any) {
+  return inTx(pool, (tx) => reviewTaskInTx(tx, b));
+}
+
+export async function reviewTaskInTx(tx: Tx, b: any) {
   if (!['approved', 'changes-requested'].includes(b.decision)) throw new Bad('invalid-decision');
-  return inTx(pool, async (tx) => {
     const r = await q(tx, 'SELECT Status, AssignedAgentId, ProjectId, Title FROM work.Tasks WITH (UPDLOCK, ROWLOCK) WHERE TaskId = @t', { t: [T.str(150), b.taskId] });
     if (!r.length) throw new Bad('task-not-found');
     if (r[0].Status !== 'needs-review') throw new Bad('task-not-awaiting-review');
-    if (b.reviewerId && b.reviewerId === r[0].AssignedAgentId) throw new Bad('reviewer-not-independent');
+    if (b.reviewerId && String(b.reviewerId).toLowerCase() === String(r[0].AssignedAgentId || '').toLowerCase()) throw new Bad('reviewer-not-independent');
     await checkReviewer(tx, b.reviewerId || null, r[0].ProjectId);
     if (b.decision === 'approved') await requireEvidence(tx, b.taskId);
     await q(tx, 'INSERT work.TaskReviews (TaskId, ReviewerId, Decision, Notes) VALUES (@t, @r, @d, @n)', { t: [T.str(150), b.taskId], r: [T.id(), b.reviewerId || null], d: [T.str(20), b.decision], n: [T.text(), b.notes ?? null] });
@@ -222,7 +227,6 @@ export async function reviewTask(pool: Pool, b: any) {
     await logTask(tx, b.taskId, 'review', b.notes || null, 'needs-review', b.decision, b.reviewerId || null);
     if (r[0].AssignedAgentId) await notify(tx, { projectId: r[0].ProjectId, from: b.reviewerId || null, to: r[0].AssignedAgentId, taskId: b.taskId, kind: 'review', body: `نتيجة مراجعة "${r[0].Title}": ${b.decision === 'approved' ? 'معتمدة' : 'مطلوب تعديلات'}${b.notes ? ` — ${b.notes}` : ''}`, auto: true });
     return { ok: true };
-  });
 }
 
 // ---------------- context package + execution requests ----------------

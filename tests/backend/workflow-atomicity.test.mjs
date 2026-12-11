@@ -58,3 +58,58 @@ test('manual reply and queue closure are atomic',async()=>{
   assert.equal(failed.state.plans[0].status,'awaiting-reply');
   assert.equal(failed.state.requests[0].status,'prepared');
 });
+
+function resultFixture({failReview=false,failDecision=false,status='needs-review',later=false}={}){
+  const state={request:{Status:'sent',ResultSummary:null},events:[],taskStatus:status,analysisStatus:'proposed',reviews:[]};
+  const scalar=()=>null;
+  const db={T:{str:scalar,big:scalar,text:scalar,time:scalar},cut:(x,n)=>String(x).slice(0,n),
+    async inTx(pool,fn){assert.equal(pool,state);const tx=structuredClone(state);const out=await fn(tx);Object.assign(state,tx);return out;},
+    async q(tx,sql,args){assert.notEqual(tx,state);
+      if(sql.includes('SELECT TOP 1 RequestId, TaskId'))return args.t[1]&&args.t[1]!=='t'?[]:[{RequestId:1,TaskId:'t'}];
+      if(sql.includes('SELECT TaskId FROM work.Tasks'))return [{TaskId:'t'}];
+      if(sql.includes('SELECT Status, ResultSummary'))return [tx.request];
+      if(sql.includes('UPDATE work.ExecutionRequests SET ResultSummary')){tx.request={Status:'result-recorded',ResultSummary:args.s[1]};return [];}
+      if(sql.includes('INSERT work.TaskEvents')){tx.events.push(args.m[1]);return [];}
+      if(sql.includes('FROM ai.Analyses'))return [{analysisId:1,kind:'review',projectId:'p',taskId:'t',status:tx.analysisStatus,agentId:'s',createdAt:new Date(0),resultJson:JSON.stringify({verdict:'approve',reasons:['evidence'],nextAction:''})}];
+      if(sql.includes('SELECT ProjectId, Status, AssignedAgentId'))return [{ProjectId:'p',Status:tx.taskStatus,AssignedAgentId:'a'}];
+      if(sql.includes('SELECT TOP 1 ReviewId'))return later?[{ReviewId:2}]:[];
+      if(sql.includes('UPDATE ai.Analyses SET Status')){if(failDecision)throw Error('decision-write-failed');tx.analysisStatus=args.s[1];return [];}
+      throw Error('Unexpected SQL: '+sql);
+    }
+  };
+  const modules={'./db':db,'./manage':{Bad:Error},'./tasks':{
+    async setStatusInTx(tx,b){assert.notEqual(tx,state);if(failReview)throw Error('transition-failed');tx.taskStatus=b.status;},
+    async reviewTaskInTx(tx,b){assert.notEqual(tx,state);assert.equal(b.reviewerId,'s');tx.reviews.push(b.decision);tx.taskStatus=b.decision;}
+  },'./collab':{}};
+  const exports={};
+  runInNewContext(readFileSync(new URL('../../backend/dist/ai.js',import.meta.url),'utf8'),{exports,require(name){assert.ok(modules[name],name);return modules[name];}});
+  return {state,record:(extra={})=>exports.recordResult(state,{requestId:1,taskId:'t',summary:'result',toReview:true,...extra}),decide:()=>exports.analysisDecide(state,{analysisId:1,accept:true})};
+}
+test('result, event and review transition commit together; retries do not overwrite results',async()=>{
+  const f=resultFixture();
+  await f.record();
+  assert.equal(f.state.taskStatus,'needs-review');
+  assert.equal(f.state.events.length,1);
+  assert.equal((await f.record()).unchanged,true);
+  await assert.rejects(f.record({summary:'other'}),/result-already-recorded/);
+  await assert.rejects(f.record({taskId:'wrong'}),/no-sent-execution/);
+  assert.equal(f.state.events.length,1);
+  const bad=resultFixture({failReview:true});
+  await assert.rejects(bad.record(),/transition-failed/);
+  assert.equal(bad.state.request.Status,'sent');
+  assert.equal(bad.state.events.length,0);
+});
+test('review decision and task update commit together; stale and duplicate approvals fail',async()=>{
+  const f=resultFixture();
+  await f.decide();
+  assert.equal(f.state.analysisStatus,'accepted');
+  assert.deepEqual(f.state.reviews,['approved']);
+  await assert.rejects(f.decide(),/analysis-already-decided/);
+  const bad=resultFixture({failDecision:true});
+  await assert.rejects(bad.decide(),/decision-write-failed/);
+  assert.equal(bad.state.analysisStatus,'proposed');
+  assert.equal(bad.state.taskStatus,'needs-review');
+  assert.deepEqual(bad.state.reviews,[]);
+  await assert.rejects(resultFixture({later:true}).decide(),/review-proposal-stale/);
+  await assert.rejects(resultFixture({status:'completed'}).decide(),/task-not-awaiting-review/);
+});
