@@ -69,5 +69,7 @@ jobs:
         run: |
           $tokens = $null
           $errors = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'tools/Enroll-OwnerReleasePublisher.ps1'), [ref]$tokens, [ref]$errors)
-          if ($errors.Count) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }
+          foreach ($name in @('Enroll-OwnerReleasePublisher.ps1','Run-OwnerReleasePublisher.ps1')) {
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "tools/$name"), [ref]$tokens, [ref]$errors)
+            if ($errors.Count) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }
+          }

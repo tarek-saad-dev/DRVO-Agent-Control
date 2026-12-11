@@ -38,8 +38,11 @@ try {
   # Existing local GitHub CLI authentication is reused. No passwords, raw key contents or admin rights.
   $paths = @($entry, $Key, $status)
   if ($paths.Where({ $_.Contains('"') }).Count) { throw 'Invalid path.' }
-  $args = '"' + $entry + '" publish "' + [IO.Path]::GetFullPath($Key) + '" "' + $status + '"'
-  $action = New-ScheduledTaskAction -Execute $node -Argument $args -WorkingDirectory $signer
+  $runner = Join-Path $signer 'tools\Run-OwnerReleasePublisher.ps1'
+  $paths = @($runner, $signer, $node, $gh, $git, $Key, $status)
+  if ($paths.Where({ $_.Contains('"') }).Count) { throw 'Invalid path.' }
+  $args = '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "' + $runner + '" -Revision ' + $Revision + ' -Node "' + $node + '" -Gh "' + $gh + '" -Git "' + $git + '" -Key "' + [IO.Path]::GetFullPath($Key) + '" -Status "' + $status + '"'
+  $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Argument $args -WorkingDirectory $signer
   $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 2)
   $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 45) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
   $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
