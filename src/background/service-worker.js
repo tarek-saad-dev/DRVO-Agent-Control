@@ -17,6 +17,7 @@ import { CHANNEL } from '../build-info.js';
 import { patchSettings, getSettings, getProfileInstanceId } from '../lib/store.js';
 import { log, clearLog, setLogSink, addLogSink } from '../lib/logger.js';
 import { resolveBinding, connectionFromCode } from '../lib/binding.js';
+import { createConversationRecovery } from '../lib/conversation-recovery.js';
 import { History, ChromeHistoryBackend, classifyRecord } from '../lib/history.js';
 import * as engine from '../lib/engine.js';
 import { startSync, recordEngineEvent, fetchContext, recordLog, fetchQueue, fetchHub, reportExecutionSent } from '../lib/sync.js';
@@ -200,7 +201,9 @@ chrome.tabs.onUpdated.addListener(async (tabId, info) => {
   if (!info.url) {
     if (info.status === 'complete') {
       for (const a of await getAgents()) {
-        if (a.tabId === tabId && a.connection === 'connected') await readinessMonitor.attach(a);
+        if (a.tabId !== tabId) continue;
+        if (a.connection === 'tab-loading') await finishRecoveredTab(a);
+        else if (a.connection === 'connected') await readinessMonitor.attach(a);
       }
     }
     return;
@@ -610,6 +613,38 @@ const orchHandlers = {
   },
 };
 
+// Operator-only recovery. The existing command policy and Auto Continue engine remain unchanged.
+const recoverConversation = createConversationRecovery(chromeAdapter);
+async function restoreAgentTab(agentId) {
+  const a = await getAgent(agentId);
+  if (!a) throw Error('agent-not-found');
+  if (engine.isBusy(agentId)) throw Error('agent-busy');
+  const result = await recoverConversation(a, async b => {
+    const updated = await updateAgent(agentId, current => {
+      if (current.conversationId !== a.conversationId || current.targetId !== a.targetId) throw Error('binding-changed');
+      return { tabId: b.tabId, connection: b.connection, conversationUrl: b.conversationUrl };
+    });
+    if (!updated) throw Error('agent-not-found');
+    syncAvailability(updated);
+    await syncReadiness(updated);
+    await log('binding.restored', b.opened ? 'Saved conversation reopened' : 'Saved conversation focused', { agentId });
+  });
+  // The completion event can occur during the registry write. Recheck once, without polling.
+  const latest = await getAgent(agentId);
+  if (latest?.tabId === result.tabId && latest.connection === 'tab-loading') await finishRecoveredTab(latest);
+  return { ...result, connection: (await getAgent(agentId))?.connection || 'unknown' };
+}
+async function finishRecoveredTab(a) {
+  const b = await resolveBinding(a, chromeAdapter);
+  if (!b.ok || b.tab.id !== a.tabId || b.tab.status !== 'complete' || b.tab.frozen ||
+      (b.tab.pendingUrl && !sameConversation(b.tab.pendingUrl, a.conversationUrl))) return;
+  const updated = await updateAgent(a.id, current => {
+    if (current.tabId !== a.tabId || current.conversationId !== a.conversationId || current.connection !== 'tab-loading') return {};
+    return { connection: 'connected', conversationUrl: b.canonicalUrl };
+  });
+  if (updated) { syncAvailability(updated); await syncReadiness(updated); }
+}
+
 // ---------- messages from the side panel ----------
 const handlers = {
   async addAgent({ tabId, name, project, environment, projectId = null, role = null }) {
@@ -662,12 +697,7 @@ const handlers = {
     await readinessMonitor.sync();
   },
   async focusAgentTab({ agentId }) {
-    const a = (await getAgents()).find((x) => x.id === agentId);
-    if (!a) throw new Error('agent-not-found');
-    const b = await resolveBinding(a, chromeAdapter);
-    if (!b.ok) { await updateAgent(a.id, { connection: connectionFromCode(b.code) }); throw new Error(b.code); }
-    if (b.tab.id !== a.tabId) await updateAgent(a.id, { tabId: b.tab.id, connection: 'connected' });
-    await chromeAdapter.focusTab(b.tab.id);
+    return restoreAgentTab(agentId);
   },
   async executionQueue({ agentId }) { return (await fetchQueue(agentId)) || []; },
   async agentHub({ agentId }) { return await fetchHub(agentId); },
@@ -734,7 +764,22 @@ const handlers = {
     if (!(await getAgent(agentId))) throw new Error('agent-not-found');
     return autoContinue.setConfig(agentId, patch || {});
   },
-  async acStart({ agentId }) { return autoContinue.start(agentId); },
+  async acStart({ agentId }) {
+    const a = await getAgent(agentId);
+    if (!a) throw Error('agent-not-found');
+    if (a.review) throw Error('needs-review');
+    const { config, runs } = await autoContinue.snapshot();
+    if (!config[agentId]?.enabled) throw Error('autocontinue-disabled');
+    if (['running','paused'].includes(runs[agentId]?.status)) throw Error('autocontinue-already-running');
+    const b = await resolveBinding(a, chromeAdapter);
+    if (a.connection !== 'connected' || !b.ok || b.tab.id !== a.tabId || b.tab.frozen ||
+        (b.tab.pendingUrl && !sameConversation(b.tab.pendingUrl, a.conversationUrl))) {
+      // Navigation is not a send authorization. After recovery the operator starts the run
+      // explicitly; this avoids delayed sends after redirects, sign-in or a stopped action.
+      return { recovered: true, ...(await restoreAgentTab(agentId)) };
+    }
+    return autoContinue.start(agentId);
+  },
   async acPause({ agentId }) { return autoContinue.pause(agentId); },
   async acResume({ agentId }) { return autoContinue.resume(agentId); },
   async acStop({ agentId }) {

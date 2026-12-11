@@ -216,7 +216,16 @@ async function main() {
     await panel.waitForFunction(() => [...document.querySelectorAll('[data-testid=agent]')].some((e) => e.textContent.includes('Beta') && e.textContent.includes('Tab closed')));
     const r = await msg('send', { agentId: B.id, command: CMD });
     assert(r.data.code === 'tab-closed', JSON.stringify(r.data));
-    const beta2 = await openMock('beta');
+    const opened = context.waitForEvent('page');
+    const recovery = await msg('focusAgentTab', { agentId: B.id });
+    assert(recovery.ok && recovery.data.opened, JSON.stringify(recovery));
+    const beta2 = await opened;
+    await beta2.waitForURL(M('beta'));
+    await beta2.waitForSelector('.composer .ProseMirror');
+    await panel.waitForFunction(id => chrome.storage.local.get('agents').then(({agents}) => agents.find(a=>a.id===id)?.connection==='connected'), B.id);
+    const again = await msg('focusAgentTab', { agentId: B.id });
+    assert(again.ok && !again.data.opened && again.data.tabId===recovery.data.tabId, 'existing tab reused');
+    assert((await mockState(beta2)).submitted.length===0, 'opening never sends');
     const r2 = await msg('send', { agentId: B.id, command: CMD });
     const newTab = (await agentByName('Beta')).tabId;
     const s = await mockState(beta2);

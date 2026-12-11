@@ -124,7 +124,7 @@ function renderAgentItems(list) {
       autoContinueBox(a),
       el('div', { class: 'row', style: 'margin:0' },
         el('button', { class: 'ghost', 'data-testid': 'select', disabled: isSel, onclick: () => call('selectAgent', { agentId: a.id }).catch(showErr) }, isSel ? 'Selected' : 'Select'),
-        el('button', { class: 'ghost', 'data-testid': 'show-conversation', title: 'Focus the bound tab. If the conversation is open in another tab, the agent rebinds to it.', onclick: () => call('focusAgentTab', { agentId: a.id }).catch(showErr) }, 'Show conversation'),
+        el('button', { class: 'ghost', 'data-testid': 'show-conversation', title: 'Open or focus the saved conversation. No message is sent.', onclick: () => call('focusAgentTab', { agentId: a.id }).catch(showErr) }, 'Show conversation'),
         el('button', { class: 'ghost', 'data-testid': 'edit-agent-group', onclick: () => editAgentGroup(a.id) }, 'Edit'),
         el('button', { class: 'ghost', 'data-testid': 'remove', onclick: () => removeAgent(a) }, 'Remove'))));
     }
@@ -136,7 +136,7 @@ function blockReason(a) {
   if (a.review) return 'Resolve the review warning before any new command.';
   if (a.connection !== 'connected') {
     const [l] = CONN[a.connection] || CONN.unknown;
-    return `Not connected (${l}). Open the conversation in a tab, then press Refresh Status — the agent rebinds automatically.`;
+    return `Not connected (${l}). Press Show conversation to reopen or reconnect the saved tab.`;
   }
   const run = state.ac.runs[a.id];
   if (run && !['running', 'paused'].includes(run.status) && run.stopReason && !['operator', 'disabled', 'cycle-limit'].includes(run.stopReason)) {
@@ -179,7 +179,7 @@ function autoContinueBox(a) {
   const [rl] = READINESS[readiness.get(a.id)] || READINESS.UNKNOWN;
   const awaiting = run?.status === 'running' && run.phase === 'awaiting-approval';
   const startWhy = a.review ? 'Resolve the review warning first'
-    : a.connection !== 'connected' ? 'The conversation is not connected — open it and press Refresh Status'
+    : a.connection !== 'connected' ? 'Open the saved conversation first; press Start again after it reconnects'
     : active ? 'Already running or paused'
     : `Start this agent's run (max ${cfg.maxCycles} cycles)`;
   return el('div', { class: `ac${awaiting ? ' awaiting' : ''}`, 'data-testid': 'ac' },
@@ -200,7 +200,7 @@ function autoContinueBox(a) {
       el('div', { class: 'small' }, 'Load it, tick Confirm and press Send to approve this one send.'),
       el('div', { class: 'row' }, el('button', { class: 'primary', 'data-testid': 'ac-load', onclick: () => loadContinuation(a.id) }, 'Load prompt'))) : null,
     el('div', { class: 'row', style: 'margin:0' },
-      el('button', { class: 'primary', 'data-testid': 'ac-start', disabled: active || a.connection !== 'connected' || !!a.review, title: startWhy, onclick: () => call('acStart', { agentId: a.id }).catch(showErr) }, 'Start'),
+      el('button', { class: 'primary', 'data-testid': 'ac-start', disabled: active || a.connection === 'ambiguous' || !!a.review, title: startWhy, onclick: () => call('acStart', { agentId: a.id }).then(r => { if (r?.recovered) setStatus('Saved conversation opened. Press Start again once connected; nothing was sent.', 'warn'); }).catch(showErr) }, 'Start'),
       run?.status === 'paused'
         ? el('button', { 'data-testid': 'ac-resume', onclick: () => call('acResume', { agentId: a.id }).catch(showErr) }, 'Resume')
         : el('button', { 'data-testid': 'ac-pause', disabled: run?.status !== 'running', onclick: () => call('acPause', { agentId: a.id }).catch(showErr) }, 'Pause'),

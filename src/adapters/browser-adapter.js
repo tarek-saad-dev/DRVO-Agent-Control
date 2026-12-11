@@ -26,7 +26,7 @@ export const chromeAdapter = {
   async findTabsByCanonicalUrl(canonicalUrl) {
     const want = classifyUrl(canonicalUrl);
     const tabs = await chrome.tabs.query({});
-    return tabs.filter((t) => sameConversation(classifyUrl(t.url || t.pendingUrl || ''), want));
+    return tabs.filter((t) => sameConversation(classifyUrl(t.pendingUrl || t.url || ''), want));
   },
 
   async hasPermission(url) {
@@ -51,6 +51,20 @@ export const chromeAdapter = {
       if (/Cannot access|permission|Missing host/i.test(m)) throw new AdapterError('permission-denied', m);
       throw new AdapterError('script-error', m);
     }
+  },
+
+  async openConversation(url) {
+    const target = classifyUrl(url);
+    if (!target.ok) throw new AdapterError('invalid-url');
+    const windows = await chrome.windows.getAll({ windowTypes: ['normal'] });
+    const w = windows.find(x => x.focused) || windows[0];
+    if (w) {
+      const tab = await chrome.tabs.create({ windowId: w.id, url: target.canonicalUrl, active: true });
+      await chrome.windows.update(w.id, { focused: true });
+      return tab;
+    }
+    const created = await chrome.windows.create({ url: target.canonicalUrl, type: 'normal', focused: true });
+    return created.tabs?.[0];
   },
 
   async focusTab(tabId) {
