@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadConfig, Config } from './config';
 import { releaseReceiver } from './release-receiver';
+import { workspaceFile } from './runtime-files';
+import { localUpdateCenter } from './update-center';
 import { connect, Pool } from './db';
 import { applyEvents, SyncEvent } from './sync';
 import { health, listAgents, agentMessages, agentContext } from './queries';
@@ -56,10 +58,22 @@ export async function start() {
   const log = logger(cfg);
   const ext = `chrome-extension://${cfg.extensionId}`;
   const self = `http://127.0.0.1:${cfg.port}`;
-  const m = await migrate(cfg, (s) => log(s));
+  const managedSchema = process.env.DRVO_MANAGED_SCHEMA;
+  const m = managedSchema === undefined ? await migrate(cfg, (s) => log(s)) : { version: Number(managedSchema) };
   const pool: Pool = await connect(cfg, cfg.database);
+  if (managedSchema !== undefined) {
+    try {
+      const current = await health(pool);
+      if (current.schemaVersion !== m.version) throw new Error('Managed runtime requires the existing compatible database schema.');
+    } catch (error) {
+      await pool.close();
+      throw error;
+    }
+  }
+  const uiFile = () => workspaceFile(cfg.dataDir, path.join(__dirname, '..', 'ui', 'index.html'));
   const tokens = loadTokens(cfg.dataDir);
   const receiveRelease = releaseReceiver(cfg.dataDir);
+  const updates = localUpdateCenter(cfg.dataDir, cfg.port);
   const pairing = new Pairing();
   let extSeenAt: number | null = null;
   log(`DRVO backend ${VERSION} connected to ${cfg.server}/${cfg.database} (schema ${m.version}).`);
@@ -88,11 +102,11 @@ export async function start() {
         const fetchSite = req.headers['sec-fetch-site'] as string | undefined;
         // A top-level navigation exposes nothing to the linking site (same-origin policy + frame-ancestors none); subresource/script/fetch loads from other sites are refused.
         if (fetchSite && !['same-origin', 'none'].includes(fetchSite) && (req.headers['sec-fetch-mode'] !== 'navigate' || req.headers['sec-fetch-dest'] !== 'document')) return send(403, { error: 'cross-site-not-allowed' });
-        const page = Buffer.from(fs.readFileSync(path.join(__dirname, '..', 'ui', 'index.html'), 'utf8').replace('__DRVO_TOKEN__', tokens.ui));
+        const page = Buffer.from(fs.readFileSync(uiFile(), 'utf8').replace('__DRVO_TOKEN__', tokens.ui));
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': String(page.length), 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" });
         return res.end(page);
       }
-      if (req.method === 'GET' && url.pathname === '/health') return send(200, { ...(await health(pool)), version: VERSION, taskOperations: 1 });
+      if (req.method === 'GET' && url.pathname === '/health') return send(200, { ...(await health(pool)), version: VERSION, taskOperations: 1, workspaceUpdates: true, runtimeCommit: process.env.DRVO_RUNTIME_COMMIT ?? null });
       if (isWrite && url.pathname === '/pair') {
         if (origin !== ext) return send(403, { error: 'pairing-only-from-extension' });
         if (!pairing.isOpen()) return send(403, { error: 'pairing-closed' });
@@ -153,6 +167,15 @@ export async function start() {
         if (url.pathname === '/files') return send(200, { files: await filesList(pool, { projectId: sp.get('project'), taskId: sp.get('task'), agentId: sp.get('agent') }) });
         if (url.pathname === '/meta') return send(200, { roles: M.AGENT_ROLES, statuses: K.TASK_STATUSES });
       }
+      if (role === 'ui' && req.method === 'GET' && url.pathname === '/updates') {
+        return send(200, await updates.check(url.searchParams.get('refresh') === '1'));
+      }
+      if (isWrite && ['/manage/update/apply', '/manage/update/automatic'].includes(url.pathname)) {
+        if (role !== 'ui' || origin !== self) return send(403, { error: 'local-workspace-only' });
+        const body = JSON.parse((await readBody(req, 1024)).toString('utf8'));
+        return send(200, url.pathname.endsWith('/automatic')
+          ? await updates.setAutomatic(body?.components) : await updates.apply(body || {}));
+      }
       if (isWrite && url.pathname === '/manage/release/receive') {
         if (role !== 'ui' || origin !== self) return send(403, { error: 'local-workspace-only' });
         const body = JSON.parse((await readBody(req, 1024)).toString('utf8'));
@@ -178,7 +201,7 @@ export async function start() {
         return send(200, await fn(b));
       }
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/ui')) {
-        const page = fs.readFileSync(path.join(__dirname, '..', 'ui', 'index.html'));
+        const page = fs.readFileSync(uiFile());
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': String(page.length), 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'" });
         return res.end(page);
       }

@@ -1,5 +1,11 @@
 # DRVO implementation status
 
+## Current handoff — unified updates
+
+- Remote development and Windows-independent artifact production now take precedence over remote management. The build-only GitHub Actions workflow emits Windows Backend, Bridge, Workspace, VPS and extension signing inputs. Publication still uses the established publisher key offline. No production artifacts were published in this change.
+- The unified updater verifies the pinned Ed25519 trust anchor, private repository and tag, approved source commit, component hashes, runtime and compatible SQL schema. Windows Update Center shows availability and submits per-component or all-Windows update requests. Windows can opt in to Bridge and Workspace activation. Backend activation uses the managed launcher and checks the exact schema without running migrations. Chrome retains the current ID and stable folder and waits for Reload. VPS uses the existing approved-commit updater.
+- Host activation is pending. Run the build-only workflow on reviewed source, download both artifacts, and run `node tools/update-build.mjs sign v<version> <unsigned-extension-root> <combined-artifact-directory> <private-key-file>` on the trusted signer. Approve and publish the catalog plus the five runtime assets. Then bootstrap the new Windows launcher and bridge once, verify Windows and VPS activation on their hosts, and confirm rollback and preservation before enabling unattended updates. Existing production code and local edit sets are untouched.
+
 ## VPS Workspace deployment preparation
 
 - The central service now serves an authenticated, responsive Arabic Workspace at the domain root and a scoped device API. Windows connects outbound over HTTPS. Local SQL readiness and optional aggregate counts can be displayed remotely. No names, records, conversation content, SQL credentials, or local UI token leave Windows. The central state expires when the node goes offline.

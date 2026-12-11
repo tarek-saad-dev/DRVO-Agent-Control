@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { writeFile, rename } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { catalogPage, catalogPath, isCatalogRequest } from '../../central/catalog.mjs';
 import { isTaskAction } from '../../central/task-actions.mjs';
@@ -93,13 +95,32 @@ export async function sendHeartbeat({ controlUrl, token, localPort = 47321, over
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const overviewToken = process.env.DRVO_OVERVIEW_TOKEN_FILE
     ? JSON.parse(readFileSync(process.env.DRVO_OVERVIEW_TOKEN_FILE, 'utf8').replace(/^\uFEFF/, '')).ui : undefined;
-  sendHeartbeat({
+  const data = process.env.DRVO_DATA_DIR || (process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'DRVO'));
+  const cache = process.env.DRVO_UPDATE_CACHE || (data && path.join(data, 'updates'));
+  let active;
+  if (cache) {
+    try { active = JSON.parse(readFileSync(path.join(cache, 'current.json'), 'utf8')).current?.['windows-bridge']; }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  let runner = sendHeartbeat;
+  if (active) {
+    if (!/^[0-9a-f]{64}$/.test(active.sha256)) throw new Error('Invalid bridge runtime selection.');
+    const file = path.join(cache, 'packages', 'windows-bridge', active.sha256, 'backend', 'bridge', 'heartbeat.mjs');
+    runner = (await import(pathToFileURL(file).href)).sendHeartbeat;
+  }
+  runner({
     controlUrl: process.env.DRVO_CONTROL_URL,
     token: process.env.DRVO_DEVICE_TOKEN,
     overviewToken,
     shareCatalog: process.env.DRVO_REMOTE_CATALOG === '1',
     allowTaskActions: process.env.DRVO_REMOTE_TASK_ACTIONS === '1',
     localPort: Number(process.env.DRVO_LOCAL_PORT ?? 47321),
+  }).then(async () => {
+    if (active) {
+      const tmp = path.join(cache, 'bridge-health.tmp');
+      await writeFile(tmp, JSON.stringify({ sha256: active.sha256 }));
+      await rename(tmp, path.join(cache, 'bridge-health.json'));
+    }
   }).catch((error) => {
     console.error(error.message);
     process.exitCode = 1;

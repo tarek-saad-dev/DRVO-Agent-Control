@@ -7,7 +7,7 @@ test('local Workspace separates route ids from query parameters', () => {
   const html = readFileSync(new URL('../../backend/ui/index.html', import.meta.url), 'utf8');
   const route = html.match(/function route\(\)\{[\s\S]*?\n\}/)[0];
   const qparam = html.match(/function qparam\(k\)\{[^\n]+\}/)[0];
-  const names = ['dashboardView','executionView','systemView','notificationsView','home','projectsView','tasksView',
+  const names = ['dashboardView','executionView','systemView','updatesView','notificationsView','home','projectsView','tasksView',
     'teamView','officeView','inboxView','meetingsView','knowledgeView','conversations','importer','projectView',
     'taskView','meetingView','agent','conv','results'];
   const context = {
@@ -17,6 +17,7 @@ test('local Workspace separates route ids from query parameters', () => {
   runInNewContext(route + '\n' + qparam, context);
   for (const [hash, name, id] of [
     ['#/system?panel=updates', 'systemView', undefined],
+    ['#/updates?component=workspace', 'updatesView', undefined],
     ['#/task/task%2Fone?from=inbox', 'taskView', 'task/one'],
     ['#/agent/a%3Fb?tab=messages', 'agent', 'a?b'],
     ['#/meeting/18?tab=items', 'meetingView', '18'],

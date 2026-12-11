@@ -20,7 +20,7 @@ export function releaseReceiver(dataDir: string) {
       const key = createPublicKey(await readFile(keyFile));
       const fingerprint = createHash('sha256').update(key.export({ type: 'spki', format: 'der' })).digest('hex');
       if (key.asymmetricKeyType !== 'ed25519' || fingerprint !== trustedFingerprint) throw Error('untrusted-key');
-      const receiver = path.resolve(__dirname, '..', '..', 'tools', 'signed-release.mjs');
+      const receiver = path.join(process.env.DRVO_SOURCE_ROOT || path.resolve(__dirname, '..', '..'), 'tools', 'signed-release.mjs');
       await run(process.execPath, [receiver, 'receive', version, keyFile], {
         cwd: path.dirname(path.dirname(receiver)), windowsHide: true, timeout: 130_000, maxBuffer: 64 * 1024,
       });

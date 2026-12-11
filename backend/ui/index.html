@@ -51,7 +51,7 @@ h2{font-size:17px;margin:22px 0 10px}h3{font-size:15px;margin:0 0 6px}
 </style>
 </head>
 <body>
-<header><a class="logo" href="#/">DRVO Workspace</a><a class="cloud" href="https://agents.drvotech.com/" rel="noreferrer">لوحة التشغيل</a><nav class="workspace-nav" aria-label="أقسام Workspace"><a href="#/execution">مركز التنفيذ</a><a href="#/projects">المشاريع</a><a href="#/tasks">التاسكات</a><a href="#/team">الفريق</a><a href="#/office">المكتب</a><a href="#/inbox">الرسائل<span id="inb"></span></a><a href="#/meetings">الاجتماعات</a><a href="#/memory">الذاكرة</a><a href="#/conversations">المحادثات</a><a href="#/knowledge">المعرفة</a><a href="#/notifications">الانتباه</a><a href="#/system">النظام</a><a href="#/import">استيراد</a></nav><input id="q" placeholder="ابحث في ذاكرة كل المشاريع والـ Agents..." autocomplete="off"><span class="mute" id="st"></span><button id="theme" aria-label="theme" title="داكن / فاتح">◐</button></header>
+<header><a class="logo" href="#/">DRVO Workspace</a><a class="cloud" href="https://agents.drvotech.com/" rel="noreferrer">لوحة التشغيل</a><nav class="workspace-nav" aria-label="أقسام Workspace"><a href="#/execution">مركز التنفيذ</a><a href="#/projects">المشاريع</a><a href="#/tasks">التاسكات</a><a href="#/team">الفريق</a><a href="#/office">المكتب</a><a href="#/inbox">الرسائل<span id="inb"></span></a><a href="#/meetings">الاجتماعات</a><a href="#/memory">الذاكرة</a><a href="#/conversations">المحادثات</a><a href="#/knowledge">المعرفة</a><a href="#/notifications">الانتباه</a><a href="#/system">النظام</a><a href="#/updates">التحديثات</a><a href="#/import">استيراد</a></nav><input id="q" placeholder="ابحث في ذاكرة كل المشاريع والـ Agents..." autocomplete="off"><span class="mute" id="st"></span><button id="theme" aria-label="theme" title="داكن / فاتح">◐</button></header>
 <main id="app"></main>
 <script>
 (function(){
@@ -559,6 +559,47 @@ function aiTaskPanel(t,reload){
   var tr=h('div',{});api('/tasks/'+encodeURIComponent(t.taskId)+'/trail').then(function(x){tr.appendChild(h('div',{class:'mute',text:'الهدف: '+(x.goal||'-')+' · الخطة: '+(x.plan?('#'+x.plan.planId):'-')+' · تشغيلات: '+x.runs.length}));x.runs.forEach(function(u){tr.appendChild(h('div',{class:'row'},pill(u.status),' ',h('span',{class:'mute',text:dt(u.at||u.createdAt)+(u.conversationId?' · '+u.conversationId:'')}),u.result?h('div',{text:'نتيجة (مُبلَّغ عنها، غير مؤكدة): '+u.result}):''));});}).catch(function(){});
   app.appendChild(sect('المشرف (محادثة ChatGPT) — اقتراحات فقط، لا اعتماد بدون أدلة',h('div',{},b,' ',pv,' ',m,out,box,h('h4',{text:'نتيجة التنفيذ'}),h('div',{class:'mute',text:'الصق ملخص رد الـ Agent يدويًا؛ يُحفظ كنتيجة مُبلَّغ عنها وليس كإثبات.'}),rs,rb,' ',eb,' ',rm,em,h('h4',{text:'مسار التنفيذ'}),tr)));
 }
+function updatesView(refresh){
+  clear();
+  app.appendChild(h('h2',{text:'مركز التحديثات'}));
+  var refreshButton=h('button',{text:'فحص الإصدارات المعتمدة',on:{click:function(){updatesView(true);}}});
+  var output=msgBox();
+  app.appendChild(h('p',{},refreshButton,' ',output));
+  output.textContent='جارٍ التحقق…';
+  api('/updates'+(refresh?'?refresh=1':'')).then(function(state){
+    output.textContent=state.latest?'أحدث إصدار موحّد: '+state.latest:'لا يوجد إصدار موحّد معتمد بعد.';
+    var labels={extension:'إضافة Chrome','windows-backend':'Windows Backend','windows-bridge':'Local Node / Bridge',workspace:'Workspace','vps-backend':'VPS Backend'};
+    var idle=h('input',{type:'checkbox'}), status=msgBox();
+    app.appendChild(h('p',{},h('label',{},idle,' تأكيد أن Chrome لا يُجري إرسالًا أو تشغيلًا قبل تجهيز تحديث الإضافة.')));
+    function apply(button, command, component){
+      run(button,status,function(){return post('/manage/update/apply',{command:command,component:component,chromeIdle:idle.checked});},
+        function(r){
+          var hints=(r.updated||[r]).map(function(i){return i.activation;});
+          status.textContent=hints.includes('chrome-reload-required')?'تم التجهيز. نفّذ Reload من Chrome Extensions.'
+            :hints.includes('backend-restart-required-if-version-changed')?'تم التجهيز. أعد تشغيل Windows Backend.'
+            :'تم التحديث أو لا توجد حزمة أحدث.';
+        });
+    }
+    state.components.forEach(function(item){
+      var install=h('button',{text:'تحديث',on:{click:function(){apply(install,'install',item.id);}}});
+      var back=h('button',{text:'رجوع',on:{click:function(){apply(back,'rollback',item.id);}}});
+      install.disabled=!item.here||!item.update;back.disabled=!item.here||!item.rollback;
+      app.appendChild(h('div',{class:'row'},h('strong',{text:labels[item.id]}),' · مثبت: '+(item.installed||'غير مؤكد')+
+        ' · معتمد: '+(item.available||'—')+' ',install,' ',back,!item.here?' · يُدار على VPS':''));
+    });
+    var all=h('button',{class:'primary',text:'تحديث جميع مكونات Windows',on:{click:function(){apply(all,'install','all');}}});
+    all.disabled=!state.latest;app.appendChild(h('p',{},all,' ',status));
+    var bridge=h('input',{type:'checkbox'}), workspace=h('input',{type:'checkbox'}), saved=msgBox();
+    bridge.checked=state.automatic.includes('windows-bridge');workspace.checked=state.automatic.includes('workspace');
+    var save=h('button',{text:'حفظ',on:{click:function(){
+      run(save,saved,function(){return post('/manage/update/automatic',{components:[
+        ...(bridge.checked?['windows-bridge']:[]),...(workspace.checked?['workspace']:[])
+      ]});});
+    }}});
+    app.appendChild(h('div',{class:'panel'},h('h3',{text:'التثبيت التلقائي بعد التحقق'}),
+      h('label',{},bridge,' Bridge '),h('label',{},workspace,' Workspace '),save,' ',saved));
+  }).catch(function(){output.textContent='تعذر فحص الإصدار المعتمد. تحقق من دخول GitHub ومفتاح التحقق المحلي.';});
+}
 function systemView(){
   clear();app.appendChild(h('h2',{text:'النظام'}));
   provInfo().then(function(s){
@@ -746,7 +787,7 @@ function executionView(){
 function route(){
   var path=location.hash.slice(1).split('?')[0]||'/';
   var pages={'/':dashboardView,'/execution':executionView,'/system':systemView,'/notifications':notificationsView,
-    '/memory':home,'/projects':projectsView,'/tasks':tasksView,'/team':teamView,'/office':officeView,
+    '/updates':updatesView,'/memory':home,'/projects':projectsView,'/tasks':tasksView,'/team':teamView,'/office':officeView,
     '/inbox':inboxView,'/meetings':meetingsView,'/knowledge':knowledgeView,'/conversations':conversations,'/import':importer};
   if(Object.hasOwn(pages,path))return pages[path]();
   var detail=/^\/(project|task|meeting|agent|conv|search)\/([^/]+)$/.exec(path);

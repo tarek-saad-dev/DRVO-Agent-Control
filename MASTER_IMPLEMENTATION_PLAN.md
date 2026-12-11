@@ -7,6 +7,14 @@
 
 الهدف ليس مجرد رفع الكود، بل إنهاء الاعتماد على الجهاز الشخصي كبيئة تطوير وتحويله إلى Local Execution & Storage Node.
 
+## Current priority — remote development and unified updates
+
+GitHub is the source of truth for all code and approved releases. Development and artifact builds run without the Windows node. Windows and VPS receive approved artifacts when online; neither host builds an update from Git. Keep SQL, conversations, files, credentials, settings, and Chrome execution local.
+
+Build unsigned runtime artifacts on GitHub-hosted runners. The existing trusted publisher signs a release catalog off GitHub after reviewing those artifacts. A single approved catalog identifies Extension, Windows Backend, Local Node/Bridge, Workspace and VPS Backend by version, source commit, compatibility and hash. Cloud signing remains deferred.
+
+Deliver and verify the Update Center, manual and compatible automatic activation, rollback, and retention before expanding remote management. The Chrome extension keeps its existing identity and stable folder and uses Chrome Reload. Windows runtime changes must preserve schema and state. VPS activation reuses its current update command with the signed commit. Existing remote management remains available for later work and does not gate updates.
+
 # 01 — EXECUTION STRATEGY
 
 اعمل وفق CORE-FIRST وCREDIT-EFFICIENT EXECUTION.

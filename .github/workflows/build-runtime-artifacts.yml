@@ -1,0 +1,53 @@
+name: Build unified runtime artifacts
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  platform-neutral:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - run: npm run build:release
+      - run: |
+          node tools/update-build.mjs pack windows-bridge . runtime-artifacts
+          node tools/update-build.mjs pack workspace . runtime-artifacts
+          node tools/update-build.mjs pack vps-backend . runtime-artifacts
+          mkdir -p unsigned-extension/release
+          cp -r release/DRVO-Agent-Control-*/ unsigned-extension/release/
+          cp release/SHA256SUMS.txt unsigned-extension/release/
+          node -e 'const fs=require("node:fs");fs.writeFileSync("unsigned-extension/PROVENANCE.json",JSON.stringify({commit:process.env.GITHUB_SHA,version:require("./manifest.json").version}))'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drvo-platform-neutral
+          path: |
+            runtime-artifacts/
+            unsigned-extension/
+          if-no-files-found: error
+
+  windows-backend:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci --prefix backend
+      - run: npm run build --prefix backend
+      - run: npm prune --prefix backend --omit=dev
+      - run: node tools/update-build.mjs pack windows-backend backend runtime-artifacts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drvo-windows-backend
+          path: runtime-artifacts/drvo-windows-backend.json.gz
+          if-no-files-found: error
