@@ -4,7 +4,7 @@ import { AC_DEFAULTS, AC_LIMITS, STOP_TEXT } from '../lib/auto-continue.js';
 import { supports, adapterForTarget } from '../adapters/capabilities.js';
 
 import { initWorkspaceUI } from './workspace-ui.js';
-import { getUpdateNotice, updateNoticeLabel, UPDATE_CENTER_URL } from '../lib/update-notice.js';
+import { getUpdateNotice, updateNoticeLabel } from '../lib/update-notice.js';
 import { workspaceAgentGroups, workspaceGroupOptions, workspaceGroupLabel } from '../lib/workspace-groups.js';
 
 const $ = (id) => document.getElementById(id);
@@ -406,9 +406,79 @@ async function refreshApprovedUpdateNotice() {
     button.classList.toggle('update-available', result.available);
   } finally { updateNoticeChecking = false; }
 }
-$('approved-update-button').addEventListener('click', () => {
-  chrome.tabs.create({url: UPDATE_CENTER_URL}).catch(showErr);
-});
+const updateDialog = $('inline-update-dialog');
+let inlineBusy = false, inlineRefresh = false, inlineTimer = null;
+const updateText = text => { $('inline-update-status').textContent = text; };
+function disableInlineActions() {
+  for (const id of ['install','rollback','reload']) $('inline-update-'+id).disabled = true;
+}
+function updateDraftPresent() {
+  return !!$('cmd').value.trim();
+}
+async function renderInlineUpdate() {
+  if (!updateDialog.open || inlineBusy || inlineRefresh) return;
+  inlineRefresh = true;
+  disableInlineActions();
+  try {
+    const local = await call('inlineUpdateStatus');
+    const notice = local.hold && !local.deployment ? null : await getUpdateNotice();
+    if (!updateDialog.open) return;
+    const running = chrome.runtime.getManifest().version;
+    $('inline-update-running').textContent = 'v'+running;
+    $('inline-update-latest').textContent = notice?.latest || 'Unavailable';
+    const notes = $('inline-update-notes');
+    notes.hidden = !/^v\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(notice?.latest || '');
+    if (!notes.hidden) notes.href = 'https://github.com/tarek-saad-dev/DRVO-Agent-Control/releases/tag/'+notice.latest;
+    const staged = local.deployment?.state === 'reload-required';
+    const job = local.job;
+    if (local.hold && (!job || !['done','failed'].includes(job.state))) {
+      updateText(job?.state === 'running' ? 'Downloading and verifying the signed package…' : 'Update outcome unknown. Check again; no automatic retry.');
+    } else if (staged && (!local.hold || job?.state === 'done')) {
+      updateText('Verified package ready. Restart & Apply when idle.');
+      $('inline-update-reload').disabled = !local.idle || updateDraftPresent();
+    } else if (local.hold) {
+      updateText('Update needs recovery. Do not reinstall or start agents; use the advanced local Update Center.');
+    } else if (job?.state === 'failed') {
+      updateText(job.error || 'Update failed. No automatic retry.');
+    } else if (!local.idle || updateDraftPresent()) {
+      updateText('Finish agent runs and save or clear the command draft before updating.');
+    } else {
+      updateText(!notice ? 'Update service unavailable. Check local backend and pairing.' : notice.extension?.update ? 'Signed update available.' : 'You are up to date.');
+    }
+    if (!local.hold && !staged && local.deployment?.state === 'current' && local.idle && !updateDraftPresent()) {
+      $('inline-update-install').disabled = !notice?.extension?.update || !/^v\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(notice.latest || '');
+      $('inline-update-rollback').disabled = notice?.extension?.rollback !== true;
+    }
+    if (local.hold && job?.state === 'running' && updateDialog.open) {
+      clearTimeout(inlineTimer);
+      inlineTimer = setTimeout(renderInlineUpdate, 2000);
+    }
+  } catch(e) { updateText(e.message); }
+  finally { inlineRefresh = false; }
+}
+function openInlineUpdate(event) {
+  event?.preventDefault();
+  if (!updateDialog.open) updateDialog.showModal();
+  renderInlineUpdate();
+}
+async function performInlineUpdate(command) {
+  if (inlineBusy || updateDraftPresent()) return;
+  if (command === 'rollback' && !confirm('Return to the previous verified extension package?')) return;
+  inlineBusy = true; disableInlineActions();
+  updateText(command === 'reload' ? 'Restart requested…' : 'Starting verified local update…');
+  try {
+    await call(command === 'reload' ? 'inlineUpdateReload' : 'inlineUpdateStart', { command });
+  } catch(e) { updateText(e.message); }
+  finally { inlineBusy = false; if(command !== 'reload') renderInlineUpdate(); else $('inline-update-refresh').disabled = false; }
+}
+$('approved-update-button').addEventListener('click', openInlineUpdate);
+$('inline-update-nav').addEventListener('click', openInlineUpdate);
+$('inline-update-close').addEventListener('click', () => updateDialog.close());
+updateDialog.addEventListener('close', () => clearTimeout(inlineTimer));
+$('inline-update-refresh').addEventListener('click', renderInlineUpdate);
+$('inline-update-install').addEventListener('click', () => performInlineUpdate('install'));
+$('inline-update-rollback').addEventListener('click', () => performInlineUpdate('rollback'));
+$('inline-update-reload').addEventListener('click', () => performInlineUpdate('reload'));
 document.addEventListener('visibilitychange', refreshApprovedUpdateNotice);
 setInterval(refreshApprovedUpdateNotice, 5 * 60_000);
 refreshApprovedUpdateNotice();

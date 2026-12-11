@@ -167,7 +167,15 @@ export async function start() {
         if (url.pathname === '/files') return send(200, { files: await filesList(pool, { projectId: sp.get('project'), taskId: sp.get('task'), agentId: sp.get('agent') }) });
         if (url.pathname === '/meta') return send(200, { roles: M.AGENT_ROLES, statuses: K.TASK_STATUSES });
       }
-      // A paired extension may discover signed updates, but never install through this route.
+      // Only the paired extension can request this fixed, local signed-extension operation.
+      if (role === 'ext' && url.pathname === '/updates/extension/job') {
+        if (req.method === 'GET') return send(200, updates.extensionJobStatus(), { 'Cache-Control': 'no-store' });
+        if (isWrite) {
+          const body = JSON.parse((await readBody(req, 512)).toString('utf8'));
+          return send(202, updates.startExtensionJob(body), { 'Cache-Control': 'no-store' });
+        }
+      }
+      // The notice route remains read-only.
       if (role === 'ext' && req.method === 'GET' && url.pathname === '/updates/extension') {
         return send(200, await updates.extensionNotice(), { 'Cache-Control': 'no-store' });
       }

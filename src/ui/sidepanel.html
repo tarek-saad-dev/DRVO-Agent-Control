@@ -25,7 +25,7 @@
         <span class="nav-caption">MANAGEMENT</span>
         <a href="#advanced-workspace">Projects &amp; tasks</a>
         <span class="nav-caption">SYSTEM</span>
-        <a href="#approved-update-button">Update Center</a>
+        <a href="#approved-update-button" id="inline-update-nav">Update Center</a>
         <a href="#h-set">Settings</a>
         <a href="#h-log">Activity Log</a>
       </nav>
@@ -234,6 +234,18 @@
     </div>
   </main>
   <dialog id="dlg" data-testid="dialog"><form method="dialog" id="dlg-form"><div id="dlg-body"></div><div class="row"><button value="ok" class="primary" id="dlg-ok" data-testid="dlg-ok">Save</button><button value="cancel" class="ghost" data-testid="dlg-cancel">Cancel</button></div></form></dialog>
+  <dialog id="inline-update-dialog" aria-labelledby="inline-update-title">
+    <div class="card-h"><h2 id="inline-update-title">Update Center</h2><button type="button" class="ghost" id="inline-update-close">Close</button></div>
+    <div class="update-summary">
+      <div><span class="muted small">Running</span><strong id="inline-update-running">—</strong></div>
+      <div><span class="muted small">Latest signed release</span><strong id="inline-update-latest">—</strong></div>
+    </div>
+    <p id="inline-update-status" role="status" aria-live="polite">Checking…</p>
+    <p class="muted small">Finish active or paused runs and save any drafts before updating. Only verified, signed extension packages are installed. Chrome may close this window when reloading; reopen DRVO from its toolbar icon if needed.</p>
+    <div class="row"><button class="primary" id="inline-update-install" disabled>Download &amp; Install</button><button class="primary" id="inline-update-reload" disabled>Restart &amp; Apply</button></div>
+    <div class="row"><button class="ghost" id="inline-update-refresh">Check again</button><button class="ghost" id="inline-update-rollback" disabled>Rollback</button><a id="inline-update-notes" target="_blank" rel="noopener noreferrer" hidden>What's New</a></div>
+    <p class="muted small">Other components and recovery: <a href="http://127.0.0.1:47321/#/updates" target="_blank" rel="noopener noreferrer">Advanced local Update Center</a>.</p>
+  </dialog>
   <dialog id="agent-group-dialog" aria-labelledby="agent-group-title">
     <form id="agent-group-form">
       <h3 id="agent-group-title">Edit project group</h3>

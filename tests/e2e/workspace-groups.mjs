@@ -14,15 +14,17 @@ try {
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const id = new URL(worker.url()).host;
   assert.equal(id,'eonbilgoipcmbfneflamndjcbifckpmc');
-  const page = await context.newPage();
-  await page.goto(`chrome-extension://${id}/src/ui/sidepanel.html?view=workspace`);
-  await page.waitForSelector('[data-testid=version]');
   const fixture = [
     {id:'fixture-one',name:'Fixture One',project:'Default',targetId:'chatgpt',environment:'Test',conversationId:'00000000-0000-4000-8000-000000000001',conversationUrl:'https://chatgpt.com/c/00000000-0000-4000-8000-000000000001',tabId:null,connection:'unknown',review:null},
     {id:'fixture-two',name:'Fixture Two',project:'Cut Salon',targetId:'chatgpt',environment:'Test',conversationId:'00000000-0000-4000-8000-000000000002',conversationUrl:'https://chatgpt.com/c/00000000-0000-4000-8000-000000000002',tabId:null,connection:'unknown',review:null},
     {id:'fixture-three',name:'Fixture Three',project:'cut salon',targetId:'chatgpt',environment:'Test',conversationId:'00000000-0000-4000-8000-000000000003',conversationUrl:'https://chatgpt.com/c/00000000-0000-4000-8000-000000000003',tabId:null,connection:'unknown',review:null}
   ];
-  await page.evaluate(async agents=>{ await chrome.storage.local.set({agents, settings:{liveEnabled:false,selectedAgentId:'fixture-one'},autoContinue:{'fixture-one':{enabled:false,prompt:'fixture',maxCycles:7}}}); },fixture);
+  // Populate the disposable profile before the UI reads its initial storage snapshot.
+  // This avoids racing load() with a storage-change notification.
+  await worker.evaluate(async agents=>{ await chrome.storage.local.set({agents, settings:{liveEnabled:false,selectedAgentId:'fixture-one'},autoContinue:{'fixture-one':{enabled:false,prompt:'fixture',maxCycles:7}}}); },fixture);
+  const page = await context.newPage();
+  await page.goto(`chrome-extension://${id}/src/ui/sidepanel.html?view=workspace`);
+  await page.waitForSelector('[data-testid=version]');
   const card = page.locator('[data-agent-id="fixture-one"][data-testid="agent"]');
   await card.waitFor();
   await card.locator('[data-testid=edit-agent-group]').click();
