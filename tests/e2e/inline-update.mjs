@@ -51,6 +51,9 @@ try{
  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
  const id=new URL(worker.url()).host;
  assert.equal(id,'eonbilgoipcmbfneflamndjcbifckpmc');
+ // Keep a non-extension page open so the browser has a live window when Chrome
+ // destroys extension pages during reload.
+ const anchor=await context.newPage();await anchor.goto('about:blank');
  const page=await context.newPage();
  await page.goto('chrome-extension://'+id+'/src/ui/sidepanel.html?view=workspace');
  const initial=context.pages().length;
@@ -82,9 +85,11 @@ try{
  let verified=false,last=null;
  // Reload may close the old UI and leave the new service worker asleep. Reopen it
  // exactly as an operator would; do not call chrome.runtime.reload again.
- const reopened=await context.newPage();
+ let reopened=null;
+ await new Promise(r=>setTimeout(r,1000));
  for(let i=0;i<30;i++){
   try{
+   if(!reopened||reopened.isClosed())reopened=await context.newPage();
    await reopened.goto('chrome-extension://'+id+'/src/ui/sidepanel.html?view=workspace',{timeout:2000});
    last=await reopened.evaluate(async()=>({version:chrome.runtime.getManifest().version,stored:(await chrome.storage.local.get('fixturePreservation')).fixturePreservation,health:(await chrome.storage.local.get('deployHealth')).deployHealth}));
    if(last?.version===nextVersion&&last.stored==='keep'){
@@ -92,7 +97,7 @@ try{
     last=await reopened.evaluate(async()=>({version:chrome.runtime.getManifest().version,stored:(await chrome.storage.local.get('fixturePreservation')).fixturePreservation,health:(await chrome.storage.local.get('deployHealth')).deployHealth}));
     if(last.health?.ok===true){verified=true;break;}
    }
-  }catch(e){last={error:String(e.message).slice(0,250)};}
+  }catch(e){last={error:String(e.message).slice(0,250),anchorClosed:anchor.isClosed(),pageClosed:page.isClosed(),browserConnected:context.browser()?.isConnected()??null};}
   await new Promise(r=>setTimeout(r,500));
  }
  assert.equal(verified,true,'reloaded fixture version and persisted storage health: '+JSON.stringify(last));
