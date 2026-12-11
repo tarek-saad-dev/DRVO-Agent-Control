@@ -17,6 +17,12 @@ export function localUpdateCenter(dataDir: string, port: number) {
   let running: Promise<unknown> | null = null;
   let checking: Promise<any> | null = null;
   let lastFailureAt = 0;
+  const jobs = extensionUpdateJobs(async command => {
+    if (checking) await checking;
+    const result = await invoke([command, 'extension', '--chrome-idle']);
+    checkedAt = 0;
+    return result;
+  });
 
   async function invoke(args: string[]) {
     if (running) throw Object.assign(new Error('update-busy'), { status: 409 });
@@ -67,11 +73,13 @@ export function localUpdateCenter(dataDir: string, port: number) {
 
   return {
     check,
+    extensionJobStatus: jobs.status,
+    startExtensionJob: jobs.start,
     async extensionNotice() {
       const state = await check();
       const item = state.components?.find((c: any) => c.id === 'extension');
       return { latest: state.latest ?? null, checkedAt: state.checkedAt, extension: item ? {
-        installed: item.installed ?? null, available: item.available ?? null, update: item.update === true,
+        installed: item.installed ?? null, available: item.available ?? null, update: item.update === true, rollback: item.rollback === true,
       } : null };
     },
     async apply(body: { command?: unknown; component?: unknown; chromeIdle?: unknown }) {
@@ -96,4 +104,30 @@ export function localUpdateCenter(dataDir: string, port: number) {
       return { ok: true };
     },
   };
+}
+
+// One bounded local job, no arbitrary component, path, command line or signing capability.
+// The existing updater owns package verification, compatibility, locking and rollback.
+export function extensionUpdateJobs(execute: (command: 'install' | 'rollback') => Promise<unknown>) {
+  type Job = { id: string; command: 'install' | 'rollback'; state: 'running' | 'done' | 'failed'; error?: string };
+  let job: Job | null = null;
+  const status = () => job ? { ...job } : { state: 'idle' };
+  function start(body: any) {
+    if (!body || Object.keys(body).some(k => !['id','command','chromeIdle'].includes(k)) ||
+        typeof body.id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(body.id) ||
+        !['install','rollback'].includes(body.command) || body.chromeIdle !== true) {
+      throw Object.assign(new Error('invalid-extension-update'), { status: 400 });
+    }
+    if (job?.id === body.id) {
+      if (job.command !== body.command) throw Object.assign(new Error('update-job-mismatch'), { status: 409 });
+      return status();
+    }
+    if (job?.state === 'running') throw Object.assign(new Error('update-busy'), { status: 409 });
+    const current: Job = { id: body.id, command: body.command, state: 'running' };
+    job = current;
+    void Promise.resolve().then(() => execute(current.command)).then(() => { current.state = 'done'; },
+      () => { current.state = 'failed'; current.error = 'Update failed; check the local Update Center. No automatic retry.'; });
+    return status();
+  }
+  return { start, status };
 }

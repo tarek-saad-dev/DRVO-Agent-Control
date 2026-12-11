@@ -24,6 +24,7 @@ import { chromeAdapter } from '../adapters/browser-adapter.js';
 import { isReadyForNextPrompt } from '../lib/readiness.js';
 import { HINT_TYPE, createReadinessMonitor, publishReadiness } from '../lib/readiness-monitor.js';
 import { checkReloadReadiness, inspectDeployment, chromeDeps } from '../lib/updater.js';
+import { HOLD_KEY, extensionUpdateJob, holdForVersion, updateIsIdle } from '../lib/inline-update.js';
 import { createAutoContinue, rolloverText, ROLLOVER_REPLIES } from '../lib/auto-continue.js';
 
 chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -309,10 +310,65 @@ getOrch().then(() => recordDeployHealth()).then(() => runUpdateCheck('startup'))
 
 // ---------- self-update from the stable installation folder (see lib/updater.js) ----------
 async function isIdleForUpdate() {
-  if (engine.anyBusy()) return false;
-  const o = orch;
-  if (o && (o.inflight.size || Object.values(o.state.tasks).some((t) => t.status === 'sending' || t.status === 'dispatching'))) return false;
-  return true;
+  const o = await getOrch();
+  const { runs } = await autoContinue.snapshot();
+  const { inflight = {} } = await chrome.storage.local.get('inflight');
+  return !o.inflight.size && updateIsIdle({ engineBusy: engine.anyBusy(), orch: o.state, runs, inflight });
+}
+
+let inlineUpdateAction = false, pendingMutations = 0;
+const updateReads = new Set(['inlineUpdateStatus','inlineUpdateStart','inlineUpdateReload','deployStatus','checkUpdate','orchStatus','acStatus','isReadyForNextPrompt','refreshReadiness','executionQueue','agentHub','storageStats','historyStats','historyQuery']);
+const runningVersion = () => chrome.runtime.getManifest().version;
+async function currentUpdateHold() {
+  return holdForVersion((await chrome.storage.local.get(HOLD_KEY))[HOLD_KEY], runningVersion());
+}
+async function inlineUpdateStatus() {
+  let hold = await currentUpdateHold();
+  let job = null;
+  try { job = await extensionUpdateJob(); } catch { /* leave an uncertain hold intact */ }
+  const deployment = await runUpdateCheck('inline-status');
+  // A failed job can release the lock only if the disk still matches the running package.
+  // Unknown/lost receipts never trigger another install.
+  if (hold && job?.id === hold.id && job.state === 'failed' && deployment.state === 'current') {
+    const verified = await inspectDeployment({ ...chromeDeps(), verifyCurrent: true });
+    if (verified.state === 'current' && verified.files) {
+      await chrome.storage.local.remove(HOLD_KEY);
+      hold = null;
+    }
+  }
+  return { hold: !!hold, job, deployment, idle: !inlineUpdateAction && pendingMutations === 0 && await isIdleForUpdate() };
+}
+async function startInlineUpdate(command) {
+  if (!['install','rollback'].includes(command) || inlineUpdateAction || pendingMutations) throw Error('Update or another action is busy.');
+  inlineUpdateAction = true;
+  try {
+    if (await currentUpdateHold()) throw Error('An earlier update must be checked before starting another.');
+    if (pendingMutations || !await isIdleForUpdate()) throw Error('Stop active/paused agent runs and finish submissions first.');
+    const disk = await inspectDeployment(chromeDeps());
+    if (disk.state !== 'current') throw Error('Finish or repair the staged update first.');
+    const id = crypto.randomUUID();
+    await chrome.storage.local.set({ [HOLD_KEY]: { id, version: runningVersion() } });
+    // The hold is persisted before the request. It survives worker suspension and lost replies.
+    // A lost receipt is checked via GET, never replayed.
+    return await extensionUpdateJob({ id, command, chromeIdle: true });
+  } finally { inlineUpdateAction = false; }
+}
+async function reloadInlineUpdate() {
+  if (inlineUpdateAction || pendingMutations) throw Error('Another action is busy.');
+  inlineUpdateAction = true;
+  try {
+    const hold = await currentUpdateHold();
+    if (hold) {
+      const job = await extensionUpdateJob();
+      if (job.id !== hold.id || job.state !== 'done') throw Error('Update job is not verified complete.');
+    }
+    const result = await runUpdateCheck('inline-reload');
+    if (result.state !== 'reload-required' || !await isIdleForUpdate() || pendingMutations) throw Error('No verified idle update ready to reload.');
+    if (!hold) await chrome.storage.local.set({ [HOLD_KEY]: { id: 'external-staged', version: runningVersion() } });
+    // Reload is explicit; Chrome may close the extension window. Storage and fixed ID are retained.
+    chrome.runtime.reload();
+    return { requested: true };
+  } finally { inlineUpdateAction = false; }
 }
 
 let updateCheck = null;
@@ -523,6 +579,9 @@ const orchHandlers = {
 
   // ----- history & resources -----
   async historyQuery({ type, ...filter }) { return history.query(filter); },
+  async inlineUpdateStatus() { return inlineUpdateStatus(); },
+  async inlineUpdateStart({ command }) { return startInlineUpdate(command); },
+  async inlineUpdateReload() { return reloadInlineUpdate(); },
   async checkUpdate() { return runUpdateCheck('ui'); },
   async deployStatus() {
     const { deployHealth = null } = await chrome.storage.local.get('deployHealth');
@@ -697,8 +756,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   maybeCheckUpdate('message'); // pages of ANY version (incl. ones served from newly deployed files) talk to this worker
   const h = Object.hasOwn(handlers, msg?.type) ? handlers[msg.type] : null;
   if (!h) return false;
+  const mutating = !updateReads.has(msg.type);
+  if (mutating) pendingMutations++;
   Promise.resolve()
-    .then(() => h(msg))
-    .then((data) => sendResponse({ ok: true, data }), (e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+    .then(async () => {
+      if (mutating && (inlineUpdateAction || await currentUpdateHold())) throw Error('Update pending. Finish the update before starting another action.');
+      return h(msg);
+    })
+    .then((data) => sendResponse({ ok: true, data }), (e) => sendResponse({ ok: false, error: String(e?.message || e) }))
+    .finally(() => { if (mutating) pendingMutations--; });
   return true;
 });
