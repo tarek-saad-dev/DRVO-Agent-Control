@@ -113,3 +113,50 @@ test('review decision and task update commit together; stale and duplicate appro
   await assert.rejects(resultFixture({later:true}).decide(),/review-proposal-stale/);
   await assert.rejects(resultFixture({status:'completed'}).decide(),/task-not-awaiting-review/);
 });
+
+function cancellationFixture({purpose='plan',status='prepared',parentStatus='awaiting-reply',failParent=false,race=false}={}){
+  const state={request:{Status:status,Purpose:purpose,RefId:1},parentStatus};
+  const scalar=()=>null;
+  const db={T:{big:scalar,str:scalar},async inTx(pool,fn){assert.equal(pool,state);const tx=structuredClone(state);const out=await fn(tx);Object.assign(state,tx);return out;},
+    async q(tx,sql,args){assert.notEqual(tx,state);
+      if(sql.includes('SELECT Status, Purpose, RefId'))return [tx.request];
+      if(sql.includes('SELECT Status FROM ai.')){assert.match(sql,/UPDLOCK/);return [{Status:tx.parentStatus}];}
+      if(sql.includes('UPDATE work.ExecutionRequests')){
+        if(race){tx.request.Status='sent';return [];}
+        if(tx.request.Status!=='prepared')return [];
+        tx.request.Status='cancelled';return [{RequestId:1}];
+      }
+      if(sql.includes('SELECT Status FROM work.ExecutionRequests'))return [tx.request];
+      if(sql.includes('UPDATE ai.')){if(failParent)throw Error('parent-write-failed');tx.parentStatus=sql.includes("N'rejected'")?'rejected':'dismissed';return [];}
+      throw Error('Unexpected SQL: '+sql);
+    }};
+  const source=readFileSync(new URL('../../backend/dist/tasks.js',import.meta.url),'utf8');
+  const start=source.indexOf('async function cancelRequest('),end=source.indexOf('/** Called from sync',start);
+  assert.ok(start>=0&&end>start);
+  const ctx={db_1:db,manage_1:{Bad:Error}};
+  runInNewContext(source.slice(start,end),ctx);
+  return {state,cancel:()=>ctx.cancelRequest(state,{requestId:1})};
+}
+test('cancelling a prepared plan or analysis closes its awaiting parent atomically',async()=>{
+  for(const purpose of ['plan','review','advice','extract']){
+    const f=cancellationFixture({purpose});
+    await f.cancel();
+    assert.equal(f.state.request.Status,'cancelled');
+    assert.equal(f.state.parentStatus,purpose==='plan'?'rejected':'dismissed');
+    assert.equal((await f.cancel()).unchanged,true);
+  }
+  const failed=cancellationFixture({failParent:true});
+  await assert.rejects(failed.cancel(),/parent-write-failed/);
+  assert.equal(failed.state.request.Status,'prepared');
+  assert.equal(failed.state.parentStatus,'awaiting-reply');
+});
+test('sent requests and concurrent sends cannot be cancelled; historical decisions remain unchanged',async()=>{
+  for(const opts of [{status:'sent'},{race:true}]){
+    const f=cancellationFixture(opts);
+    await assert.rejects(f.cancel(),/request-not-cancellable/);
+    assert.equal(f.state.parentStatus,'awaiting-reply');
+  }
+  const historical=cancellationFixture({parentStatus:'approved'});
+  await historical.cancel();
+  assert.equal(historical.state.parentStatus,'approved');
+});

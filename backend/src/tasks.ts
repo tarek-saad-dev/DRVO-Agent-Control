@@ -332,8 +332,43 @@ export async function pendingRequests(pool: Pool, agentId: string) {
 }
 
 export async function cancelRequest(pool: Pool, b: any) {
-  await q(pool, `UPDATE work.ExecutionRequests SET Status = N'cancelled' WHERE RequestId = @r AND Status = N'prepared'`, { r: [T.big(), b.requestId] });
-  return { ok: true };
+  const id = Number(b.requestId);
+  if (!Number.isSafeInteger(id) || id < 1) throw new Bad('request-not-found');
+  return inTx(pool, async (tx) => {
+    const params: P = { r: [T.big(), id] };
+    const rows = await q(tx, 'SELECT Status, Purpose, RefId FROM work.ExecutionRequests WHERE RequestId = @r', params);
+    const request = rows[0];
+    if (!request) throw new Bad('request-not-found');
+    if (request.Status === 'cancelled') return { ok: true, unchanged: true };
+    if (request.Status !== 'prepared') throw new Bad('request-not-cancellable');
+    // Use the same parent-first lock order as manual reply ingestion. A
+    // cancellation must not race an already accepted reply or close a sent request.
+    const parent: P = { i: [T.big(), request.RefId] };
+    let parentStatus: string | null = null;
+    if (request.Purpose === 'plan' && request.RefId != null) {
+      const plan = await q(tx, 'SELECT Status FROM ai.Plans WITH (UPDLOCK, ROWLOCK) WHERE PlanId = @i', parent);
+      parentStatus = plan[0]?.Status ?? null;
+    } else if (['review','advice','extract'].includes(request.Purpose) && request.RefId != null) {
+      parent.k = [T.str(20), request.Purpose];
+      const analysis = await q(tx, 'SELECT Status FROM ai.Analyses WITH (UPDLOCK, ROWLOCK) WHERE AnalysisId = @i AND Kind = @k', parent);
+      parentStatus = analysis[0]?.Status ?? null;
+    }
+    const changed = await q(tx, "UPDATE work.ExecutionRequests SET Status = N'cancelled' OUTPUT INSERTED.RequestId WHERE RequestId = @r AND Status = N'prepared'", params);
+    if (!changed.length) {
+      const current = await q(tx, 'SELECT Status FROM work.ExecutionRequests WHERE RequestId = @r', params);
+      if (current[0]?.Status === 'cancelled') return { ok: true, unchanged: true };
+      throw new Bad('request-not-cancellable');
+    }
+    // Do not overwrite historical decisions. Retain the request and its parent.
+    if (parentStatus === 'awaiting-reply') {
+      if (request.Purpose === 'plan') {
+        await q(tx, "UPDATE ai.Plans SET Status = N'rejected', DecidedAt = SYSUTCDATETIME() WHERE PlanId = @i AND Status = N'awaiting-reply'", parent);
+      } else {
+        await q(tx, "UPDATE ai.Analyses SET Status = N'dismissed', DecidedAt = SYSUTCDATETIME() WHERE AnalysisId = @i AND Kind = @k AND Status = N'awaiting-reply'", parent);
+      }
+    }
+    return { ok: true };
+  });
 }
 
 /** Called from sync (extension reports a verified send of a prepared request). */
