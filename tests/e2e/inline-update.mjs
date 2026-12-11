@@ -53,7 +53,22 @@ try{
  assert.equal(id,'eonbilgoipcmbfneflamndjcbifckpmc');
  // Keep a non-extension page open so the browser has a live window when Chrome
  // destroys extension pages during reload.
- const anchor=await context.newPage();await anchor.goto('about:blank');
+ const anchor=await context.newPage();
+ // Reproduce the supported unpacked-install setting of the operator's Chrome.
+ // Only this disposable profile is modified; no browser security flags disabled.
+ await anchor.goto('chrome://extensions/');
+ const devMode=anchor.locator('extensions-manager extensions-toolbar #devMode');
+ await devMode.waitFor({state:'visible'});
+ if(await devMode.getAttribute('aria-pressed')!=='true' && await devMode.getAttribute('aria-checked')!=='true') {
+   const checked=await devMode.evaluate(e=>Boolean(e.checked));
+   if(!checked) await devMode.click();
+ }
+ await anchor.waitForFunction(()=>{
+   const t=document.querySelector('extensions-manager')?.shadowRoot?.querySelector('extensions-toolbar')?.shadowRoot?.querySelector('#devMode');
+   return t?.checked===true || t?.getAttribute('aria-pressed')==='true' || t?.getAttribute('aria-checked')==='true';
+ });
+ console.log('PASS disposable Chrome Developer mode enabled');
+ await anchor.goto('about:blank');
  const page=await context.newPage();
  await page.goto('chrome-extension://'+id+'/src/ui/sidepanel.html?view=workspace');
  const initial=context.pages().length;
