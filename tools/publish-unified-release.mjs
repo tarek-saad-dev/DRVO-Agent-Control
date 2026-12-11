@@ -123,10 +123,11 @@ export async function downloadBuildArtifact({ request, buildId, name, dir }) {
   }
 }
 
-export async function publishUnified({ approvedCommit, keyFile, request = publisherRequest, signerRoot = ROOT, publish = false }) {
+export async function publishUnified({ approvedCommit, keyFile, request = publisherRequest, signerRoot = ROOT, publish = false, authorizeCandidate = async () => {} }) {
   if (approvedCommit) assert(COMMIT.test(approvedCommit), 'Use an exact 40-character commit SHA.');
   const candidate = await inspect(request, approvedCommit);
   if (candidate.state === 'already-published') return candidate;
+  await authorizeCandidate(candidate);
   if (!publish) return { ...candidate, state: 'ready-to-sign' };
   assert(typeof keyFile === 'string' && path.isAbsolute(keyFile), 'Use an absolute private key path outside the repository.');
   const keyPath = path.relative(signerRoot, keyFile);
@@ -157,6 +158,7 @@ export async function publishUnified({ approvedCommit, keyFile, request = publis
     const expected = await Promise.all(assets.map(async name => ({ name, ...await fileDigest(path.join(out, name)) })));
     const again = await inspect(request, approvedCommit);
     assert(!again.state && again.commit === candidate.commit && again.buildId === candidate.buildId, 'Candidate changed before publication.');
+    await authorizeCandidate(candidate);
     await request(['release','create',candidate.tag,...assets.map(a => path.join(out,a)), '--repo',REPO,
       '--target',candidate.commit,'--draft','--title','DRVO Agent Control ' + candidate.tag,'--generate-notes']);
     // Only a verified complete draft may be made visible. A failed/uncertain upload remains a draft;
@@ -172,6 +174,7 @@ export async function publishUnified({ approvedCommit, keyFile, request = publis
       const cmp = await api(request, '/compare/' + candidate.commit + '...' + head.commit.sha);
       assert(cmp.status === 'ahead' || cmp.status === 'identical', 'Candidate no longer in main history.');
     }
+    await authorizeCandidate(candidate);
     await request(['release','edit',candidate.tag,'--repo',REPO,'--draft=false']);
     const released = await api(request, '/releases/tags/' + candidate.tag);
     assert(released.draft === false && released.prerelease === false && released.id === draft.id, 'Publication outcome uncertain; inspect release.');
