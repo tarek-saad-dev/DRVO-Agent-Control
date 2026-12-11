@@ -52,7 +52,9 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
         'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
       });
       const status = state();
-      const selection = catalogSelection(url);
+      const requestedSection = url.searchParams.get('section');
+      const section = requestedSection === 'development' || requestedSection === 'updates' ? requestedSection : 'overview';
+      const selection = section === 'overview' ? catalogSelection(url) : null;
       const available = status.online && last.health.catalogEnabled === true && last.health.database === 'ready';
       if (!available) catalog.clear();
       const rows = selection && available ? catalog.read(selection) : null;
@@ -62,7 +64,7 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
         choice: canAct ? actions.offer(taskId, rowStatus, planId) : null,
       })) };
       return res.end(renderWorkspace(status, {
-        selection, available, rows: catalogRows, managerAvailable: !!manager && !canManage,
+        section, selection, available, rows: catalogRows, managerAvailable: !!manager && !canManage,
         taskOutcome: canManage ? actions.status(url.searchParams.get('action')) : null,
         actionId: url.searchParams.get('action'),
       }));

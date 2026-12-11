@@ -52,28 +52,80 @@ function renderCatalog({ selection, available, rows, taskOutcome, actionId }) {
     catalogUrl(view, page) + (taskOutcome ? '&amp;action=' + encodeURIComponent(actionId) : '') + '">تحديث الصفحة</a>' + next + '</div></section>';
 }
 
+const REPOSITORY = 'https://github.com/tarek-saad-dev/DRVO-Agent-Control';
+const LOCAL = 'http://127.0.0.1:47321/';
+const developmentLinks = [
+  ['المستودع', 'GitHub Repository', '', 'الكود الرئيسي للمشروع والفروع والملفات.'],
+  ['التغييرات', 'Commits', '/commits/main/', 'سجل التطوير على الفرع الرئيسي.'],
+  ['طلبات الدمج', 'Pull Requests', '/pulls', 'مراجعة التعديلات قبل الدمج.'],
+  ['البناء والاختبارات', 'GitHub Actions', '/actions', 'نتائج البناء والاختبارات السحابية.'],
+  ['الإصدارات المعتمدة', 'Releases', '/releases', 'الحزم المنشورة وملف التوقيع.'],
+  ['خطة المشروع', 'Master Plan', '/blob/main/MASTER_IMPLEMENTATION_PLAN.md', 'المراحل والمتطلبات المعتمدة.'],
+  ['حالة التنفيذ', 'Implementation Status', '/blob/main/MASTER_IMPLEMENTATION_STATUS.md', 'آخر تسليم موثق في المستودع.'],
+];
+
+function externalLink(href, label, className = 'button') {
+  return '<a class="' + className + '" href="' + href + '" rel="noreferrer">' + label + '</a>';
+}
+
+function renderDevelopment() {
+  return '<section class="panel"><div class="panel-heading"><div><h2>التطوير من أي مكان</h2>' +
+    '<p>المستودع الخاص هو مصدر الكود. يمكن متابعة التطوير والبناء حتى عندما يكون Windows غير متصل.</p></div>' +
+    '<span class="tag">GitHub</span></div><div class="resource-grid">' +
+    developmentLinks.map(([label, en, path, description]) =>
+      '<a class="resource" href="' + REPOSITORY + path + '" rel="noreferrer"><span class="eyebrow" lang="en">' + en +
+      '</span><strong>' + label + '</strong><span>' + description + '</span></a>').join('') +
+    '</div><p class="note">تفتح هذه الروابط البيانات الفعلية على GitHub بعد تسجيل الدخول. لا يتم عرض حالة بناء أو إصدار غير متحقق منها هنا.</p></section>' +
+    '<section class="panel"><h2>مسار الإصدار</h2><ol class="release-flow"><li>تطوير ومراجعة الكود</li><li>البناء على GitHub</li><li>التوقيع والاعتماد</li><li>استقبال الإصدار على الأجهزة</li></ol>' +
+    '<p>التوقيع يتم باستخدام المفتاح الموثوق خارج GitHub. لا يحتاج تطوير الكود إلى تشغيل الجهاز المحلي.</p>' +
+    '<a class="button primary" href="/?section=updates">مركز التحديثات</a></section>';
+}
+
+function renderUpdates(online, health) {
+  const components = [
+    ['Chrome Extension', 'التحقق من الحزمة والتثبيت من Update Center المحلي، ثم Reload عند الحاجة.'],
+    ['Windows Backend', 'تحديث موقع وتوافق SQL ثم إعادة تشغيل مضبوطة.'],
+    ['Windows Bridge', 'تحديث محلي معتمد، يدوي أو تلقائي حسب الإعدادات.'],
+    ['Workspace', 'استقبال نسخة الواجهة المحلية المعتمدة.'],
+    ['VPS Backend', 'تفعيل الإصدار الموقع باستخدام آلية نشر الخادم الحالية.'],
+  ];
+  return '<section class="panel"><div class="panel-heading"><div><h2>الإصدارات والتحديثات</h2>' +
+    '<p>المصدر المعتمد هو GitHub Releases. التثبيت يتم بعد التحقق من التوقيع والتوافق على الجهاز المستهدف.</p></div>' +
+    externalLink(REPOSITORY + '/releases', 'الإصدارات المنشورة') + '</div><dl class="component-list">' +
+    components.map(([name, description]) => '<div><dt lang="en">' + name + '</dt><dd>' + description + '</dd></div>').join('') +
+    '</dl><p class="note">إصدار Backend المبلغ عنه: <bdi>' + (online ? health?.backend ?? '—' : '—') +
+    '</bdi>. لا تتوفر بعد قائمة الإصدارات المثبتة لكل المكونات من الخادم.</p></section>' +
+    '<section class="panel"><h2>تحديث Windows</h2><p>افتح مركز التحديثات على جهاز Windows نفسه للتحقق من الإصدارات المعتمدة وتثبيتها أو الرجوع عنها.</p>' +
+    (online ? externalLink(LOCAL + '#/updates', 'فتح Update Center المحلي', 'button primary') :
+      '<p class="note">الجهاز غير متصل؛ التثبيت المحلي غير متاح الآن. يمكنك متابعة الإصدارات المنشورة من GitHub.</p>') +
+    '<p class="note">الرابط المحلي يعمل فقط على الجهاز الذي يشغّل DRVO. لا يُنفذ الموقع أوامر نشر عن بُعد.</p></section>';
+}
+
 export function renderWorkspace({ online, lastSeen, health }, catalog = {}) {
+  const section = catalog.section === 'development' || catalog.section === 'updates' ? catalog.section : 'overview';
   const last = lastSeen === null ? 'لم يتصل الجهاز بعد' : new Date(lastSeen).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   const metrics = [
+    ['المشاريع', health?.overview?.projects ?? '—'],
+    ['الوكلاء', health?.overview?.agents ?? '—'],
+    ['المهام', health?.overview?.tasks ?? '—'],
     ['الـBackend المحلي', health?.backend ?? '—'],
     ['مخطط SQL Server', health?.schema ?? '—'],
     ['قاعدة البيانات', health?.database === 'ready' ? 'متصلة' : 'غير متاحة'],
   ];
-  if (health?.overview) {
-    metrics.push(['المشاريع', health.overview.projects], ['الوكلاء', health.overview.agents], ['المهام', health.overview.tasks]);
-  }
-  const nav = Object.entries(CATALOG_VIEWS).map(([view, section]) =>
-    '<a' + (catalog.selection?.view === view ? ' aria-current="page"' : '') +
-    ' href="' + catalogUrl(view) + '">' + section.label + '</a>').join('');
+  const navLink = (href, label, active) => '<a' + (active ? ' aria-current="page"' : '') + ' href="' + href + '">' + label + '</a>';
+  const nav = Object.entries(CATALOG_VIEWS).map(([view, spec]) =>
+    navLink(catalogUrl(view), spec.label, section === 'overview' && catalog.selection?.view === view)).join('');
   const cards = metrics.map(([label, value]) => `<div class="metric"><dt>${label}</dt><dd>${value}</dd></div>`).join('');
+  const heading = section === 'development' ? 'مركز التطوير' : section === 'updates' ? 'مركز التحديثات' :
+    catalog.selection ? CATALOG_VIEWS[catalog.selection.view].label : 'نظرة عامة';
+  const overview = '<dl class="metrics">' + cards + '</dl>' + renderCatalog(catalog) +
+    '<section class="panel"><h2>مساحة العمل المحلية</h2><p>المشاريع والوكلاء والمحادثات والملفات والموافقات الكاملة تظل على Windows. فتح الواجهة المحلية يتطلب استخدام جهاز Windows الذي يشغّل DRVO.</p>' +
+    (online ? externalLink(LOCAL, 'فتح Workspace المحلية', 'button primary') : '<p class="note">الجهاز غير متصل حاليًا.</p>') + '</section>';
   return `<!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DRVO Workspace</title><style>${css}</style></head>
-<body><header class="top"><a href="/" class="brand">DRVO Workspace</a><div class="directory-actions"><a class="button" href="/">تحديث الحالة</a>${catalog.managerAvailable ? '<a class="button" href="/?view=tasks&amp;operator=1">إدارة المهام</a>' : ''}</div></header>
-<main><nav class="sections" aria-label="أقسام Workspace"><a href="/">التشغيل</a>${nav}</nav><div class="intro"><div><h1>لوحة التشغيل</h1><p>Windows · آخر اتصال <bdi>${last}</bdi></p></div>
-<span class="state ${online ? 'online' : 'offline'}">${online ? 'الجهاز متصل' : 'الجهاز غير متصل'}</span></div>
-<dl class="metrics">${cards}</dl>
-${renderCatalog(catalog)}
-<section class="panel"><h2>الإدارة والتنفيذ على الجهاز</h2><p>افتح Workspace المحلية من نفس جهاز Windows للوصول إلى المشاريع والوكلاء والمحادثات والموافقات.</p>
-<a class="button primary" href="http://127.0.0.1:47321/" rel="noreferrer">فتح Workspace المحلية</a></section>
-</main></body></html>`;
+<body><a class="skip" href="#main">انتقل للمحتوى</a><header class="top"><a href="/" class="brand"><span class="brand-mark" aria-hidden="true">D</span><span>DRVO <small>COMPANY OS</small></span></a><div class="directory-actions"><span class="tag">Hosted Workspace</span><a class="button" href="/">تحديث الحالة</a>${catalog.managerAvailable ? '<a class="button" href="/?view=tasks&amp;operator=1">إدارة المهام</a>' : ''}</div></header>
+<div class="shell"><aside class="sidebar"><nav class="sections" aria-label="أقسام Workspace"><span class="nav-caption">مساحة العمل</span>${navLink('/', 'نظرة عامة', section === 'overview' && !catalog.selection)}${nav}<span class="nav-caption">التطوير والنظام</span>${navLink('/?section=development', 'مركز التطوير', section === 'development')}${navLink('/?section=updates', 'مركز التحديثات', section === 'updates')}</nav><div class="sidebar-foot">DRVO TECH · Windows + VPS</div></aside>
+<main id="main"><div class="intro"><div><div class="eyebrow">DRVO WORKSPACE</div><h1>${heading}</h1><p>Windows · آخر اتصال <bdi>${last}</bdi></p></div><span class="state ${online ? 'online' : 'offline'}">${online ? 'الجهاز متصل' : 'الجهاز غير متصل'}</span></div>
+${section === 'development' ? renderDevelopment() : section === 'updates' ? renderUpdates(online, health) : overview}
+<footer>DRVO Tech · GitHub هو مصدر التطوير · البيانات الخاصة على Windows</footer></main></div></body></html>`;
 }

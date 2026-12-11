@@ -89,3 +89,43 @@ test('authenticated Workspace requests one typed page and Windows returns only l
   now += 90_001;
   assert.doesNotMatch(await page(), /needs-review|task&lt;/);
 });
+
+test('development and update pages remain authenticated and honest while Windows is offline', async (t) => {
+  const deviceToken = 'd'.repeat(64);
+  const viewToken = 'v'.repeat(64);
+  const server = createControlPlane({ deviceId: 'windows', deviceToken, viewToken });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const auth = { authorization: 'Basic ' + Buffer.from('workspace:' + viewToken).toString('base64') };
+  for (const section of ['development', 'updates']) {
+    assert.equal((await fetch(base + '/?section=' + section)).status, 401);
+    const response = await fetch(base + '/?section=' + section, { headers: auth });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.match(response.headers.get('content-security-policy'), /default-src 'none'/);
+    const html = await response.text();
+    assert.ok(html.includes('aria-current="page" href="/?section=' + section + '"'));
+    assert.ok(html.includes('الجهاز غير متصل'));
+    assert.ok(html.includes('https://github.com/tarek-saad-dev/DRVO-Agent-Control/releases'));
+    assert.ok(!html.includes('http://127.0.0.1:47321/#/updates'));
+    assert.ok(!html.includes(deviceToken) && !html.includes(viewToken));
+    if (section === 'development') {
+      assert.ok(html.includes('/actions'));
+      assert.ok(html.includes('/pulls'));
+    }
+  }
+  const beat = (payload) => fetch(base + '/v1/heartbeat', {
+    method: 'POST', headers: { authorization: 'Bearer ' + deviceToken, 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  }).then((r) => r.json());
+  const health = { protocol: 1, backend: '0.3.3', schema: 6, database: 'ready', catalogEnabled: true };
+  await beat(health);
+  const page = await fetch(base + '/?section=updates&view=tasks', { headers: auth }).then((r) => r.text());
+  assert.ok(page.includes('http://127.0.0.1:47321/#/updates'));
+  assert.ok(page.includes('0.3.3'));
+  assert.equal((await beat(health)).catalogRequest, undefined);
+  const fallback = await fetch(base + '/?section=unknown', { headers: auth }).then((r) => r.text());
+  assert.ok(fallback.includes('نظرة عامة'));
+  assert.ok(!fallback.includes('unknown'));
+});
