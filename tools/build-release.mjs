@@ -10,6 +10,7 @@ import { readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync, statSync, 
 import { createHash } from 'node:crypto';
 import { deflateRawSync, crc32 } from 'node:zlib';
 import path from 'node:path';
+import { verifyAutoContinuePolicy } from './verify-auto-continue-policy.mjs';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -23,6 +24,7 @@ const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
 });
 
 export function buildRelease({ outDir = path.join(root, 'release') } = {}) {
+  verifyAutoContinuePolicy(root);
   const manifest = JSON.parse(readFileSync(path.join(root, 'manifest.json'), 'utf8'));
   const name = `DRVO-Agent-Control-${manifest.version}`;
   const dest = path.join(outDir, name);

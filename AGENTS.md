@@ -22,7 +22,7 @@ These rules apply to every human or AI agent (Cursor, Claude, Codex, …) workin
 - Never automatically or programmatically extract ChatGPT output. The page script may read only UI state (composer empty/enabled, send button available, the *count* of user-message elements, the URL path, short status/alert banners). It must never read assistant message text.
 - Never reverse engineer or call private ChatGPT APIs. Never bypass usage limits, CAPTCHA, authentication, account or model restrictions. No anti-detection techniques.
 - Never use iframe workarounds, disable browser security or bypass Content Security Policy.
-- Live ChatGPT submissions: single, explicitly authorized commands only (live toggle + per-send confirmation + at most one per agent per 30 s). No unattended loops, no automatic retries.
+- Live ChatGPT submissions require the live toggle and 30-second interval. Manual and task sends require per-send confirmation. An explicit Start authorizes only that agent’s bounded Auto Continue run. Never retry an unknown outcome.
 - Develop and test orchestration logic against the local mock page (`tests/mock/`), not live conversations.
 
 ## Safety behaviour of the command engine
@@ -81,4 +81,4 @@ These rules apply to every human or AI agent (Cursor, Claude, Codex, …) workin
 - Start with MASTER_IMPLEMENTATION_STATUS.md and MASTER_IMPLEMENTATION_PLAN.md. Complete P0 first. Verify actual source, deployed versions and build evidence independently.
 - Use the private GitHub repository for all distributable source. Install locked dependencies with npm ci at the root and in backend/. Run the clean-build workflow before handing off. Keep production SQL, conversations, files and credentials on the Windows node.
 - Reuse the existing staged deployment and rollback tools. Verify Chrome's loaded path and same-ID storage preservation before migrating it. Signed update delivery is pending.
-- Per-send approval is required for ChatGPT. Treat any existing unattended live path as a defect. Test automatically against local mocks and verify on the dedicated test conversation only using the supported approval flow.
+- Do not edit src/lib/auto-continue-policy.js, src/lib/auto-continue.js, the owner approval lock or its verifier without explicit user approval for those exact changes. Do not use the publisher key to renew the signed lock without that approval. Test automatic runs only with local mocks.

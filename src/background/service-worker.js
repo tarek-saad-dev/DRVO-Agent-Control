@@ -4,7 +4,8 @@
 // automatically (simulation); ChatGPT agents are operator-mediated — DRVO prepares and associates
 // each instruction with its task, the operator confirms every live send (Phase 01 engine), and
 // results / reviews are entered by the operator. ChatGPT output is never read.
-import { classifyUrl, sameConversation } from '../lib/policy.js';
+import { autoContinueSendPolicy } from '../lib/auto-continue-policy.js';
+import { classifyUrl, sameConversation, LIMITS } from '../lib/policy.js';
 import { getAgents, getAgent, addAgent, removeAgent, updateAgent, replaceConversation as replaceRegistryConversation } from '../lib/registry.js';
 import { Orchestrator, ChromeStorageStore, RoutingTransport } from '../orchestrator/orchestrator.js';
 import { MockPageTransport } from '../orchestrator/mock-page-transport.js';
@@ -125,14 +126,16 @@ const AC_CONFIG_KEY = 'autoContinue';          // local: per-agent settings (ena
 const AC_MARKER_KEY = 'autoContinueActive';    // local: agents with an active run (detects browser restarts)
 const AC_RUNS_KEY = 'autoContinueRuns';        // session: run state (survives worker restarts, not browser restarts)
 const autoContinue = createAutoContinue({
+  runtimeVersion: chrome.runtime.getManifest().version,
   getAgent,
   modeFor: (agent) => (supports(adapterForTarget(agent.targetId)?.id, 'unattendedSubmission') ? 'continue' : 'prepare'),
-  submit: async (agentId, prompt) => {
-    await storageGuard();
-    const r = await engine.submit(agentId, prompt, {}, chromeAdapter);
-    runUpdateCheck('after-send');
-    return r;
-  },
+  ...autoContinueSendPolicy({
+    getAgent, getSettings, checkStorage: storageGuard,
+    canContinue: (agent) => supports(adapterForTarget(agent.targetId)?.id, 'unattendedSubmission'),
+    submit: (agentId, prompt, authorization) => engine.submit(agentId, prompt, authorization, chromeAdapter),
+    afterSend: () => runUpdateCheck('after-send'),
+    liveIntervalMs: LIMITS.liveMinIntervalMs,
+  }),
   resample: (agentId) => readinessMonitor.sampleNow(agentId),
   // v0.2.9: the conversation is full → copy its last replies into a new chat and follow it.
   rollover: async (agentId, prompt) => {

@@ -3,14 +3,19 @@
 // intercepted locally by Playwright — no request reaches the internet.
 // Usage: npm run test:autocontinue
 import { chromium } from 'playwright';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startMockServer } from '../mock/server.mjs';
+import { Deployer } from '../../tools/deploy.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const evidenceDir = path.join(root, 'docs', 'evidence', 'auto-continue');
+const packaged = process.env.DRVO_PACKAGED_AUTO_CONTINUE === '1';
+const version = JSON.parse(readFileSync(path.join(root, 'manifest.json'), 'utf8')).version;
+const extensionRoot = packaged ? path.join(root, 'release', 'DRVO-Agent-Control-' + version) : root;
+const evidenceDir = path.join(root, 'docs', 'evidence', process.env.DRVO_AUTO_CONTINUE_FILTER ? 'auto-continue-focused' : 'auto-continue');
 const PORT = 4176;
 const M = (id, q = 'ui=live&duration=1200') => `http://127.0.0.1:${PORT}/mock/c/${id}${q ? `?${q}` : ''}`;
 const PROMPT = 'كمل تنفيذ';
@@ -20,10 +25,18 @@ let context, panel, userDataDir;
 function assert(c, what) { if (!c) throw new Error(`Assertion failed: ${what}`); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+async function interceptChatGPT() {
+    await context.route('https://chatgpt.com/**', async (route) => {
+      const u = new URL(route.request().url());
+      if (u.pathname === '/mock/mock.js') return route.fulfill({ contentType: 'text/javascript', body: await readFile(path.join(root, 'tests/mock/mock.js')) });
+      return route.fulfill({ contentType: 'text/html', body: await readFile(path.join(root, 'tests/mock/conversation.html')) });
+    });
+}
+
 async function launch() {
   context = await chromium.launchPersistentContext(userDataDir, {
     channel: 'chromium', headless: true, viewport: { width: 1200, height: 900 },
-    args: [`--disable-extensions-except=${root}`, `--load-extension=${root}`],
+    args: [`--disable-extensions-except=${extensionRoot}`, `--load-extension=${extensionRoot}`],
   });
   let [sw] = context.serviceWorkers();
   if (!sw) sw = await context.waitForEvent('serviceworker');
@@ -32,6 +45,7 @@ async function launch() {
   await panel.setViewportSize({ width: 420, height: 1400 });
   await panel.goto(`chrome-extension://${extId}/src/ui/sidepanel.html`);
   await panel.waitForSelector('[data-testid=version]');
+  if (packaged) assert(await panel.evaluate(() => chrome.runtime.getManifest().version) === version, 'expected packaged version is running');
 }
 
 const msg = (type, payload = {}) => panel.evaluate(([type, payload]) => chrome.runtime.sendMessage({ type, ...payload }), [type, payload]);
@@ -89,6 +103,8 @@ async function waitRun(agentId, pred, timeout = 30000, label = 'run state') {
 }
 
 async function t(name, fn) {
+  if (packaged && !name.startsWith('ChatGPT Start')) return;
+  if (process.env.DRVO_AUTO_CONTINUE_FILTER && !name.includes(process.env.DRVO_AUTO_CONTINUE_FILTER)) return;
   const started = Date.now();
   try {
     const evidence = await fn();
@@ -104,7 +120,8 @@ async function t(name, fn) {
 async function main() {
   await rm(evidenceDir, { recursive: true, force: true });
   await mkdir(evidenceDir, { recursive: true });
-  const server = await startMockServer(PORT);
+  if (packaged) new Deployer(root).verifyRelease(version);
+  const server = packaged ? null : await startMockServer(PORT);
   userDataDir = await mkdtemp(path.join(tmpdir(), 'drvo-ac-'));
   await launch();
   await msg('setSettings', { patch: { armDelayMs: 500 } });
@@ -282,33 +299,62 @@ async function main() {
     return { stopReason: r.stopReason, attempts: s.swallowed };
   });
 
-  await t('ChatGPT adapter stages every prompt for explicit approval', async () => {
-    await context.route('https://chatgpt.com/**', async (route) => {
-      const u = new URL(route.request().url());
-      if (u.pathname === '/mock/mock.js') return route.fulfill({ contentType: 'text/javascript', body: await readFile(path.join(root, 'tests/mock/mock.js')) });
-      return route.fulfill({ contentType: 'text/html', body: await readFile(path.join(root, 'tests/mock/conversation.html')) });
-    });
+  await t('ChatGPT Start sends exactly five prompts from the released package', async () => {
+    await interceptChatGPT();
     const conversation = 'https://chatgpt.com/g/g-p-test/c/00000000-0000-4000-8000-000000000001';
     const live = await context.newPage();
     await live.goto(`${conversation}?ui=live&duration=1500`);
     await live.waitForSelector('.composer .ProseMirror');
     const seeded = await register(conversation, 'DRVO Project Test Agent');
     await waitReady('DRVO Project Test Agent', 20000);
-    await configure('DRVO Project Test Agent', { max: 2 });
-    assert(/Auto Prepare/.test(await card('DRVO Project Test Agent').locator('[data-testid=ac-mode]').textContent()));
+    await configure('DRVO Project Test Agent', { max: 5 });
+    assert(!/Auto Prepare/.test(await card('DRVO Project Test Agent').locator('[data-testid=ac-mode]').textContent()), 'Auto Continue, not Auto Prepare');
     await msg('setSettings', { patch: { liveEnabled: true } });
+    const refused = await msg('send', { agentId: seeded.id, command: PROMPT });
+    assert(refused?.data?.code === 'live-not-confirmed', 'manual sends still require confirmation');
     await card('DRVO Project Test Agent').locator('[data-testid=ac-start]').click();
-    await waitRun(seeded.id, (x) => x?.phase === 'awaiting-approval');
-    assert((await mockState(live)).submitted.length === 0, 'Start only stages');
-    await msg('send', { agentId: seeded.id, command: PROMPT });
-    assert((await mockState(live)).submitted.length === 0, 'unconfirmed send refused');
-    await msg('send', { agentId: seeded.id, command: PROMPT, liveConfirmed: true });
-    await waitRun(seeded.id, (x) => x?.phase === 'awaiting-approval' && x.cycles === 1, 25000);
-    assert((await mockState(live)).submitted.length === 1, 'next prompt only staged');
+    await live.bringToFront();
+    const end = await waitRun(seeded.id, (r) => r?.phase === 'awaiting-approval' ||
+      r?.status === 'completed' || r?.status === 'stopped', 175000);
+    assert(end.phase !== 'awaiting-approval', 'Start must not wait for per-cycle approval');
+    assert(end.status === 'completed' && end.cycles === 5, JSON.stringify(end));
+    assert(JSON.stringify((await mockState(live)).submitted) === JSON.stringify(Array(5).fill(PROMPT)), 'exactly five Arabic prompts');
+    await sleep(1000);
+    assert((await mockState(live)).submitted.length === 5, 'no extra send after the cycle limit');
     await msg('setSettings', { patch: { liveEnabled: false } });
     await live.close();
     await context.unroute('https://chatgpt.com/**');
-    return { approvedSends: 1, unattendedSends: 0, liveAfter: false };
+    return { cycles: end.cycles, verifiedContinuations: end.continuations, packaged };
+  });
+
+  await t('ChatGPT Start stops after an unknown send on a background tab', async () => {
+    await interceptChatGPT();
+    const conversation = 'https://chatgpt.com/g/g-p-test/c/00000000-0000-4000-8000-000000000002';
+    const page = await context.newPage();
+    await page.goto(conversation + '?ui=live&swallow=1');
+    await page.waitForSelector('.composer .ProseMirror');
+    await page.evaluate(() => {
+      document.addEventListener('click', (event) => {
+        if (event.target.closest('button[aria-label="Send"]')) {
+          window.__mock.swallowed = (window.__mock.swallowed || 0) + 1;
+        }
+      }, true);
+    });
+    const agent = await register(conversation, 'Background ChatGPT');
+    await waitReady('Background ChatGPT');
+    await configure('Background ChatGPT', { max: 5 });
+    await msg('setSettings', { patch: { liveEnabled: true } });
+    await panel.bringToFront();
+    await card('Background ChatGPT').locator('[data-testid=ac-start]').click();
+    const run = await waitRun(agent.id, (x) => x?.status === 'stopped', 40000);
+    const state = await mockState(page);
+    assert(['uncertain-submission', 'review-required'].includes(run.stopReason), JSON.stringify(run));
+    assert(!!(await storage()).agents.find((entry) => entry.id === agent.id)?.review, 'unknown outcome requires review');
+    assert(state.swallowed === 1 && state.submitted.length === 0, 'one attempted send and no retry');
+    await msg('setSettings', { patch: { liveEnabled: false } });
+    await page.close();
+    await context.unroute('https://chatgpt.com/**');
+    return { stopped: run.stopReason, attempts: state.swallowed };
   });
 
   await t('Browser restart: an active run is never resumed', async () => {
@@ -336,7 +382,8 @@ async function main() {
 
   await panel.screenshot({ path: path.join(evidenceDir, 'panel.png'), fullPage: true });
   await context.close();
-  server.close();
+  if (packaged) new Deployer(root).verifyRelease(version);
+  server?.close();
   await rm(userDataDir, { recursive: true, force: true });
   const summary = { ranAt: new Date().toISOString(), passed: results.filter((r) => r.pass).length, failed: results.filter((r) => !r.pass).length, results };
   await writeFile(path.join(evidenceDir, 'auto-continue-results.json'), JSON.stringify(summary, null, 2));

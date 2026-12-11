@@ -6,7 +6,7 @@ import { supports } from '../../src/adapters/capabilities.js';
 const flush = async (n = 12) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
 
 /** Deterministic world: fake clock + timers, in-memory stores, a scripted conversation page. */
-function world({ agents: agentList, mode = 'continue', submitImpl, sendGate, rolloverImpl, session = {}, local = {} } = {}) {
+function world({ agents: agentList, mode = 'continue', submitImpl, sendGate, rolloverImpl, session = {}, local = {}, runtimeVersion = 'dev' } = {}) {
   let t = 1000;
   const timers = [];
   const agents = new Map((agentList || [{ id: 'a1' }]).map((a) => [a.id, { tabId: 10, conversationId: `c-${a.id}`, connection: 'connected', targetId: 'mock', review: null, ...a }]));
@@ -22,7 +22,7 @@ function world({ agents: agentList, mode = 'continue', submitImpl, sendGate, rol
   const ac = createAutoContinue({
     getAgent: async (id) => (agents.has(id) ? structuredClone(agents.get(id)) : null),
     modeFor: (a) => (typeof mode === 'function' ? mode(a) : mode),
-    sendGate,
+    sendGate, runtimeVersion,
     submit: async (id, prompt) => {
       submits.push({ id, prompt, at: t });
       return submitImpl ? submitImpl(id, prompt) : { status: 'verified' };
@@ -295,7 +295,7 @@ test('UNKNOWN during settling never completes the cycle', async () => {
 });
 
 test('capability enforcement: adapters without unattendedSubmission (prepare mode) never submit; they stage the prompt and await approval', async () => {
-  assert.equal(supports('chrome-chatgpt', 'unattendedSubmission'), false);
+  assert.equal(supports('chrome-chatgpt', 'unattendedSubmission'), true);
   const w = await started({ mode: 'prepare', agents: [{ id: 'a1', targetId: 'chatgpt' }] });
   await w.operatorSend('a1');
   await w.respond('a1');
@@ -374,6 +374,25 @@ test('browser restart: an active run is never resumed', async () => {
   await w.respond('a1');
   assert.equal(w.submits.length, 0);
   assert.deepEqual(w.store.marker, []);
+});
+
+test('upgrade clears active and paused legacy runs without sending or losing settings', async () => {
+  const old = await started({ mode: 'prepare', runtimeVersion: '0.4.0' });
+  await flush();
+  assert.equal(old.run().phase, 'awaiting-approval');
+  for (const status of ['running', 'paused']) {
+    const runs = structuredClone(old.store.runs);
+    runs.a1.status = status;
+    delete runs.a1.runtimeVersion;
+    const next = world({ runtimeVersion: '0.4.1', local: { cfg: old.store.cfg, marker: ['a1'] }, session: { runs } });
+    await next.ac.ready();
+    assert.equal(next.run().stopReason, 'extension-updated');
+    assert.equal(next.run().staged, null);
+    assert.deepEqual(next.store.cfg, old.store.cfg);
+    assert.deepEqual(next.store.marker, []);
+    await next.respond('a1');
+    assert.equal(next.submits.length, 0);
+  }
 });
 
 test('service-worker restart keeps the run (same browser session); an interrupted submission becomes uncertain', async () => {

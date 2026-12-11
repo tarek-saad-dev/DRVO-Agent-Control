@@ -80,8 +80,8 @@ test('static scan: engine.submit has exactly four call sites, all guarded', () =
   // the orchestrator has no route to the ChatGPT adapter
   assert.match(sw, /const routes = \{ 'mock-virtual': sim \};/);
   assert.doesNotMatch(sw, /'chrome-chatgpt':/);
-  // Auto Continue cannot supply live confirmation.
-  assert.match(sw, /engine\.submit\(agentId, prompt, \{\}, chromeAdapter\)/);
+  // Only the isolated Auto Continue policy can supply live authorization.
+  assert.match(sw, /engine\.submit\(agentId, prompt, authorization, chromeAdapter\)/);
   assert.match(sw, /modeFor: \(agent\) => \(supports\(adapterForTarget\(agent\.targetId\)\?\.id, 'unattendedSubmission'\) \? 'continue' : 'prepare'\)/);
 });
 

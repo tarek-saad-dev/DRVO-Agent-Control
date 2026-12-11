@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import { verifyAutoContinuePolicy } from './verify-auto-continue-policy.mjs';
 import { packageComponent, signCatalog } from './update-release.mjs';
 
 const [mode, target, source, out, signingKey] = process.argv.slice(2);
@@ -12,6 +13,8 @@ if (mode === 'pack') {
     ? JSON.parse(readFileSync(path.join(source, 'package.json'), 'utf8')).version : version;
   await packageComponent(target, source, out, { version, commit, schema, runtimeVersion });
 } else if (mode === 'sign') {
+  verifyAutoContinuePolicy(process.cwd());
+  verifyAutoContinuePolicy(process.cwd(), path.join(source, 'release', 'DRVO-Agent-Control-' + version));
   await signCatalog({ extensionRoot: source, out, tag: target, commit, schema, pem: readFileSync(signingKey) });
 } else {
   throw new Error('Usage: update-build.mjs pack <component> <source> <output> | sign <tag> <extension-build-root> <output> <private-key-file>');
