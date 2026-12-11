@@ -135,10 +135,13 @@ export async function setDependency(pool: Pool, b: any) {
 }
 
 export async function setStatus(pool: Pool, b: any) {
+  return inTx(pool, (tx) => setStatusInTx(tx, b));
+}
+
+export async function setStatusInTx(tx: Tx, b: any) {
   const to = String(b.status || '');
   if (!TASK_STATUSES.includes(to)) throw new Bad('invalid-status');
   if (to === 'approved') throw new Bad('use-review-to-approve');
-  return inTx(pool, async (tx) => {
     const r = await q(tx, 'SELECT ProjectId, Status, AssignedAgentId, StartedAt FROM work.Tasks WITH (UPDLOCK, ROWLOCK) WHERE TaskId = @t AND Origin = N\'ui\'', { t: [T.str(150), b.taskId] });
     if (!r.length) throw new Bad('task-not-found');
     const from = r[0].Status as string;
@@ -164,7 +167,6 @@ export async function setStatus(pool: Pool, b: any) {
       await notify(tx, { projectId: r[0].ProjectId, from: r[0].AssignedAgentId, to: await reviewerFor(tx, b.taskId), taskId: b.taskId, kind: 'review', body: `تاسك جاهزة للمراجعة: ${ti[0]?.Title}`, auto: true });
     }
     return { ok: true, from, to };
-  });
 }
 
 /** A task is done only with evidence: every acceptance criterion verified, or a confirmed (verified) link such as a commit or test result. */
@@ -209,12 +211,15 @@ export async function addLink(pool: Pool, b: any) {
 }
 
 export async function reviewTask(pool: Pool, b: any) {
+  return inTx(pool, (tx) => reviewTaskInTx(tx, b));
+}
+
+export async function reviewTaskInTx(tx: Tx, b: any) {
   if (!['approved', 'changes-requested'].includes(b.decision)) throw new Bad('invalid-decision');
-  return inTx(pool, async (tx) => {
-    const r = await q(tx, 'SELECT Status, AssignedAgentId, ProjectId, Title FROM work.Tasks WHERE TaskId = @t', { t: [T.str(150), b.taskId] });
+    const r = await q(tx, 'SELECT Status, AssignedAgentId, ProjectId, Title FROM work.Tasks WITH (UPDLOCK, ROWLOCK) WHERE TaskId = @t', { t: [T.str(150), b.taskId] });
     if (!r.length) throw new Bad('task-not-found');
     if (r[0].Status !== 'needs-review') throw new Bad('task-not-awaiting-review');
-    if (b.reviewerId && b.reviewerId === r[0].AssignedAgentId) throw new Bad('reviewer-not-independent');
+    if (b.reviewerId && String(b.reviewerId).toLowerCase() === String(r[0].AssignedAgentId || '').toLowerCase()) throw new Bad('reviewer-not-independent');
     await checkReviewer(tx, b.reviewerId || null, r[0].ProjectId);
     if (b.decision === 'approved') await requireEvidence(tx, b.taskId);
     await q(tx, 'INSERT work.TaskReviews (TaskId, ReviewerId, Decision, Notes) VALUES (@t, @r, @d, @n)', { t: [T.str(150), b.taskId], r: [T.id(), b.reviewerId || null], d: [T.str(20), b.decision], n: [T.text(), b.notes ?? null] });
@@ -222,7 +227,6 @@ export async function reviewTask(pool: Pool, b: any) {
     await logTask(tx, b.taskId, 'review', b.notes || null, 'needs-review', b.decision, b.reviewerId || null);
     if (r[0].AssignedAgentId) await notify(tx, { projectId: r[0].ProjectId, from: b.reviewerId || null, to: r[0].AssignedAgentId, taskId: b.taskId, kind: 'review', body: `نتيجة مراجعة "${r[0].Title}": ${b.decision === 'approved' ? 'معتمدة' : 'مطلوب تعديلات'}${b.notes ? ` — ${b.notes}` : ''}`, auto: true });
     return { ok: true };
-  });
 }
 
 // ---------------- context package + execution requests ----------------
@@ -235,17 +239,18 @@ function relevanceTerms(task: any): string[] {
 
 export async function contextPackage(pool: Pool, agentId: string, taskId: string | null = null, replies = 5, maxChars = 9000) {
   const a = await q(pool, `SELECT a.Name AS name, a.Role AS role, a.Title AS title, a.Instructions AS instructions, p.ProjectId AS projectId, p.Name AS pname, p.Objective AS objective, p.Instructions AS pinstr, p.Rules AS rules
-    FROM core.Agents a JOIN core.Projects p ON p.ProjectId = a.ProjectId WHERE a.AgentId = @a`, { a: [T.id(), agentId] });
+    FROM core.Agents a JOIN core.Projects p ON p.ProjectId = a.ProjectId WHERE a.AgentId = @a AND a.IsDeleted = 0 AND a.ArchivedAt IS NULL`, { a: [T.id(), agentId] });
   if (!a.length) return null;
   const ag = a[0]; const lines: string[] = [];
   const sec = (h: string, body: string | null | undefined) => { if (body && String(body).trim()) lines.push(`## ${h}\n${String(body).trim()}`); };
   sec('المشروع', `${ag.pname}${ag.objective ? `\nالهدف: ${ag.objective}` : ''}`);
   sec('تعليمات المشروع', [ag.pinstr, ag.rules].filter(Boolean).join('\n'));
   sec('هويتك', `${ag.name}${ag.title ? ` — ${ag.title}` : ''}${ag.role ? ` (${ag.role})` : ''}${ag.instructions ? `\n${ag.instructions}` : ''}`);
-  const tid = taskId || (await q(pool, `SELECT TOP 1 TaskId FROM work.Tasks WHERE AssignedAgentId = @a AND Origin = N'ui' AND Status IN (N'in-progress', N'assigned', N'changes-requested') ORDER BY UpdatedAt DESC`, { a: [T.id(), agentId] }))[0]?.TaskId || null;
+  const tid = taskId || (await q(pool, `SELECT TOP 1 TaskId FROM work.Tasks WHERE AssignedAgentId = @a AND ProjectId = @p AND Origin = N'ui' AND Status IN (N'in-progress', N'assigned', N'changes-requested', N'ready') ORDER BY CASE Status WHEN N'in-progress' THEN 0 WHEN N'changes-requested' THEN 1 WHEN N'assigned' THEN 2 ELSE 3 END, UpdatedAt DESC`, { a: [T.id(), agentId], p: [T.str(100), ag.projectId] }))[0]?.TaskId || null;
   let task: any = null;
   if (tid) {
     const d = await taskDetail(pool, tid);
+    if (!d || String(d.task.projectId).toLowerCase() !== String(ag.projectId).toLowerCase() || String(d.task.agentId || '').toLowerCase() !== agentId.toLowerCase()) throw new Bad('task-context-outside-agent-scope');
     if (d) {
       task = d;
       const t = d.task;
@@ -255,7 +260,7 @@ export async function contextPackage(pool: Pool, agentId: string, taskId: string
       sec('ملاحظات المراجعة', d.reviews.slice(0, 2).filter((x: any) => x.notes).map((x: any) => `- ${x.decision}: ${x.notes}`).join('\n'));
     }
   }
-  const cp = await q(pool, 'SELECT TOP 1 Summary, NextAction FROM memory.AgentCheckpoints WHERE AgentId = @a ORDER BY CreatedAt DESC', { a: [T.id(), agentId] });
+  const cp = await q(pool, `SELECT TOP 1 cp.Summary, cp.NextAction FROM memory.AgentCheckpoints cp JOIN chat.Conversations c ON c.ConversationId = cp.ConversationId WHERE cp.AgentId = @a AND c.AgentId = @a AND c.ProjectId = @p ORDER BY cp.CreatedAt DESC`, { a: [T.id(), agentId], p: [T.str(100), ag.projectId] });
   if (cp.length) sec('آخر نقطة استعادة', [cp[0].Summary, cp[0].NextAction && `الخطوة التالية: ${cp[0].NextAction}`].filter(Boolean).join('\n'));
   // Context Engine: pick what is relevant to THIS task (keyword overlap with title/description/criteria), not just what is recent.
   const terms = relevanceTerms(task);
@@ -267,11 +272,11 @@ export async function contextPackage(pool: Pool, agentId: string, taskId: string
     sec('نتائج سابقة لهذه التاسك (مبلغ عنها، تحتاج تحقق)', prevRes.map((x: any) => `- ${String(x.r).slice(0, 400)}`).join('\n'));
     const ev = await q(pool, `SELECT TOP 6 LinkType AS ty, Ref AS ref, Confirmed AS c FROM work.TaskLinks WHERE TaskId = @t AND LinkType IN (N'test', N'github', N'evidence') ORDER BY LinkId DESC`, { t: [T.str(150), tid] });
     sec('أدلة ونتائج اختبارات', ev.map((x: any) => `- [${x.ty}${x.c ? ', مؤكد' : ', مبلغ عنه'}] ${String(x.ref).slice(0, 200)}`).join('\n'));
-    const fl = await q(pool, `SELECT TOP 6 FileName AS n FROM chat.Attachments WHERE TaskId = @t OR (ProjectId = @p AND TaskId IS NULL) ORDER BY AttachmentId DESC`, { t: [T.str(150), tid], p: [T.str(100), ag.projectId] });
+    const fl = await q(pool, `SELECT TOP 6 FileName AS n FROM chat.Attachments WHERE ProjectId = @p AND (TaskId = @t OR (TaskId IS NULL AND (AgentId IS NULL OR AgentId = @a))) ORDER BY AttachmentId DESC`, { t: [T.str(150), tid], p: [T.str(100), ag.projectId], a: [T.id(), agentId] });
     sec('ملفات متاحة', fl.map((x: any) => `- ${x.n}`).join('\n'));
   }
   const msgs = await q(pool, `SELECT TOP 5 m.Kind, m.Body, fa.Name AS fromName FROM collab.AgentMessages m LEFT JOIN core.Agents fa ON fa.AgentId = m.FromAgentId
-    WHERE m.ToAgentId = @a AND m.Status = N'open' AND (@t IS NULL OR m.TaskId IS NULL OR m.TaskId = @t) ORDER BY m.MessageId DESC`, { a: [T.id(), agentId], t: [T.str(150), tid] });
+    WHERE m.ToAgentId = @a AND m.ProjectId = @p AND m.Status = N'open' AND (@t IS NULL OR m.TaskId IS NULL OR m.TaskId = @t) ORDER BY m.MessageId DESC`, { a: [T.id(), agentId], p: [T.str(100), ag.projectId], t: [T.str(150), tid] });
   sec('رسائل وتسليمات مفتوحة لك', msgs.map((x: any) => `- (${x.Kind}${x.fromName ? ` من ${x.fromName}` : ''}) ${String(x.Body).slice(0, 700)}`).join('\n'));
   const kn = await q(pool, `SELECT TOP 80 Kind, Title, Body, Certainty, AgentId, Source, SourceRef FROM memory.KnowledgeRecords WHERE (ProjectId = @p OR ProjectId IS NULL) AND (AgentId IS NULL OR AgentId = @a) ORDER BY UpdatedAt DESC`, { p: [T.str(100), ag.projectId], a: [T.id(), agentId] });
   sec('معرفة المشروع (الأنسب للتاسك)', pick(kn, (x) => `${x.Title} ${x.Body}`, 6, (x) => (x.Certainty === 'confirmed' ? 1 : 0)).map((x: any) => `- [${x.Kind}${x.Certainty === 'assumed' ? ', افتراض' : ''}] ${x.Title}: ${String(x.Body).slice(0, 300)}${x.SourceRef || x.Source ? ` (مصدر: ${x.SourceRef || x.Source})` : ''}`).join('\n'));
@@ -280,9 +285,13 @@ export async function contextPackage(pool: Pool, agentId: string, taskId: string
   sec('قرارات مهمة', decPick.map((x: any) => `- ${x.Decision}`).join('\n'));
   const iss = await q(pool, `SELECT TOP 40 Title, Resolution, Status FROM memory.Issues WHERE ProjectId = @p ORDER BY IssueId DESC`, { p: [T.str(100), ag.projectId] });
   sec('مشاكل وحلول', pick(iss, (x) => `${x.Title} ${x.Resolution || ''}`, 4, (x) => (x.Status === 'open' ? 1 : 0)).map((x: any) => `- ${x.Title} (${x.Status})${x.Resolution ? ` → ${x.Resolution}` : ''}`).join('\n'));
-  const rep = await q(pool, `SELECT TOP (@n) Content FROM chat.Messages WHERE AgentId = @a AND Role = 2 ORDER BY MessageId DESC`, { a: [T.id(), agentId], n: [T.int(), replies] });
+  const summary = await q(pool, `SELECT TOP 1 s.Summary FROM memory.ConversationSummaries s JOIN chat.Conversations c ON c.ConversationId = s.ConversationId
+    WHERE s.AgentId = @a AND c.AgentId = @a AND c.ProjectId = @p ORDER BY s.CreatedAt DESC`, { a: [T.id(), agentId], p: [T.str(100), ag.projectId] });
+  if (summary.length) sec('ملخص محادثة محفوظة (يحتاج مراجعة)', String(summary[0].Summary || '').slice(0, 800));
+  const rep = await q(pool, `SELECT TOP (@n) m.Content FROM chat.Messages m JOIN chat.Conversations c ON c.ConversationId = m.ConversationId WHERE m.AgentId = @a AND c.AgentId = @a AND c.ProjectId = @p AND m.Role = 2 ORDER BY m.MessageId DESC`, { a: [T.id(), agentId], p: [T.str(100), ag.projectId], n: [T.int(), replies] });
   sec(`آخر ${rep.length} ردود`, rep.reverse().map((x: any, i: number) => `--- رد ${i + 1} ---\n${String(x.Content).slice(-1500)}`).join('\n'));
-  return { taskId: tid, text: lines.join('\n\n').slice(0, maxChars), task };
+  const full = lines.join('\n\n');
+  return { taskId: tid, text: full.slice(0, maxChars), task, truncated: full.length > maxChars, maxChars };
 }
 
 async function executionCandidate(db: Pool | Tx, b: any, lock = false) {
@@ -295,7 +304,7 @@ async function executionCandidate(db: Pool | Tx, b: any, lock = false) {
   if (!['assigned', 'ready', 'in-progress', 'changes-requested'].includes(t[0].Status)) throw new Bad('task-status-not-executable');
   const dep = await q(db, `SELECT COUNT(*) AS n FROM work.TaskDependencies d JOIN work.Tasks x ON x.TaskId = d.DependsOnTaskId WHERE d.TaskId = @t AND x.Status <> N'completed'`, { t: [T.str(150), b.taskId] });
   if (dep[0].n > 0) throw new Bad('dependencies-not-completed');
-  const pend = await q(db, `SELECT COUNT(*) AS n FROM work.ExecutionRequests WHERE TaskId = @t AND Status = N'prepared'`, { t: [T.str(150), b.taskId] });
+  const pend = await q(db, `SELECT COUNT(*) AS n FROM work.ExecutionRequests WHERE TaskId = @t AND (Status = N'prepared' OR (Status = N'sent' AND ResultSummary IS NULL))`, { t: [T.str(150), b.taskId] });
   if (pend[0].n > 0) throw new Bad('request-already-prepared');
   return t[0].AssignedAgentId;
 }
@@ -323,8 +332,43 @@ export async function pendingRequests(pool: Pool, agentId: string) {
 }
 
 export async function cancelRequest(pool: Pool, b: any) {
-  await q(pool, `UPDATE work.ExecutionRequests SET Status = N'cancelled' WHERE RequestId = @r AND Status = N'prepared'`, { r: [T.big(), b.requestId] });
-  return { ok: true };
+  const id = Number(b.requestId);
+  if (!Number.isSafeInteger(id) || id < 1) throw new Bad('request-not-found');
+  return inTx(pool, async (tx) => {
+    const params: P = { r: [T.big(), id] };
+    const rows = await q(tx, 'SELECT Status, Purpose, RefId FROM work.ExecutionRequests WHERE RequestId = @r', params);
+    const request = rows[0];
+    if (!request) throw new Bad('request-not-found');
+    if (request.Status === 'cancelled') return { ok: true, unchanged: true };
+    if (request.Status !== 'prepared') throw new Bad('request-not-cancellable');
+    // Use the same parent-first lock order as manual reply ingestion. A
+    // cancellation must not race an already accepted reply or close a sent request.
+    const parent: P = { i: [T.big(), request.RefId] };
+    let parentStatus: string | null = null;
+    if (request.Purpose === 'plan' && request.RefId != null) {
+      const plan = await q(tx, 'SELECT Status FROM ai.Plans WITH (UPDLOCK, ROWLOCK) WHERE PlanId = @i', parent);
+      parentStatus = plan[0]?.Status ?? null;
+    } else if (['review','advice','extract'].includes(request.Purpose) && request.RefId != null) {
+      parent.k = [T.str(20), request.Purpose];
+      const analysis = await q(tx, 'SELECT Status FROM ai.Analyses WITH (UPDLOCK, ROWLOCK) WHERE AnalysisId = @i AND Kind = @k', parent);
+      parentStatus = analysis[0]?.Status ?? null;
+    }
+    const changed = await q(tx, "UPDATE work.ExecutionRequests SET Status = N'cancelled' OUTPUT INSERTED.RequestId WHERE RequestId = @r AND Status = N'prepared'", params);
+    if (!changed.length) {
+      const current = await q(tx, 'SELECT Status FROM work.ExecutionRequests WHERE RequestId = @r', params);
+      if (current[0]?.Status === 'cancelled') return { ok: true, unchanged: true };
+      throw new Bad('request-not-cancellable');
+    }
+    // Do not overwrite historical decisions. Retain the request and its parent.
+    if (parentStatus === 'awaiting-reply') {
+      if (request.Purpose === 'plan') {
+        await q(tx, "UPDATE ai.Plans SET Status = N'rejected', DecidedAt = SYSUTCDATETIME() WHERE PlanId = @i AND Status = N'awaiting-reply'", parent);
+      } else {
+        await q(tx, "UPDATE ai.Analyses SET Status = N'dismissed', DecidedAt = SYSUTCDATETIME() WHERE AnalysisId = @i AND Kind = @k AND Status = N'awaiting-reply'", parent);
+      }
+    }
+    return { ok: true };
+  });
 }
 
 /** Called from sync (extension reports a verified send of a prepared request). */

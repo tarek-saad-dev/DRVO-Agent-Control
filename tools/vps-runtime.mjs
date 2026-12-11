@@ -27,15 +27,16 @@ export async function vpsSelect(root, commit, { rollback = false, exec = run, he
   const branch = await git('symbolic-ref', '--quiet', '--short', 'HEAD').then((x) => x.stdout.trim()).catch(() => null);
   await health();
   if (before === commit) return before;
-  if (!rollback && branch) {
+  if (!rollback) {
+    // Detached is the normal deployed state too. Always use the host's
+    // deployment lock, staging checks, allowlist and recovery procedure.
     await exec('/usr/local/sbin/drvo-update', [commit], { timeout: 120_000 });
     if (await vpsHead(root, exec) !== commit) throw new Error('VPS checkout does not match the approved commit.');
     await health();
     return before;
   }
-  // A fast-forward-only updater cannot select an ancestor for rollback.
-  if (!rollback) await git('fetch', 'origin', 'main');
-  await git('merge-base', '--is-ancestor', rollback ? commit : before, rollback ? before : commit);
+  // Rollback is restricted to a previously verified ancestor.
+  await git('merge-base', '--is-ancestor', commit, before);
   await git('checkout', '--detach', commit);
   try {
     await exec('systemctl', ['restart', 'drvo-central.service'], { timeout: 25_000 });

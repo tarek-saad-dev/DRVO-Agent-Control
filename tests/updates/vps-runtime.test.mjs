@@ -36,3 +36,40 @@ test('approved rollback selects an ancestor without invoking the forward-only co
   assert.equal(head, prior);
   assert.equal(branch, '');
 });
+
+test('forward deployment always uses the host updater even from a detached checkout', async () => {
+  const before = 'a'.repeat(40), next = 'b'.repeat(40);
+  for (const branch of ['main', null]) {
+    let head = before, called = 0, healthChecks = 0;
+    const exec = async (program, args) => {
+      if (program === '/usr/local/sbin/drvo-update') {
+        assert.deepEqual(args, [next]); called++; head = next; return { stdout: '' };
+      }
+      assert.equal(program, 'git');
+      const cmd = args[2];
+      if (cmd === 'status') return { stdout: '' };
+      if (cmd === 'rev-parse') return { stdout: head };
+      if (cmd === 'symbolic-ref') {
+        if (!branch) throw new Error('detached');
+        return { stdout: branch };
+      }
+      throw new Error('Unexpected direct deployment: ' + cmd);
+    };
+    assert.equal(await vpsSelect('/opt/drvo', next, { exec, health: async () => { healthChecks++; } }), before);
+    assert.equal(called, 1); assert.equal(healthChecks, 2);
+  }
+});
+test('forward updater failure does not fall back to unchecked checkout or restart', async () => {
+  const before = 'a'.repeat(40), next = 'b'.repeat(40);
+  let calls = 0;
+  const exec = async (program, args) => {
+    if (program === '/usr/local/sbin/drvo-update') { calls++; throw new Error('host-deploy-failed'); }
+    assert.equal(program, 'git');
+    if (args[2] === 'status') return { stdout: '' };
+    if (args[2] === 'rev-parse') return { stdout: before };
+    if (args[2] === 'symbolic-ref') throw new Error('detached');
+    throw new Error('Unexpected direct deployment');
+  };
+  await assert.rejects(vpsSelect('/opt/drvo', next, { exec, health: async () => {} }), /host-deploy-failed/);
+  assert.equal(calls, 1);
+});

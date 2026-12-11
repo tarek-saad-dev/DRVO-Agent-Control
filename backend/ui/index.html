@@ -27,8 +27,6 @@ header .cloud{margin-inline-start:auto}
 header a.cur{border-bottom:2px solid var(--accbg)}
 details{margin:10px 0}summary{cursor:pointer;color:var(--acc);padding:4px 0}
 .badge{background:var(--bad);color:#fff;border-radius:99px;padding:0 7px;font-size:12px;margin-inline-start:4px}
-.office{width:100%;height:auto;background:var(--card);border:1px solid var(--line);border-radius:12px}
-.office text{font-family:inherit;fill:var(--ink)}.office .mutet{fill:var(--mute)}.office g.clk{cursor:pointer}
 @media(max-width:700px){main{padding:12px}.cards{grid-template-columns:repeat(2,1fr)}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,"Segoe UI",Tahoma,sans-serif}
 header{position:sticky;top:0;background:var(--card);border-bottom:1px solid var(--line);padding:10px 20px;display:flex;gap:14px;align-items:center;z-index:2}
@@ -50,10 +48,15 @@ h2{font-size:17px;margin:22px 0 10px}h3{font-size:15px;margin:0 0 6px}
 .stop{border-inline-start:4px solid var(--warn)}
 .nav-group{display:flex;align-items:center;flex-wrap:wrap;gap:.35rem .7rem;border-inline-start:1px solid var(--line);padding-inline-start:.7rem}.nav-label{color:var(--mute);font-size:.72rem;white-space:nowrap}.quick-workflows{display:flex;flex-wrap:wrap;gap:.5rem;margin:0 0 1rem}.quick-workflows a{display:inline-block;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.5rem .8rem;text-decoration:none;color:var(--acc)}.quick-workflows a:hover{border-color:var(--acc)}
 @media(max-width:700px){header .nav-group{flex-wrap:nowrap}.nav-label{display:none}}
+.team-filter-grid{display:grid;grid-template-columns:minmax(12rem,2fr) repeat(4,minmax(7rem,1fr));gap:.65rem}.team-filter-grid label{min-width:0;font-size:.78rem;color:var(--mute)}.team-filter-grid input,.team-filter-grid select{display:block;width:100%;margin-top:.25rem}.team-controls .agent-actions{margin-top:.8rem}.agent-directory{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:.8rem;margin-bottom:1.2rem}.agent-directory-list{grid-template-columns:1fr}.agent-profile-card{display:grid;gap:.75rem;min-width:0;overflow-wrap:anywhere}.agent-identity{display:flex;align-items:center;gap:.65rem;min-width:0}.agent-identity h3{margin:0}.agent-identity h3 a,.agent-project-heading a{color:var(--ink);text-decoration:none}.agent-identity h3 a:hover,.agent-project-heading a:hover{color:var(--acc)}.agent-identity-text{min-width:0}.agent-avatar{flex:0 0 2.5rem;display:grid;place-items:center;height:2.5rem;border-radius:.7rem;border:1px solid var(--line);background:var(--bg);font-size:1.15rem;font-weight:700}.agent-status,.agent-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem}.agent-current-task{padding:.55rem .7rem;border:1px solid var(--line);border-radius:.55rem;background:var(--bg);min-width:0}.agent-actions a{font-size:.82rem;color:var(--acc);text-decoration:none;padding:.3rem .6rem;border:1px solid var(--line);border-radius:.45rem}.agent-actions a:hover{border-color:var(--acc)}.agent-review{font-size:.8rem}.agent-project-heading{margin:.9rem 0 .55rem}.agent-directory-list .agent-profile-card{grid-template-columns:minmax(10rem,1fr) minmax(8rem,.8fr) minmax(10rem,1.2fr) minmax(8rem,.8fr);align-items:center}.agent-directory-list .agent-review{grid-column:1/-1}.team-summary .num{font-variant-numeric:tabular-nums}
+@media(max-width:850px){.team-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.team-filter-grid label:first-child{grid-column:1/-1}.agent-directory-list .agent-profile-card{grid-template-columns:1fr 1fr}.agent-directory-list .agent-current-task{grid-column:1/-1}}
+@media(max-width:480px){.agent-directory-list .agent-profile-card{grid-template-columns:1fr}.team-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.office-controls{display:flex;align-items:end;flex-wrap:wrap;gap:.65rem}.office-controls label{min-width:0;color:var(--mute);font-size:.82rem}.office-controls label input:not([type=checkbox]),.office-controls label select{display:block;margin-top:.2rem;max-width:100%}.office-rooms{display:grid;gap:1rem}.office-room{min-width:0;border-inline-start:3px solid var(--acc)}.office-room-head{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}.office-room-head h3{font-size:1.05rem;margin:0}.office-progress{display:flex;align-items:center;gap:.7rem;margin:.7rem 0;flex-wrap:wrap}.office-progress progress{flex:1;min-width:6rem;max-width:24rem;accent-color:var(--acc)}.office-desks{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:.65rem}.office-desk{display:grid;align-content:start;gap:.55rem;border:1px solid var(--line);border-radius:.65rem;padding:.7rem;min-width:0;overflow-wrap:anywhere;background:var(--bg)}.office-desk-open{display:flex;align-items:center;text-align:start;gap:.6rem;padding:.4rem;min-width:0}.office-desk-name{display:grid;min-width:0;overflow-wrap:anywhere}.office-desk>.pill{justify-self:start}.office-desk .agent-current-task{background:var(--card)}
+@media(max-width:480px){.office-controls label{width:100%}.office-controls label input:not([type=checkbox]),.office-controls label select{width:100%}}
 </style>
 </head>
 <body>
-<header><a class="logo" href="#/">DRVO Workspace</a><a class="cloud" href="https://agents.drvotech.com/" rel="noreferrer">Workspace المستضافة</a><nav class="workspace-nav" aria-label="أقسام Workspace"><span class="nav-group"><span class="nav-label">مساحة العمل</span><a href="#/projects">المشاريع</a><a href="#/team">الوكلاء</a><a href="#/tasks">المهام</a><a href="#/office">المكتب</a><a href="#/execution">مركز التنفيذ</a></span><span class="nav-group"><span class="nav-label">التنسيق والسياق</span><a href="#/inbox">الرسائل<span id="inb"></span></a><a href="#/meetings">الاجتماعات</a><a href="#/memory">الذاكرة</a><a href="#/conversations">المحادثات</a><a href="#/knowledge">المعرفة</a><a href="#/notifications">الانتباه</a></span><span class="nav-group"><span class="nav-label">التطوير والنظام</span><a href="https://agents.drvotech.com/?section=development" rel="noreferrer">التطوير</a><a href="#/updates">التحديثات</a><a href="#/system">النظام</a><a href="#/import">استيراد</a></span></nav><input id="q" placeholder="ابحث في ذاكرة كل المشاريع والـ Agents..." autocomplete="off"><span class="mute" id="st"></span><button id="theme" aria-label="theme" title="داكن / فاتح">◐</button></header>
+<header><a class="logo" href="#/">DRVO Workspace</a><a class="cloud" href="https://agents.drvotech.com/" rel="noreferrer">Workspace المستضافة</a><nav class="workspace-nav" aria-label="أقسام Workspace"><span class="nav-group"><span class="nav-label">مساحة العمل</span><a href="#/projects">المشاريع</a><a href="#/team">الوكلاء</a><a href="#/tasks">المهام</a><a href="#/office">المكتب</a><a href="#/execution">مركز التنفيذ</a><a href="#/management">المدير والمشرف</a></span><span class="nav-group"><span class="nav-label">التنسيق والسياق</span><a href="#/inbox">الرسائل<span id="inb"></span></a><a href="#/meetings">الاجتماعات</a><a href="#/memory">الذاكرة</a><a href="#/conversations">المحادثات</a><a href="#/knowledge">المعرفة</a><a href="#/notifications">الانتباه</a></span><span class="nav-group"><span class="nav-label">التطوير والنظام</span><a href="https://agents.drvotech.com/?section=development" rel="noreferrer">التطوير</a><a href="#/updates">التحديثات</a><a href="#/system">النظام</a><a href="#/import">استيراد</a></span></nav><input id="q" placeholder="ابحث في ذاكرة كل المشاريع والـ Agents..." autocomplete="off"><span class="mute" id="st"></span><button id="theme" aria-label="theme" title="داكن / فاتح">◐</button></header>
 <main id="app"></main>
 <script>
 (function(){
@@ -123,7 +126,7 @@ function agent(id){
 }
 
 function results(text,f){
-  f=f||{};clear();app.appendChild(h('p',{},h('a',{href:'#/memory',text:'← الذاكرة'})));app.appendChild(h('h2',{text:'نتائج البحث: '+text}));
+  f=f||{project:qparam('project'),agent:qparam('agent')};clear();app.appendChild(h('p',{},h('a',{href:'#/memory',text:'← الذاكرة'})));app.appendChild(h('h2',{text:'نتائج البحث: '+text}));
   Promise.all([api('/overview'),api('/agents')]).then(function(m){
     var proj=sel([['','كل المشاريع']].concat(m[0].projects.map(function(p){return [p.projectId,p.name];})),f.project||''),ag=sel([['','كل الـ Agents']].concat(m[1].agents.map(function(a){return [a.agentId,a.name];})),f.agent||''),role=sel([['','الكل'],['user','برومبتات'],['assistant','ردود']],f.role||''),from=h('input',{type:'date',value:f.from||''}),to=h('input',{type:'date',value:f.to||''});
     var go=h('button',{text:'تطبيق',on:{click:function(){results(text,{project:proj.value,agent:ag.value,role:role.value,from:from.value,to:to.value});}}});
@@ -338,10 +341,91 @@ function taskView(id){
   }).catch(function(e){clear();app.appendChild(h('p',{class:'bad',text:e.message}));});
 }
 
+function teamAgentState(a){
+  if(a.archivedAt)return 'archived';
+  var live=a.live||{},connection=String(live.connection||a.status||'').toLowerCase();
+  var execution=String(live.execution||a.execution||'').toLowerCase();
+  var readiness=String(live.readiness||a.readiness||'').toLowerCase();
+  if(Number(live.blocked)>0||execution==='blocked'||readiness==='blocked')return 'blocked';
+  if(a.reviewReason||live.reviewReason||execution==='needs-review'||execution==='unknown'||execution==='unknown-outcome')return 'review';
+  if(/^(offline|disconnected|not-connected|tab-closed)$/.test(connection))return 'offline';
+  if(execution==='paused'||execution==='stopped')return 'paused';
+  if(connection==='connected'&&execution==='running')return 'working';
+  if(connection==='connected'&&readiness==='ready')return 'ready';
+  if(connection==='connected')return 'connected';
+  return 'unknown';
+}
+function filterTeamAgents(agents,criteria){
+  var query=String(criteria.query||'').trim().toLocaleLowerCase();
+  return agents.filter(function(a){
+    if(criteria.archive==='archived'&&!a.archivedAt)return false;
+    if(criteria.archive==='active'&&a.archivedAt)return false;
+    if(criteria.project&&String(a.projectId)!==criteria.project)return false;
+    if(criteria.role==='unassigned'?a.role:criteria.role&&a.role!==criteria.role)return false;
+    if(criteria.state&&teamAgentState(a)!==criteria.state)return false;
+    return !query||[a.name,a.projectName,a.title,a.role,a.live&&a.live.currentTask].some(function(v){return String(v||'').toLocaleLowerCase().includes(query);});
+  });
+}
+function mergeTeamAgents(team,office){
+  var live=new Map((office&&Array.isArray(office.agents)?office.agents:[]).map(function(a){return [String(a.agentId).toLowerCase(),a];}));
+  return team.map(function(a){var detail=live.get(String(a.agentId).toLowerCase());return Object.assign({},a,{live:detail&&String(detail.projectId).toLowerCase()===String(a.projectId).toLowerCase()?detail:null});});
+}
 function teamView(){
-  clear();app.appendChild(h('h2',{text:'الفريق'}));
-  api('/team').then(function(r){var by={};r.agents.forEach(function(a){(by[a.projectName]=by[a.projectName]||[]).push(a);});
-    Object.keys(by).forEach(function(k){app.appendChild(h('h3',{text:k}));var g=h('div',{class:'agents'});by[k].forEach(function(a){g.appendChild(h('a',{class:'card agent',href:'#/agent/'+a.agentId},h('h3',{text:(a.avatar||'')+' '+a.name}),h('div',{},pill(ROLE_AR[a.role]||'بدون دور'),' ',pill(a.status),' ',pill(a.execution||'idle')),h('div',{class:'mute',text:(a.title||'')+(a.reviewReason?' · مراجعة: '+a.reviewReason:'')+(a.archivedAt?' · مؤرشف':'')})));});app.appendChild(g);});});
+  clear();app.appendChild(h('h2',{text:'الوكلاء'}));
+  var holder=h('div',{class:'team-workspace'},empty('جارِ تحميل الوكلاء…'));app.appendChild(holder);
+  Promise.all([api('/team'),api('/office').catch(function(){return null;})]).then(function(r){
+    if(!document.body.contains(holder))return;
+    var agents=mergeTeamAgents(r[0].agents,r[1]),states={working:'يعمل',ready:'جاهز',connected:'متصل',offline:'غير متصل',blocked:'محجوب',review:'يحتاج مراجعة',paused:'متوقف',unknown:'غير مؤكد',archived:'مؤرشف'};
+    var projects=new Map();agents.forEach(function(a){projects.set(String(a.projectId),a.projectName||a.projectId);});
+    var counts={all:0,working:0,ready:0,attention:0};
+    agents.forEach(function(a){if(a.archivedAt)return;counts.all++;var state=teamAgentState(a);if(state==='working')counts.working++;if(state==='ready')counts.ready++;if(['blocked','review','offline','unknown'].includes(state))counts.attention++;});
+    var summary=h('div',{class:'cards team-summary'});
+    [['الوكلاء غير المؤرشفين','all'],['يعملون','working'],['جاهزون','ready'],['يحتاجون انتباهك','attention']].forEach(function(x){summary.appendChild(h('div',{class:'card'},h('div',{class:'num',text:String(counts[x[1]])}),h('div',{class:'lbl',text:x[0]})));});
+    var search=h('input',{type:'search',placeholder:'اسم الوكيل، المشروع أو المهمة', 'aria-label':'البحث في الوكلاء'});
+    var project=sel([['','كل المشاريع']].concat(Array.from(projects.entries())),'');
+    var role=sel([['','كل الأدوار'],['unassigned','بدون دور']].concat(Object.keys(ROLE_AR).map(function(k){return [k,ROLE_AR[k]];})),'');
+    var state=sel([['','كل الحالات']].concat(Object.keys(states).map(function(k){return [k,states[k]];})),'');
+    var archive=sel([['active','غير المؤرشفين'],['archived','المؤرشفون'],['all','الكل']],'active');
+    var mode='grid',grid=h('button',{type:'button',text:'كروت','aria-pressed':'true',class:'primary'}),rows=h('button',{type:'button',text:'قائمة','aria-pressed':'false'});
+    var resultCount=h('p',{class:'mute','aria-live':'polite'}),results=h('div');
+    var refresh=h('button',{type:'button',text:'تحديث البيانات',on:{click:teamView}});
+    function draw(){
+      var list=filterTeamAgents(agents,{query:search.value,project:project.value,role:role.value,state:state.value,archive:archive.value});
+      resultCount.textContent='عرض '+list.length+' من '+agents.length+' وكيل';
+      results.replaceChildren();
+      if(!list.length){results.appendChild(empty('لا يوجد وكلاء مطابقون للفلاتر.'));return;}
+      var groups=new Map();
+      list.forEach(function(a){var id=String(a.projectId);if(!groups.has(id))groups.set(id,[]);groups.get(id).push(a);});
+      groups.forEach(function(members,id){
+        var collection=h('div',{class:'agents agent-directory '+(mode==='list'?'agent-directory-list':'')});
+        members.forEach(function(a){
+          var status=teamAgentState(a),detail=a.live,agentRoute='#/agent/'+encodeURIComponent(a.agentId);
+          var tone=['working','ready','connected'].includes(status)?'ok':['blocked','offline'].includes(status)?'bad':['review','unknown','paused'].includes(status)?'warn':'';
+          var identity=h('div',{class:'agent-identity'},h('span',{class:'agent-avatar','aria-hidden':'true',text:a.avatar||Array.from(String(a.name||'?'))[0]}),
+            h('div',{class:'agent-identity-text'},h('h3',{},h('a',{href:agentRoute,text:a.name})),h('div',{class:'mute',text:a.title||ROLE_AR[a.role]||'بدون مسمى'})));
+          var statusRow=h('div',{class:'agent-status'},h('span',{class:'pill '+tone,text:states[status]}),h('span',{class:'pill',text:ROLE_AR[a.role]||'بدون دور'}));
+          var task=h('div',{class:'agent-current-task'},h('div',{class:'mute',text:'المهمة الحالية'}));
+          if(detail&&detail.currentTask){
+            task.appendChild(detail.currentTaskId?h('a',{href:'#/task/'+encodeURIComponent(detail.currentTaskId),text:detail.currentTask}):h('span',{text:detail.currentTask}));
+          }else task.appendChild(h('span',{class:'mute',text:detail?'لا توجد مهمة حالية مسجلة':'بيانات المهمة غير متاحة'}));
+          if(detail&&Number.isSafeInteger(detail.openTasks))task.appendChild(h('div',{class:'mute',text:detail.openTasks+' مهمة مفتوحة'}));
+          var actions=h('div',{class:'agent-actions'},h('a',{href:agentRoute,text:'الملف والإعدادات'}),h('a',{href:'#/tasks?agent='+encodeURIComponent(a.agentId),text:'المهام'}));
+          collection.appendChild(h('article',{class:'card agent-profile-card'},identity,statusRow,task,
+            a.reviewReason?h('div',{class:'warn agent-review',text:a.reviewReason}):null,actions));
+        });
+        results.appendChild(h('h3',{class:'agent-project-heading'},h('a',{href:'#/project/'+encodeURIComponent(id),text:projects.get(id)}),h('span',{class:'mute',text:' · '+members.length+' وكيل'})));
+        results.appendChild(collection);
+      });
+    }
+    function setMode(value){mode=value;grid.className=value==='grid'?'primary':'';rows.className=value==='list'?'primary':'';grid.setAttribute('aria-pressed',String(value==='grid'));rows.setAttribute('aria-pressed',String(value==='list'));draw();}
+    grid.addEventListener('click',function(){setMode('grid');});rows.addEventListener('click',function(){setMode('list');});
+    search.addEventListener('input',draw);[project,role,state,archive].forEach(function(el){el.addEventListener('change',draw);});
+    var reset=h('button',{type:'button',text:'مسح الفلاتر',on:{click:function(){search.value='';project.value='';role.value='';state.value='';archive.value='active';draw();}}});
+    var controls=h('div',{class:'panel team-controls'},h('div',{class:'team-filter-grid'},h('label',{},'بحث',search),h('label',{},'المشروع',project),h('label',{},'الدور',role),h('label',{},'الحالة',state),h('label',{},'الأرشيف',archive)),
+      h('div',{class:'agent-actions'},grid,rows,reset,refresh));
+    holder.replaceChildren(summary,controls);if(!r[1])holder.appendChild(empty('تعذّر تحميل بيانات المهام الحية؛ تعرض الكروت البيانات المتاحة فقط.'));holder.appendChild(resultCount);holder.appendChild(results);
+    draw();
+  }).catch(function(e){if(document.body.contains(holder))holder.replaceChildren(h('p',{class:'bad',text:'تعذّر تحميل الوكلاء: '+e.message}),h('button',{type:'button',text:'إعادة المحاولة',on:{click:teamView}}));});
 }
 
 function agentManage(a,box){
@@ -356,7 +440,7 @@ function agentManage(a,box){
     var ab=h('button',{text:f0.archivedAt?'إلغاء الأرشفة':'أرشفة (يحتفظ بالتاريخ)'}),am=msgBox();ab.addEventListener('click',function(){run(ab,am,function(){return post('/manage/agent/archive',{agentId:a,archived:!f0.archivedAt});},function(){agent(a);});});
     box.appendChild(sect('النقل والأرشفة',h('div',{},h('div',{class:'mute',text:'النقل يحافظ على المحادثات والذاكرة والتاريخ مع الـ Agent، ولا يسرّب بيانات المشروع القديم.'}),mv,h('label',{class:'mute'},force,' فك إسناد تاسكاته المفتوحة'),mb,' ',mm,h('hr'),ab,' ',am)));
     box.appendChild(sect('تقرير الـ Agent',h('div',{class:'mute',text:'مكتملة '+(rep.completed||0)+' · معلقة '+(rep.pending||0)+' · متوسط زمن التنفيذ '+(rep.avgMinutes==null?'-':Math.round(rep.avgMinutes)+' دقيقة')+' · مراجعات '+(rep.reviews||0)+' (اعتماد '+(rep.approved||0)+') · تشغيلات '+(rep.runs||0)+' ('+(rep.cycles||0)+' دورة — نشاط وليس إنجازًا)'})));
-    box.appendChild(agentInitPanel(a));box.appendChild(h('p',{},h('a',{href:'#/tasks?agent='+a,text:'تاسكات هذا الـ Agent'}),' · ',h('a',{href:'/agents/'+a+'/package',text:'Context Package (JSON)'})));
+    box.appendChild(agentInitPanel(a));box.appendChild(h('p',{},h('a',{href:'#/tasks?agent='+a,text:'تاسكات هذا الـ Agent'}),' · ',h('a',{href:'#/memory?agent='+encodeURIComponent(a),text:'معاينة السياق'})));
   });
 }
 
@@ -370,49 +454,87 @@ function knowledgeView(){
   });
 }
 /* ============ collaboration / office / files / github ============ */
-var STAT_COL={connected:'#3fb950',working:'#7BF36A',blocked:'#ff7b7b',offline:'#6b7686',review:'#f0b24a',ready:'#58c4f0',paused:'#a78bfa'};var STAT_AR={connected:'متصل',working:'يعمل',blocked:'محجوب',offline:'غير متصل',review:'يحتاج مراجعة',ready:'جاهز',paused:'متوقف'};
-function svgEl(tag,attrs,text){var e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(var k in attrs||{})e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;return e;}
+function officeRooms(data, filter){
+  var rooms=new Map(),query=String(filter.query||'').trim().toLocaleLowerCase();
+  (data.projects||[]).forEach(function(p){var id=String(p.projectId).toLowerCase();if(!rooms.has(id))rooms.set(id,{project:p,agents:[]});});
+  (data.agents||[]).forEach(function(a){var room=rooms.get(String(a.projectId).toLowerCase());if(room&&!a.archivedAt)room.agents.push(a);});
+  var attention=['blocked','review','offline','unknown'];
+  return Array.from(rooms.values()).filter(function(room){
+    if(filter.project&&String(room.project.projectId)!==filter.project)return false;
+    if(filter.attention&&!room.agents.some(function(a){return attention.includes(teamAgentState(Object.assign({},a,{live:a})));}))return false;
+    return !query||[room.project.name].concat(room.agents.flatMap(function(a){return [a.name,a.currentTask];})).some(function(v){return String(v||'').toLocaleLowerCase().includes(query);});
+  });
+}
 function officeView(){
-  clear();app.appendChild(h('h2',{text:'المكتب الافتراضي'}));app.appendChild(h('p',{class:'mute',text:'كل شيء هنا من قاعدة البيانات الفعلية: كل غرفة مشروع، وكل مكتب Agent بحالته وتاسكه الحالي. اضغط على أي Agent أو مشروع. يتحدث تلقائيًا.'}));
-  var holder=h('div');app.appendChild(holder);
-  function draw(){api('/office').then(function(d){
-    if(!document.body.contains(holder))return;
-    var by={};d.agents.forEach(function(a){(by[a.projectId.toLowerCase()]=by[a.projectId.toLowerCase()]||[]).push(a);});
-    var W=1000,roomH=300,cols=2,rows=Math.ceil(d.projects.length/cols)||1,H=rows*roomH+20;
-    var svg=svgEl('svg',{viewBox:'0 0 '+W+' '+H,class:'office',role:'img','aria-label':'office'});
-    d.projects.forEach(function(p,i){
-      var ox=20+(i%cols)*490,oy=20+Math.floor(i/cols)*roomH,cx=ox+235,cy=oy+170;
-      var g=svgEl('g',{});
-      // isometric floor
-      g.appendChild(svgEl('polygon',{points:[cx,oy+30,cx+225,cy-10,cx,cy+95,cx-225,cy-10].join(' '),fill:'none',stroke:'var(--line)','stroke-width':'2'}));
-      g.appendChild(svgEl('polygon',{points:[cx,oy+30,cx+225,cy-10,cx,cy+95,cx-225,cy-10].join(' '),fill:'var(--bg)','fill-opacity':'.6'}));
-      var title=svgEl('g',{class:'clk',tabindex:'0'});title.appendChild(svgEl('text',{x:cx,y:oy+18,'text-anchor':'middle','font-size':'16','font-weight':'700'},p.name+'  ·  '+p.done+'/'+p.tasks+' مكتملة'+(p.plannedMeetings?'  ·  🗓 '+p.plannedMeetings:'')));
-      title.addEventListener('click',function(){officeProjectPanel(p,draw);});g.appendChild(title);
-      var list=by[p.projectId.toLowerCase()]||[];
-      if(!list.length)g.appendChild(svgEl('text',{x:cx,y:cy+10,'text-anchor':'middle',class:'mutet','font-size':'14'},'لا Agents في هذا المشروع'));
-      list.forEach(function(a,j){
-        var n=list.length,gx=j%3,gy=Math.floor(j/3);
-        var x=cx+(gx-gy)*95-(Math.min(n,3)-1)*0+0,y=oy+75+(gx+gy)*50+ (j%3===1?8:0);
-        var state=a.blocked?'blocked':a.reviewReason?'review':a.execution==='running'?'working':(a.execution==='paused'||a.execution==='stopped')?'paused':a.readiness==='ready'&&a.connection==='connected'?'ready':a.connection==='connected'?'connected':'offline';
-        var ag=svgEl('g',{class:'clk',tabindex:'0',role:'link','aria-label':a.name});
-        // desk (isometric box)
-        ag.appendChild(svgEl('polygon',{points:[x,y+22,x+38,y+41,x,y+60,x-38,y+41].join(' '),fill:'var(--card)',stroke:'var(--line)'}));
-        ag.appendChild(svgEl('polygon',{points:[x-38,y+41,x,y+60,x,y+70,x-38,y+51].join(' '),fill:'var(--line)'}));
-        ag.appendChild(svgEl('polygon',{points:[x+38,y+41,x,y+60,x,y+70,x+38,y+51].join(' '),fill:'var(--mute)','fill-opacity':'.5'}));
-        ag.appendChild(svgEl('circle',{cx:x,cy:y+6,r:'17',fill:STAT_COL[state],stroke:'var(--ink)','stroke-width':'1.5'}));
-        ag.appendChild(svgEl('text',{x:x,y:y+12,'text-anchor':'middle','font-size':'17'},a.avatar||(a.name||'?').slice(0,1)));
-        ag.appendChild(svgEl('text',{x:x,y:y+84,'text-anchor':'middle','font-size':'13','font-weight':'600'},a.name+(a.role?' · '+(ROLE_AR[a.role]||a.role):'')));
-        ag.appendChild(svgEl('text',{x:x,y:y+99,'text-anchor':'middle',class:'mutet','font-size':'11'},(a.currentTask?'⚙ '+a.currentTask.slice(0,26):'—')+(a.openTasks?'  ('+a.openTasks+')':'')));
-        if(a.openMessages){ag.appendChild(svgEl('text',{x:x+20,y:y-8,'font-size':'15'},'✉'));}
-        if(a.reviewReason||a.blocked){ag.appendChild(svgEl('text',{x:x-30,y:y-8,'font-size':'15'},'⚠'));}
-        ag.appendChild(svgEl('title',{},a.name+' — '+(STAT_AR[state]||state)+(a.currentTask?' — '+a.currentTask:'')));
-        ag.addEventListener('click',function(){officeAgentPanel(a,draw);});g.appendChild(ag);
+  clear();app.appendChild(h('h2',{text:'المكتب الافتراضي'}));
+  app.appendChild(h('p',{class:'mute',text:'كل غرفة تمثل مشروعًا فعليًا، وكل مكتب يعرض آخر حالة مسجلة للوكيل ومهمته. افتح الغرفة أو الوكيل لإدارة العمل المحلي.'}));
+  var holder=h('div',{class:'office-workspace'}),search=h('input',{type:'search',placeholder:'المشروع، الوكيل أو المهمة','aria-label':'بحث المكتب'});
+  var project=sel([['','كل المشاريع']],'');
+  var attention=h('input',{type:'checkbox'}),refresh=h('button',{type:'button',text:'تحديث الآن'});
+  var status=h('p',{class:'mute',role:'status',text:'جارِ التحميل…'}),results=h('div',{class:'office-rooms'});
+  holder.appendChild(h('div',{class:'panel office-controls'},h('label',{},'بحث ',search),h('label',{},'المشروع ',project),h('label',{},attention,' يحتاج انتباهك فقط'),refresh));
+  holder.appendChild(status);holder.appendChild(results);app.appendChild(holder);
+  var data=null, signature='', busy=false, timer=null, lastSuccess=null;
+  var labels={working:'يعمل',ready:'جاهز',connected:'متصل',offline:'غير متصل',blocked:'محجوب',review:'يحتاج مراجعة',paused:'متوقف',unknown:'غير مؤكد',archived:'مؤرشف'};
+  function render(){
+    if(!data)return;
+    var rooms=officeRooms(data,{query:search.value,project:project.value,attention:attention.checked});
+    results.replaceChildren();
+    if(!rooms.length){results.appendChild(empty('لا توجد غرف مطابقة للفلاتر.'));return;}
+    rooms.forEach(function(room){
+      var p=room.project,desks=h('div',{class:'office-desks'});
+      room.agents.forEach(function(a){
+        var state=teamAgentState(Object.assign({},a,{live:a}));
+        var tone=['working','ready','connected'].includes(state)?'ok':['offline','blocked'].includes(state)?'bad':['review','paused','unknown'].includes(state)?'warn':'';
+        var open=h('button',{type:'button',class:'office-desk-open','aria-label':'فتح الوكيل '+a.name,on:{click:function(){officeAgentPanel(Object.assign({},a,{projectName:p.name}),draw);}}},
+          h('span',{class:'agent-avatar','aria-hidden':'true',text:a.avatar||Array.from(String(a.name||'?'))[0]}),
+          h('span',{class:'office-desk-name'},h('strong',{text:a.name}),h('span',{class:'mute',text:ROLE_AR[a.role]||a.title||'بدون دور'})));
+        var desk=h('article',{class:'office-desk'},open,h('span',{class:'pill '+tone,text:labels[state]}),
+          h('div',{class:'agent-current-task'},h('div',{class:'mute',text:'المهمة الحالية'}),
+            a.currentTaskId&&a.currentTask?h('a',{href:'#/task/'+encodeURIComponent(a.currentTaskId),text:a.currentTask}):h('span',{text:a.currentTask||'لا توجد مهمة مسجلة'})),
+          h('div',{class:'mute',text:String(a.openTasks||0)+' مهام مفتوحة · '+String(a.openMessages||0)+' رسائل مفتوحة'}));
+        if(a.reviewReason)desk.appendChild(h('div',{class:'warn agent-review',text:a.reviewReason}));
+        desks.appendChild(desk);
       });
-      svg.appendChild(g);
+      if(!room.agents.length)desks.appendChild(empty('لا يوجد وكلاء في هذه الغرفة.'));
+      var done=Number.isSafeInteger(p.done)?p.done:0,total=Number.isSafeInteger(p.tasks)?p.tasks:0;
+      var progress=h('progress',{max:String(Math.max(total,1)),value:String(Math.max(0,Math.min(done,total))),'aria-label':'المهام المكتملة'});
+      results.appendChild(h('section',{class:'panel office-room'},h('div',{class:'office-room-head'},
+        h('div',{},h('h3',{text:p.name}),h('span',{class:'mute',text:room.agents.length+' وكلاء · '+String(p.plannedMeetings||0)+' اجتماعات مخططة'})),
+        h('button',{type:'button',on:{click:function(){officeProjectPanel(p,draw);}},text:'فتح غرفة المشروع'})),
+        h('div',{class:'office-progress'},h('span',{class:'mute',text:done+' / '+total+' مهمة مكتملة'}),progress),desks));
     });
-    holder.replaceChildren(svg,h('p',{class:'mute',text:'● أخضر فاتح: ينفّذ الآن · ● أخضر: متصل · ● أحمر: محجوب/عنده تاسك Blocked · ● رمادي: غير متصل · ✉ رسائل مفتوحة · ⚠ يحتاج مراجعة'}));
-  }).catch(function(e){holder.textContent=e.message;});}
-  draw();var iv=setInterval(function(){if(!document.body.contains(holder)){clearInterval(iv);return;}draw();},10000);
+  }
+  function syncProjects(next){
+    var selected=project.value,opts=[['','كل المشاريع']].concat(next.projects.map(function(p){return [String(p.projectId),p.name];}));
+    project.replaceChildren();
+    opts.forEach(function(o){project.appendChild(h('option',{value:o[0],text:o[1]}));});
+    project.value=opts.some(function(o){return o[0]===selected;})?selected:'';
+  }
+  function schedule(){clearTimeout(timer);if(document.body.contains(holder))timer=setTimeout(tick,15000);}
+  function tick(){
+    if(!document.body.contains(holder))return;
+    if(document.hidden||results.contains(document.activeElement)||document.activeElement===project||document.querySelector('.ovl')){schedule();return;}
+    draw();
+  }
+  function draw(){
+    if(busy||!document.body.contains(holder))return;
+    busy=true;clearTimeout(timer);refresh.disabled=true;
+    status.textContent='جارِ تحديث الحالة…';
+    api('/office').then(function(next){
+      if(!document.body.contains(holder))return;
+      if(!next||!Array.isArray(next.projects)||!Array.isArray(next.agents))throw new Error('invalid-office-data');
+      var changed=JSON.stringify(next);
+      if(changed!==signature){data=next;signature=changed;syncProjects(next);render();}
+      lastSuccess=new Date();status.textContent='آخر تحديث: '+lastSuccess.toLocaleTimeString('ar-EG')+' · الحالات من قاعدة البيانات المحلية';
+    }).catch(function(){
+      if(!document.body.contains(holder))return;
+      status.textContent=lastSuccess?'تعذّر التحديث؛ البيانات المعروضة قديمة (آخر تحديث '+lastSuccess.toLocaleTimeString('ar-EG')+').':'تعذّر تحميل المكتب. اضغط تحديث الآن.';
+    }).finally(function(){busy=false;refresh.disabled=false;schedule();});
+  }
+  refresh.addEventListener('click',draw);
+  search.addEventListener('input',render);project.addEventListener('change',render);attention.addEventListener('change',render);
+  draw();
 }
 
 function inboxView(){
@@ -502,7 +624,7 @@ function taskExtras(t,ag,reload){
 }
 
 // ---------- Intelligence: provider-optional AI (proposals only; a human approves everything) ----------
-var AIERR={'project-manager-agent-required':'عيّن Agent بدور Project Manager للمشروع أولاً (من صفحة الفريق/المشروع)','supervisor-agent-required':'عيّن Agent بدور Supervisor أو Reviewer للمشروع أولاً','knowledge-agent-required':'لا يوجد Agent مناسب للمشروع','agent-not-in-project':'الـ Agent ليس في هذا المشروع','not-awaiting-reply':'مفيش طلب منتظر رد','ai-invalid-json':'الرد مش JSON صالح — اطلب من ChatGPT يرد بـ JSON فقط داخل code block','ai-plan-has-no-tasks':'الرد مفيهوش تاسكات','ai-extracted-nothing':'ماطلعش معرفة صالحة من الرد','reply-required':'الصق الرد أولاً','prompt-too-long':'السياق أكبر من الحد المسموح للإرسال','request-already-prepared':'الطلب جاهز بالفعل في طابور الإضافة','no-provider-configured':'لا يوجد مزوّد ذكاء مُفعّل — الميزة متوقفة ولن تُعرض نتائج وهمية (من صفحة النظام)','confirm-remote-send-required':'المزوّد خارجي: لازم تأكيد الإرسال','goal-too-short':'اكتب الهدف بتفصيل أكبر','plan-must-be-approved-first':'الخطة لازم تتعتمد أولاً','plan-already-applied':'الخطة اتطبقت قبل كده','plan-not-in-draft':'الخطة ليست مسودة','text-too-short':'النص قصير','no-sent-execution-for-this-task':'لا يوجد طلب تنفيذ مُرسَل لهذا التاسك','result-summary-required':'اكتب ملخص النتيجة','analysis-already-decided':'القرار اتاخد قبل كده','ai-plan-has-a-dependency-cycle':'الخطة فيها اعتماد دائري'};
+var AIERR={'project-manager-agent-required':'عيّن Agent بدور Project Manager للمشروع أولاً (من صفحة الفريق/المشروع)','supervisor-agent-required':'عيّن Agent بدور Supervisor أو Reviewer للمشروع أولاً','knowledge-agent-required':'لا يوجد Agent مناسب للمشروع','agent-not-in-project':'الـ Agent ليس في هذا المشروع','not-awaiting-reply':'مفيش طلب منتظر رد','ai-invalid-json':'الرد مش JSON صالح — اطلب من ChatGPT يرد بـ JSON فقط داخل code block','ai-plan-has-no-tasks':'الرد مفيهوش تاسكات','ai-extracted-nothing':'ماطلعش معرفة صالحة من الرد','reply-required':'الصق الرد أولاً','prompt-too-long':'السياق أكبر من الحد المسموح للإرسال','request-already-prepared':'الطلب جاهز بالفعل في طابور الإضافة','request-not-found':'الطلب غير موجود','request-not-cancellable':'الطلب لم يعد جاهزًا للإلغاء؛ حدّث الصفحة','no-provider-configured':'لا يوجد مزوّد ذكاء مُفعّل — الميزة متوقفة ولن تُعرض نتائج وهمية (من صفحة النظام)','confirm-remote-send-required':'المزوّد خارجي: لازم تأكيد الإرسال','goal-too-short':'اكتب الهدف بتفصيل أكبر','plan-must-be-approved-first':'الخطة لازم تتعتمد أولاً','plan-already-applied':'الخطة اتطبقت قبل كده','plan-not-in-draft':'الخطة ليست مسودة','text-too-short':'النص قصير','no-sent-execution-for-this-task':'لا يوجد طلب تنفيذ مُرسَل لهذا التاسك','result-summary-required':'اكتب ملخص النتيجة','analysis-already-decided':'القرار اتاخد قبل كده','review-proposal-stale':'المراجعة قديمة؛ جهّز مراجعة جديدة','result-already-recorded':'النتيجة مسجلة بالفعل ولا يمكن استبدالها من هنا','review-task-outside-project':'المهمة لا تنتمي لمشروع المراجعة','ai-plan-has-a-dependency-cycle':'الخطة فيها اعتماد دائري'};
 for(var ek in AIERR)ERR[ek]=AIERR[ek];
 var PROV=null;
 function provInfo(){return api('/system').then(function(s){PROV=s.provider;return s;});}
@@ -746,15 +868,18 @@ function setupWizard(st,reload){
 function todoSection(title,items,render,none){return sect(title+' ('+items.length+')',items.length?h('div',{},items.map(render)):empty(none));}
 function executionView(){
   clear();app.appendChild(h('h2',{text:'مركز التنفيذ'}));
+  var loading=h('p',{class:'mute',text:'جارِ تحميل مركز التنفيذ…'});app.appendChild(loading);
   Promise.all([api('/execution'),api('/system'),api('/ai/analyses?status=proposed'),api('/setup')]).then(function(r){
+    if(!document.body.contains(loading))return;
     var d=r[0],sys=r[1],an=r[2].analyses||[],stp=r[3],reload=executionView;clear();
     app.appendChild(h('h2',{text:'مركز التنفيذ'}));
     // connectivity strip
     var ago=sys.lastSyncAt?Math.round((Date.now()-new Date(sys.lastSyncAt).getTime())/60000):null;
     var okc=ago!=null&&ago<10;
-    app.appendChild(h('div',{class:'panel'},h('span',{class:okc?'':'bad',text:'الإضافة: '+(ago==null?'لم تتزامن أبدًا — لازم الاقتران':ago<1?'متزامنة الآن':'آخر مزامنة منذ '+ago+' دقيقة'+(okc?'':' — تحقق من تحميل 0.3.3 والاقتران'))}),' · Backend '+sys.backendVersion+' · Schema '+sys.schemaVersion+' · ',h('a',{href:'#/system',text:'النظام والاقتران'})));
+    app.appendChild(h('div',{class:'panel'},h('span',{class:okc?'':'bad',text:'الإضافة: '+(ago==null?'لم تتزامن أبدًا — لازم الاقتران':ago<1?'متزامنة الآن':'آخر مزامنة منذ '+ago+' دقيقة'+(okc?'':' — تحقق من تشغيل الإضافة والاقتران'))}),' · Backend '+sys.backendVersion+' · Schema '+sys.schemaVersion+' · ',h('a',{href:'#/system',text:'النظام والاقتران'})));
     app.appendChild(setupWizard(stp,reload));
     var ts=teamSetupPanel(d,reload);if(ts)app.appendChild(ts);
+    app.appendChild(h('div',{class:'agent-actions'},h('a',{href:'#/management',text:'التخطيط والمراجعة'}),h('a',{href:'#/memory',text:'الذاكرة والسياق'}),h('a',{href:'#/tasks',text:'لوحة المهام'})));
     // everything that needs the human
     var t=d.todo;
     app.appendChild(h('h3',{text:'محتاج منك الآن ('+d.total+')'}));
@@ -793,12 +918,124 @@ function executionView(){
     tb.addEventListener('click',function(){run(tb,tm,function(){return post('/manage/project',{name:tn.value,isTest:true,objective:'تجربة الفريق قبل تشغيله على الأعمال الفعلية'});},reload);});
     app.appendChild(sect('بيئة تجربة معزولة (لا تظهر في اللوحة ولا المكتب)',h('div',{},tn,tb,' ',tm)));
   }).catch(function(e){app.appendChild(h('p',{class:'bad',text:e.message}));});
-  var iv=setInterval(function(){if(location.hash.split('?')[0]!=='#/execution'){clearInterval(iv);return;}},30000);
 }
+function managementCandidates(agents, projectId, roles, excluded){
+  var p=String(projectId||'').toLowerCase(), x=String(excluded||'').toLowerCase();
+  return agents.filter(function(a){return String(a.projectId||'').toLowerCase()===p&&!a.archivedAt&&roles.includes(a.role)&&(!x||String(a.agentId).toLowerCase()!==x);});
+}
+function managementView(){
+  clear();app.appendChild(h('h2',{text:'مدير المشروع والمشرف'}));
+  var holder=h('div',{},empty('جارِ تحميل المشاريع…'));app.appendChild(holder);
+  var selected=qparam('project');
+  Promise.all([api('/projects'),api('/team')]).then(function(r){
+    if(!document.body.contains(holder))return;
+    var projects=r[0].projects.filter(function(p){return p.status!=='archived'&&p.status!=='completed';}),agents=r[1].agents;
+    if(!projects.length){holder.replaceChildren(empty('لا توجد مشاريع مفتوحة.'));return;}
+    var p=projects.find(function(p){return p.projectId===selected;})||projects[0];
+    var project=sel(projects.map(function(p){return [p.projectId,p.name+(p.isTest?' (تجربة)':'')];}),p.projectId);
+    var info=h('div',{class:'panel'},field('المشروع',project),' ',h('a',{href:'#/project/'+encodeURIComponent(p.projectId),text:'فتح المشروع'}),' · ',h('a',{href:'#/execution',text:'طابور التنفيذ والموافقات'}));
+    project.addEventListener('change',function(){nav('#/management?project='+encodeURIComponent(project.value));});
+    holder.replaceChildren(info,empty('جارِ تحميل دورة العمل…'));
+    var query='?project='+encodeURIComponent(p.projectId);
+    return Promise.all([api('/ai/plans'+query),api('/ai/analyses'+query),api('/tasks'+query+'&status=needs-review')]).then(function(data){
+      if(!document.body.contains(holder))return;
+      holder.replaceChildren(info);
+      var managers=managementCandidates(agents,p.projectId,['project-manager','coordinator','owner'],null);
+      var manager=sel([['','اختيار المدير']].concat(managers.map(function(a){return [a.agentId,a.name+' — '+(ROLE_AR[a.role]||a.role)];})),managers.some(function(a){return a.agentId===p.managerAgentId;})?p.managerAgentId:(managers[0]&&managers[0].agentId)||'');
+      var goal=ta('',3),planButton=h('button',{text:'تجهيز خطة',class:'primary'}),adviceButton=h('button',{text:'تجهيز مراجعة التقدم'}),pm=msgBox(),planPreview=h('pre',{class:'mute',style:'white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto'});
+      function planBody(){return {projectId:p.projectId,agentId:manager.value,goal:goal.value};}
+      function planEnabled(){planButton.disabled=!manager.value||goal.value.trim().length<10;adviceButton.disabled=!manager.value;}
+      manager.addEventListener('change',planEnabled);goal.addEventListener('input',planEnabled);planEnabled();
+      function reload(){if(document.body.contains(holder))managementView();}
+      planButton.addEventListener('click',function(){run(planButton,pm,function(){return post('/manage/ai/plan',planBody());},reload);});
+      adviceButton.addEventListener('click',function(){run(adviceButton,pm,function(){return post('/manage/ai/advice',{projectId:p.projectId,agentId:manager.value});},reload);});
+      var pmBody=h('div',{},h('p',{class:'mute',text:'جهّز خطة أو مراجعة تقدم لمحادثة المدير. إرسال البرومبت وموافقة الخطة وتطبيقها خطوات مستقلة.'}),field('مدير المشروع',manager),h('label',{},'الهدف',goal),h('div',{class:'agent-actions'},planButton,previewBtn('/manage/ai/plan',planBody,planPreview),adviceButton),pm,planPreview);
+      if(!managers.length)pmBody.appendChild(h('p',{class:'warn',text:'لا يوجد مدير مؤهل؛ عيّن الدور من صفحة الوكلاء.'}));
+      var plans=data[0].plans.filter(function(x){return ['draft','approved','awaiting-reply'].includes(x.status);});
+      var advice=data[1].analyses.filter(function(x){return x.kind==='advice'&&['proposed','awaiting-reply'].includes(x.status);});
+      var reviews=data[1].analyses.filter(function(x){return x.kind==='review'&&['proposed','awaiting-reply'].includes(x.status);});
+      var reviewTasks=data[2].tasks.filter(function(t){return t.status==='needs-review'&&String(t.projectId).toLowerCase()===String(p.projectId).toLowerCase();});
+      var reviewTaskSelect=sel([['','اختر مهمة']].concat(reviewTasks.map(function(t){return [t.taskId,t.title];})),'');
+      var supervisor=sel([['','اختر مشرفًا مستقلًا']],'');
+      var reviewInfo=h('p',{class:'mute'}),reviewButton=h('button',{text:'تجهيز طلب المراجعة',class:'primary'}),rm=msgBox(),reviewPreview=h('pre',{class:'mute',style:'white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto'});
+      function currentTask(){return reviewTasks.find(function(t){return t.taskId===reviewTaskSelect.value;});}
+      function reviewBody(){return {taskId:reviewTaskSelect.value,agentId:supervisor.value};}
+      function updateReview(){
+        var t=currentTask(),eligible=t?managementCandidates(agents,p.projectId,['supervisor','reviewer','project-manager'],t.agentId):[];
+        supervisor.replaceChildren(h('option',{value:'',text:'اختر مشرفًا مستقلًا'}));
+        eligible.forEach(function(a){supervisor.appendChild(h('option',{value:a.agentId,text:a.name+' — '+(ROLE_AR[a.role]||a.role)}));});
+        if(t&&eligible.some(function(a){return a.agentId===t.supervisorId;}))supervisor.value=t.supervisorId;
+        reviewInfo.replaceChildren();
+        if(t){reviewInfo.appendChild(h('a',{href:'#/task/'+encodeURIComponent(t.taskId),text:'فتح الأدلة وشروط القبول'}));reviewInfo.appendChild(document.createTextNode(' · '+(t.criteriaVerified||0)+' / '+(t.criteriaTotal||0)+' شرط مثبت'+(!eligible.length?' · لا يوجد مشرف مستقل مؤهل':'')));}
+        else reviewInfo.textContent='اختر مهمة تنتظر المراجعة.';
+        reviewButton.disabled=!t||!supervisor.value;reviewPreview.textContent='';
+      }
+      reviewTaskSelect.addEventListener('change',updateReview);supervisor.addEventListener('change',function(){reviewButton.disabled=!currentTask()||!supervisor.value;});updateReview();
+      reviewButton.addEventListener('click',function(){run(reviewButton,rm,function(){return post('/manage/ai/review',reviewBody());},reload);});
+      holder.appendChild(h('div',{class:'cards management-summary'},[['خطط تحتاج إجراء',plans.length],['اقتراحات المدير',advice.length],['مهام تنتظر المراجعة',reviewTasks.length],['مراجعات المشرف',reviews.length]].map(function(x){return h('div',{class:'card'},h('div',{class:'num',text:String(x[1])}),h('div',{class:'lbl',text:x[0]}));})));
+      holder.appendChild(sect('Project Manager — التخطيط',pmBody));
+      holder.appendChild(todoSection('الخطط',plans,function(x){return planCard(x,reload);},'لا خطط تحتاج إجراء.'));
+      holder.appendChild(todoSection('اقتراحات تقدم المشروع',advice,function(x){return analysisCard(x,reload);},'لا اقتراحات تحتاج إجراء.'));
+      holder.appendChild(sect('Supervisor — مراجعة مستقلة',h('div',{},field('المهمة',reviewTaskSelect),field('المشرف',supervisor),reviewInfo,h('div',{class:'agent-actions'},reviewButton,previewBtn('/manage/ai/review',reviewBody,reviewPreview)),rm,reviewPreview)));
+      holder.appendChild(todoSection('مراجعات المشرف',reviews,function(x){return h('div',{},x.taskId?h('a',{href:'#/task/'+encodeURIComponent(x.taskId),text:'فتح المهمة والأدلة'}):null,analysisCard(x,reload));},'لا مراجعات تحتاج إجراء.'));
+      holder.appendChild(empty('هذه القوائم تعرض السجلات المتاحة من الواجهات المحلية؛ قد تكون النتائج محدودة بعدد السجلات في API. لا إرسال تلقائي ولا اعتماد بدون قرار المالك.'));
+    });
+  }).catch(function(e){if(document.body.contains(holder))holder.replaceChildren(h('p',{class:'bad',text:'تعذّر تحميل مركز الإدارة: '+e.message}),h('button',{text:'إعادة المحاولة',on:{click:managementView}}));});
+}
+
+function memoryAgents(agents,projectId){
+  return agents.filter(function(a){return !a.archivedAt&&(!projectId||String(a.projectId).toLowerCase()===String(projectId).toLowerCase());});
+}
+function memoryView(){
+  clear();app.appendChild(h('h2',{text:'Memory & Context Center'}));
+  var holder=h('div',{},empty('جارِ تحميل الذاكرة…'));app.appendChild(holder);
+  Promise.all([api('/overview'),api('/team')]).then(function(r){
+    if(!document.body.contains(holder))return;
+    var o=r[0],agents=r[1].agents,projects=o.projects||[];
+    var project=sel([['','كل المشاريع']].concat(projects.map(function(p){return [p.projectId,p.name];})),qparam('project'));
+    var agentSelect=sel([['','اختر الوكيل']],'');
+    var search=h('input',{type:'search',placeholder:'ابحث في الرسائل والمهام والقرارات','aria-label':'بحث الذاكرة'});
+    var go=h('button',{type:'button',text:'بحث'}),preview=h('button',{type:'button',text:'معاينة السياق',class:'primary'});
+    var area=h('div'),request=0;
+    function fill(){
+      var prev=agentSelect.value,opts=memoryAgents(agents,project.value);
+      agentSelect.replaceChildren(h('option',{value:'',text:'اختر الوكيل'}));
+      opts.forEach(function(a){agentSelect.appendChild(h('option',{value:a.agentId,text:a.name+' — '+(a.projectName||'')}));});
+      agentSelect.value=opts.some(function(a){return a.agentId===prev;})?prev:'';
+    }
+    function invalidate(){request++;area.replaceChildren();preview.disabled=!agentSelect.value;preview.textContent='معاينة السياق';}
+    project.addEventListener('change',function(){fill();invalidate();});
+    agentSelect.addEventListener('change',invalidate);fill();
+    if(memoryAgents(agents,project.value).some(function(a){return a.agentId===qparam('agent');}))agentSelect.value=qparam('agent');
+    invalidate();
+    function find(){var q=search.value.trim();if(q)nav('#/search/'+encodeURIComponent(q)+'?project='+encodeURIComponent(project.value)+'&agent='+encodeURIComponent(agentSelect.value));}
+    go.addEventListener('click',find);search.addEventListener('keydown',function(e){if(e.key==='Enter')find();});
+    preview.addEventListener('click',function(){
+      var id=agentSelect.value,seq=++request;if(!id)return;
+      preview.disabled=true;preview.textContent='جارِ التحميل…';area.replaceChildren(empty('جارِ تجهيز السياق المحلي…'));
+      api('/agents/'+encodeURIComponent(id)+'/package').then(function(p){
+        if(seq!==request||!document.body.contains(holder))return;
+        var txt=ta(p.text||'',12);txt.readOnly=true;txt.setAttribute('aria-label','السياق المحلي');
+        var copy=h('button',{text:'نسخ السياق'}),msg=msgBox();
+        copy.addEventListener('click',function(){txt.focus();txt.select();msg.textContent=document.execCommand('copy')?'تم النسخ':'انسخ النص المحدد يدويًا';});
+        area.replaceChildren(sect('السياق الحالي — معاينة فقط',h('div',{},h('p',{class:'mute',text:'سياق المشروع الحالي. لا يُرسل تلقائيًا إلى أي محادثة. '+(p.truncated?'تم اختصار النص للحد المحدد.':'')}),
+          p.taskId?h('a',{href:'#/task/'+encodeURIComponent(p.taskId),text:'فتح المهمة المرتبطة'}):empty('لا توجد مهمة حالية مرتبطة'),
+          h('p',{class:'mute',text:(p.text||'').length+' حرف'}),txt,h('div',{class:'agent-actions'},copy,msg,h('a',{href:'#/agent/'+encodeURIComponent(id),text:'الملف ونقاط الاستعادة'})))));
+      }).catch(function(e){if(seq===request&&document.body.contains(holder))area.replaceChildren(h('p',{class:'bad',text:'تعذّر تجهيز السياق: '+e.message}));})
+      .finally(function(){if(seq===request&&document.body.contains(holder)){preview.disabled=!agentSelect.value;preview.textContent='معاينة السياق';}});
+    });
+    var cards=h('div',{class:'cards'});
+    [['رسائل','messages'],['محادثات','conversations'],['نقاط استعادة','checkpoints'],['ملخصات','summaries'],['قرارات','decisions']].forEach(function(x){cards.appendChild(h('div',{class:'card'},h('div',{class:'num',text:String(o.counts[x[1]]??'—')}),h('div',{class:'lbl',text:x[0]})));});
+    holder.replaceChildren(cards,sect('البحث واسترجاع السياق',h('div',{},field('المشروع',project),field('الوكيل',agentSelect),h('div',{class:'agent-actions'},search,go,preview),area)),
+      sect('السجلات المحفوظة',h('div',{class:'agent-actions'},h('a',{href:'#/knowledge',text:'المعرفة والمصادر'}),h('a',{href:'#/conversations',text:'المحادثات'}),h('a',{href:'#/team',text:'الوكلاء'}))),
+      empty('الأعداد تشمل التاريخ المحفوظ محليًا. سياق التنفيذ مقيد بالمشروع الحالي؛ التاريخ القديم يظل متاحًا للمراجعة اليدوية.'));
+  }).catch(function(e){if(document.body.contains(holder))holder.replaceChildren(h('p',{class:'bad',text:'تعذّر تحميل الذاكرة: '+e.message}),h('button',{text:'إعادة المحاولة',on:{click:memoryView}}));});
+}
+
 function route(){
   var path=location.hash.slice(1).split('?')[0]||'/';
-  var pages={'/':dashboardView,'/execution':executionView,'/system':systemView,'/notifications':notificationsView,
-    '/updates':updatesView,'/memory':home,'/projects':projectsView,'/tasks':tasksView,'/team':teamView,'/office':officeView,
+  var pages={'/':dashboardView,'/execution':executionView,'/management':managementView,'/system':systemView,'/notifications':notificationsView,
+    '/updates':updatesView,'/memory':memoryView,'/projects':projectsView,'/tasks':tasksView,'/team':teamView,'/office':officeView,
     '/inbox':inboxView,'/meetings':meetingsView,'/knowledge':knowledgeView,'/conversations':conversations,'/import':importer};
   if(Object.hasOwn(pages,path))return pages[path]();
   var detail=/^\/(project|task|meeting|agent|conv|search)\/([^/]+)$/.exec(path);

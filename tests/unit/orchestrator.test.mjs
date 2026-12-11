@@ -200,3 +200,29 @@ test('safe stopping conditions: budget, deadline, usage limit, operator stop', a
   assert.equal(s.tasks.s1.status, 'completed', 'in-flight task finished cleanly');
   assert.equal(s.tasks.s2.status, 'queued'); assert.equal(tr4.sent.length, 1);
 });
+
+test('retry wake-up is reconstructed from a persisted queued deadline after stopping', async () => {
+  const store = new MemoryStore();
+  const tr = new SimulatedTransport({ a: { failBeforeSend: 1 } });
+  let first;
+  first = new Orchestrator({ transport: tr, store, limits: { retryBackoffMs: 100 }, onEvent: (event) => {
+    if (event.type === 'task.queued' && event.retryOf) first.stop('operator');
+  } });
+  first.addAgent({ id: 'a' });
+  first.enqueue('a', { id: 'retry', command: 'x', checklist: ['k'] });
+  first.start();
+  const stopped = await first.idle();
+  assert.equal(stopped.run, 'stopped');
+  assert.equal(stopped.tasks.retry.status, 'queued');
+  assert.equal(tr.sent.length, 0);
+  await first.flush();
+  const next = new SimulatedTransport();
+  const restored = await Orchestrator.restore({ transport: next, store });
+  // Force a future persisted deadline even on a slow test runner.
+  restored.state.tasks.retry.notBefore = Date.now() + 30;
+  restored.start();
+  const result = await restored.idle();
+  assert.equal(result.tasks.retry.status, 'completed');
+  assert.equal(result.tasks.retry.attempts, 2);
+  assert.equal(next.sent.length, 1);
+});

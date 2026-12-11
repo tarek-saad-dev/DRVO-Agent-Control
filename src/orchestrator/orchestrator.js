@@ -64,7 +64,7 @@ export class Orchestrator {
     this.inflight = new Map();
     this.saving = Promise.resolve();
     this.idleWaiters = [];
-    this.retryTimers = new Set();
+    this.retryTimer = null;
     this.recovering = new Set();
   }
 
@@ -517,8 +517,8 @@ export class Orchestrator {
     if (this.state.run === 'stopped') return;
     this.state.run = 'stopped';
     this.state.stopReason = reason;
-    for (const t of this.retryTimers) clearTimeout(t);
-    this.retryTimers.clear();
+    clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     this.#emit('run.stopped', { reason });
     this.#checkpoint();
     this.#maybeIdle();
@@ -1059,6 +1059,8 @@ export class Orchestrator {
 
   // ======================= scheduler (event-driven, no polling) =======================
   #pump() {
+    clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     for (const id of this.state.order) this.#gate(this.state.tasks[id]);
     this.#detectConflicts();
     this.#prepareOperatorUnits();
@@ -1074,6 +1076,7 @@ export class Orchestrator {
       const p = this.#runTask(agent, task).finally(() => { this.inflight.delete(agent.id); this.#pump(); });
       this.inflight.set(agent.id, p);
     }
+    this.#scheduleRetry();
     this.#maybeIdle();
   }
 
@@ -1150,7 +1153,6 @@ export class Orchestrator {
       if (sent.retryable && task.attempts < this.limits.maxAttemptsPerTask) {
         task.notBefore = this.now() + this.limits.retryBackoffMs * task.attempts;
         this.#set(task, 'queued', { retryOf: sent.code });
-        this.#scheduleRetry(this.limits.retryBackoffMs * task.attempts);
       } else {
         agent.consecutiveFailures += 1;
         this.#set(task, 'failed', { code: sent.code });
@@ -1355,9 +1357,25 @@ export class Orchestrator {
     if (agent.consecutiveFailures >= this.limits.maxConsecutiveFailures) this.pause(agent.id, 'circuit-breaker');
   }
 
-  #scheduleRetry(ms) {
-    const t = setTimeout(() => { this.retryTimers.delete(t); this.#pump(); }, ms);
-    this.retryTimers.add(t);
+  // Derive one wake-up from persisted deadlines, not the previous timeout. A
+  // timer may fire before the wall-clock deadline; pump will re-arm it.
+  // Start/resume also reconstruct this wake-up after a stop or restoration.
+  #scheduleRetry() {
+    if (this.state.run !== 'running' || this.inflight.size >= this.limits.maxConcurrent) return;
+    const now = this.now();
+    let earliest = Infinity;
+    for (const t of Object.values(this.state.tasks)) {
+      const a = this.state.agents[t.agentId];
+      if (t.kind === 'group' || !this.#autonomous(a) || this.inflight.has(t.agentId) ||
+          !Number.isFinite(t.notBefore) || t.notBefore <= now || !this.#runnable(t, Infinity)) continue;
+      earliest = Math.min(earliest, t.notBefore);
+    }
+    if (earliest !== Infinity) {
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        this.#pump();
+      }, Math.max(1, Math.min(2_147_483_647, Math.ceil(earliest - now))));
+    }
   }
 
   #hasNeedsReview(agentId) {
