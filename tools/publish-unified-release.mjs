@@ -55,14 +55,22 @@ async function inspect(request, approvedCommit) {
   const version = manifest.version;
   assert(VERSION.test(version ?? '') && version === current.version, 'Candidate version is not current on main.');
   const tag = 'v' + version;
+  const tags = await api(request, '/git/matching-refs/tags/' + tag);
+  const existingTag = tags.find(t => t.ref === 'refs/tags/' + tag);
+  if (existingTag) {
+    const release = await api(request, '/releases/tags/' + tag);
+    assert(existingTag.object?.type === 'commit' && existingTag.object.sha === commit &&
+      release.draft === false && release.prerelease === false &&
+      release.assets?.length === assets.length && assets.every(name => release.assets.some(a => a.name === name && a.state === 'uploaded')),
+      'Existing tag or release requires manual review; never overwrite.');
+    return { commit, version, tag, state: 'already-published' };
+  }
   const buildId = selectRun(runs, commit);
   const checks = (await api(request, '/actions/workflows/' + CHECK + '/runs?head_sha=' + commit + '&event=push&per_page=50')).workflow_runs;
   selectRun(checks, commit);
   const migrations = await api(request, '/contents/backend/migrations?ref=' + commit);
   const schema = Math.max(...migrations.filter(f => /^\d{3}_.*\.sql$/.test(f.name)).map(f => Number(f.name.slice(0, 3))));
   assert(Number.isSafeInteger(schema) && schema >= 1, 'Invalid database schema.');
-  const tags = await api(request, '/git/matching-refs/tags/' + tag);
-  assert(!tags.some(t => t.ref === 'refs/tags/' + tag), 'Version tag already exists; never overwrite.');
   const existing = JSON.parse(await request(['release','list','--repo',REPO,'--limit','100','--json','tagName']));
   assert(!existing.some(r => r.tagName === tag), 'Release already exists; inspect it rather than retry.');
   const built = await api(request, '/actions/runs/' + buildId + '/artifacts?per_page=100');
@@ -77,6 +85,7 @@ async function inspect(request, approvedCommit) {
 export async function publishUnified({ approvedCommit, keyFile, request = github, signerRoot = ROOT, publish = false }) {
   if (approvedCommit) assert(COMMIT.test(approvedCommit), 'Use an exact 40-character commit SHA.');
   const candidate = await inspect(request, approvedCommit);
+  if (candidate.state === 'already-published') return candidate;
   if (!publish) return { ...candidate, state: 'ready-to-sign' };
   assert(typeof keyFile === 'string' && path.isAbsolute(keyFile), 'Use an absolute private key path outside the repository.');
   const keyPath = path.relative(signerRoot, keyFile);
@@ -106,7 +115,7 @@ export async function publishUnified({ approvedCommit, keyFile, request = github
     }
     const expected = await Promise.all(assets.map(async name => ({ name, ...await fileDigest(path.join(out, name)) })));
     const again = await inspect(request, approvedCommit);
-    assert(again.commit === candidate.commit && again.buildId === candidate.buildId, 'Candidate changed before publication.');
+    assert(!again.state && again.commit === candidate.commit && again.buildId === candidate.buildId, 'Candidate changed before publication.');
     await request(['release','create',candidate.tag,...assets.map(a => path.join(out,a)), '--repo',REPO,
       '--target',candidate.commit,'--draft','--title','DRVO Agent Control ' + candidate.tag,'--generate-notes']);
     // Only a verified complete draft may be made visible. A failed/uncertain upload remains a draft;
