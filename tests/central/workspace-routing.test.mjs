@@ -31,3 +31,35 @@ test('local Workspace separates route ids from query parameters', () => {
   assert.equal(context.qparam('q'), 'agent one?');
   assert.equal(context.qparam('tab'), 'mine');
 });
+
+test('agent directory filters by stable project id, role, archive and observed status', () => {
+  const html = readFileSync(new URL('../../backend/ui/index.html', import.meta.url), 'utf8');
+  const helpers = html.slice(html.indexOf('function teamAgentState('), html.indexOf('function teamView(){'));
+  const ctx = {};
+  runInNewContext(helpers, ctx);
+  const team = [
+    { agentId: 'A', projectId: 'p1', projectName: 'Same', name: 'Engineer', role: 'developer', status: 'connected', execution: 'running' },
+    { agentId: 'B', projectId: 'p2', projectName: 'Same', name: 'مشرف', role: 'supervisor', status: 'disconnected', execution: 'running' },
+    { agentId: 'C', projectId: 'p1', projectName: 'Same', name: 'Old', role: null, archivedAt: '2026-01-01' },
+    { agentId: 'D', projectId: 'p1', projectName: 'Same', name: 'Unknown', status: 'active', execution: 'running' },
+  ];
+  const joined = ctx.mergeTeamAgents(team, { agents: [
+    { agentId: 'a', projectId: 'p1', connection: 'connected', execution: 'running', currentTask: 'Build' },
+    { agentId: 'B', projectId: 'p1', connection: 'connected', execution: 'running', currentTask: 'wrong project' },
+  ] });
+  assert.equal(joined[0].live.currentTask, 'Build');
+  assert.equal(joined[1].live, null);
+  assert.equal(ctx.teamAgentState(joined[0]), 'working');
+  assert.equal(ctx.teamAgentState(joined[1]), 'offline');
+  assert.equal(ctx.teamAgentState(joined[2]), 'archived');
+  assert.equal(ctx.teamAgentState(joined[3]), 'unknown');
+  assert.equal(ctx.teamAgentState({ status: 'connected', readiness: 'ready', live: { blocked: 1 } }), 'blocked');
+  const ids = (f) => Array.from(ctx.filterTeamAgents(joined, f), a => a.agentId);
+  assert.deepEqual(ids({ archive: 'active', project: 'p1' }), ['A', 'D']);
+  assert.deepEqual(ids({ archive: 'archived', role: 'unassigned' }), ['C']);
+  assert.deepEqual(ids({ archive: 'all', query: 'مشرف' }), ['B']);
+  assert.deepEqual(ids({ archive: 'all', query: 'BUILD' }), ['A']);
+  assert.deepEqual(ids({ archive: 'active', state: 'offline' }), ['B']);
+  assert.deepEqual(ids({ archive: 'all', role: 'developer' }), ['A']);
+  assert.equal(ctx.mergeTeamAgents(team, null)[0].live, null);
+});

@@ -50,6 +50,9 @@ h2{font-size:17px;margin:22px 0 10px}h3{font-size:15px;margin:0 0 6px}
 .stop{border-inline-start:4px solid var(--warn)}
 .nav-group{display:flex;align-items:center;flex-wrap:wrap;gap:.35rem .7rem;border-inline-start:1px solid var(--line);padding-inline-start:.7rem}.nav-label{color:var(--mute);font-size:.72rem;white-space:nowrap}.quick-workflows{display:flex;flex-wrap:wrap;gap:.5rem;margin:0 0 1rem}.quick-workflows a{display:inline-block;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.5rem .8rem;text-decoration:none;color:var(--acc)}.quick-workflows a:hover{border-color:var(--acc)}
 @media(max-width:700px){header .nav-group{flex-wrap:nowrap}.nav-label{display:none}}
+.team-filter-grid{display:grid;grid-template-columns:minmax(12rem,2fr) repeat(4,minmax(7rem,1fr));gap:.65rem}.team-filter-grid label{min-width:0;font-size:.78rem;color:var(--mute)}.team-filter-grid input,.team-filter-grid select{display:block;width:100%;margin-top:.25rem}.team-controls .agent-actions{margin-top:.8rem}.agent-directory{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:.8rem;margin-bottom:1.2rem}.agent-directory-list{grid-template-columns:1fr}.agent-profile-card{display:grid;gap:.75rem;min-width:0;overflow-wrap:anywhere}.agent-identity{display:flex;align-items:center;gap:.65rem;min-width:0}.agent-identity h3{margin:0}.agent-identity h3 a,.agent-project-heading a{color:var(--ink);text-decoration:none}.agent-identity h3 a:hover,.agent-project-heading a:hover{color:var(--acc)}.agent-identity-text{min-width:0}.agent-avatar{flex:0 0 2.5rem;display:grid;place-items:center;height:2.5rem;border-radius:.7rem;border:1px solid var(--line);background:var(--bg);font-size:1.15rem;font-weight:700}.agent-status,.agent-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem}.agent-current-task{padding:.55rem .7rem;border:1px solid var(--line);border-radius:.55rem;background:var(--bg);min-width:0}.agent-actions a{font-size:.82rem;color:var(--acc);text-decoration:none;padding:.3rem .6rem;border:1px solid var(--line);border-radius:.45rem}.agent-actions a:hover{border-color:var(--acc)}.agent-review{font-size:.8rem}.agent-project-heading{margin:.9rem 0 .55rem}.agent-directory-list .agent-profile-card{grid-template-columns:minmax(10rem,1fr) minmax(8rem,.8fr) minmax(10rem,1.2fr) minmax(8rem,.8fr);align-items:center}.agent-directory-list .agent-review{grid-column:1/-1}.team-summary .num{font-variant-numeric:tabular-nums}
+@media(max-width:850px){.team-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.team-filter-grid label:first-child{grid-column:1/-1}.agent-directory-list .agent-profile-card{grid-template-columns:1fr 1fr}.agent-directory-list .agent-current-task{grid-column:1/-1}}
+@media(max-width:480px){.agent-directory-list .agent-profile-card{grid-template-columns:1fr}.team-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
 </head>
 <body>
@@ -338,10 +341,91 @@ function taskView(id){
   }).catch(function(e){clear();app.appendChild(h('p',{class:'bad',text:e.message}));});
 }
 
+function teamAgentState(a){
+  if(a.archivedAt)return 'archived';
+  var live=a.live||{},connection=String(live.connection||a.status||'').toLowerCase();
+  var execution=String(live.execution||a.execution||'').toLowerCase();
+  var readiness=String(live.readiness||a.readiness||'').toLowerCase();
+  if(Number(live.blocked)>0||execution==='blocked'||readiness==='blocked')return 'blocked';
+  if(a.reviewReason||live.reviewReason||execution==='needs-review'||execution==='unknown'||execution==='unknown-outcome')return 'review';
+  if(/^(offline|disconnected|not-connected|tab-closed)$/.test(connection))return 'offline';
+  if(execution==='paused'||execution==='stopped')return 'paused';
+  if(connection==='connected'&&execution==='running')return 'working';
+  if(connection==='connected'&&readiness==='ready')return 'ready';
+  if(connection==='connected')return 'connected';
+  return 'unknown';
+}
+function filterTeamAgents(agents,criteria){
+  var query=String(criteria.query||'').trim().toLocaleLowerCase();
+  return agents.filter(function(a){
+    if(criteria.archive==='archived'&&!a.archivedAt)return false;
+    if(criteria.archive==='active'&&a.archivedAt)return false;
+    if(criteria.project&&String(a.projectId)!==criteria.project)return false;
+    if(criteria.role==='unassigned'?a.role:criteria.role&&a.role!==criteria.role)return false;
+    if(criteria.state&&teamAgentState(a)!==criteria.state)return false;
+    return !query||[a.name,a.projectName,a.title,a.role,a.live&&a.live.currentTask].some(function(v){return String(v||'').toLocaleLowerCase().includes(query);});
+  });
+}
+function mergeTeamAgents(team,office){
+  var live=new Map((office&&Array.isArray(office.agents)?office.agents:[]).map(function(a){return [String(a.agentId).toLowerCase(),a];}));
+  return team.map(function(a){var detail=live.get(String(a.agentId).toLowerCase());return Object.assign({},a,{live:detail&&String(detail.projectId).toLowerCase()===String(a.projectId).toLowerCase()?detail:null});});
+}
 function teamView(){
-  clear();app.appendChild(h('h2',{text:'الفريق'}));
-  api('/team').then(function(r){var by={};r.agents.forEach(function(a){(by[a.projectName]=by[a.projectName]||[]).push(a);});
-    Object.keys(by).forEach(function(k){app.appendChild(h('h3',{text:k}));var g=h('div',{class:'agents'});by[k].forEach(function(a){g.appendChild(h('a',{class:'card agent',href:'#/agent/'+a.agentId},h('h3',{text:(a.avatar||'')+' '+a.name}),h('div',{},pill(ROLE_AR[a.role]||'بدون دور'),' ',pill(a.status),' ',pill(a.execution||'idle')),h('div',{class:'mute',text:(a.title||'')+(a.reviewReason?' · مراجعة: '+a.reviewReason:'')+(a.archivedAt?' · مؤرشف':'')})));});app.appendChild(g);});});
+  clear();app.appendChild(h('h2',{text:'الوكلاء'}));
+  var holder=h('div',{class:'team-workspace'},empty('جارِ تحميل الوكلاء…'));app.appendChild(holder);
+  Promise.all([api('/team'),api('/office').catch(function(){return null;})]).then(function(r){
+    if(!document.body.contains(holder))return;
+    var agents=mergeTeamAgents(r[0].agents,r[1]),states={working:'يعمل',ready:'جاهز',connected:'متصل',offline:'غير متصل',blocked:'محجوب',review:'يحتاج مراجعة',paused:'متوقف',unknown:'غير مؤكد',archived:'مؤرشف'};
+    var projects=new Map();agents.forEach(function(a){projects.set(String(a.projectId),a.projectName||a.projectId);});
+    var counts={all:0,working:0,ready:0,attention:0};
+    agents.forEach(function(a){if(a.archivedAt)return;counts.all++;var state=teamAgentState(a);if(state==='working')counts.working++;if(state==='ready')counts.ready++;if(['blocked','review','offline','unknown'].includes(state))counts.attention++;});
+    var summary=h('div',{class:'cards team-summary'});
+    [['الوكلاء غير المؤرشفين','all'],['يعملون','working'],['جاهزون','ready'],['يحتاجون انتباهك','attention']].forEach(function(x){summary.appendChild(h('div',{class:'card'},h('div',{class:'num',text:String(counts[x[1]])}),h('div',{class:'lbl',text:x[0]})));});
+    var search=h('input',{type:'search',placeholder:'اسم الوكيل، المشروع أو المهمة', 'aria-label':'البحث في الوكلاء'});
+    var project=sel([['','كل المشاريع']].concat(Array.from(projects.entries())),'');
+    var role=sel([['','كل الأدوار'],['unassigned','بدون دور']].concat(Object.keys(ROLE_AR).map(function(k){return [k,ROLE_AR[k]];})),'');
+    var state=sel([['','كل الحالات']].concat(Object.keys(states).map(function(k){return [k,states[k]];})),'');
+    var archive=sel([['active','غير المؤرشفين'],['archived','المؤرشفون'],['all','الكل']],'active');
+    var mode='grid',grid=h('button',{type:'button',text:'كروت','aria-pressed':'true',class:'primary'}),rows=h('button',{type:'button',text:'قائمة','aria-pressed':'false'});
+    var resultCount=h('p',{class:'mute','aria-live':'polite'}),results=h('div');
+    var refresh=h('button',{type:'button',text:'تحديث البيانات',on:{click:teamView}});
+    function draw(){
+      var list=filterTeamAgents(agents,{query:search.value,project:project.value,role:role.value,state:state.value,archive:archive.value});
+      resultCount.textContent='عرض '+list.length+' من '+agents.length+' وكيل';
+      results.replaceChildren();
+      if(!list.length){results.appendChild(empty('لا يوجد وكلاء مطابقون للفلاتر.'));return;}
+      var groups=new Map();
+      list.forEach(function(a){var id=String(a.projectId);if(!groups.has(id))groups.set(id,[]);groups.get(id).push(a);});
+      groups.forEach(function(members,id){
+        var collection=h('div',{class:'agents agent-directory '+(mode==='list'?'agent-directory-list':'')});
+        members.forEach(function(a){
+          var status=teamAgentState(a),detail=a.live,agentRoute='#/agent/'+encodeURIComponent(a.agentId);
+          var tone=['working','ready','connected'].includes(status)?'ok':['blocked','offline'].includes(status)?'bad':['review','unknown','paused'].includes(status)?'warn':'';
+          var identity=h('div',{class:'agent-identity'},h('span',{class:'agent-avatar','aria-hidden':'true',text:a.avatar||Array.from(String(a.name||'?'))[0]}),
+            h('div',{class:'agent-identity-text'},h('h3',{},h('a',{href:agentRoute,text:a.name})),h('div',{class:'mute',text:a.title||ROLE_AR[a.role]||'بدون مسمى'})));
+          var statusRow=h('div',{class:'agent-status'},h('span',{class:'pill '+tone,text:states[status]}),h('span',{class:'pill',text:ROLE_AR[a.role]||'بدون دور'}));
+          var task=h('div',{class:'agent-current-task'},h('div',{class:'mute',text:'المهمة الحالية'}));
+          if(detail&&detail.currentTask){
+            task.appendChild(detail.currentTaskId?h('a',{href:'#/task/'+encodeURIComponent(detail.currentTaskId),text:detail.currentTask}):h('span',{text:detail.currentTask}));
+          }else task.appendChild(h('span',{class:'mute',text:detail?'لا توجد مهمة حالية مسجلة':'بيانات المهمة غير متاحة'}));
+          if(detail&&Number.isSafeInteger(detail.openTasks))task.appendChild(h('div',{class:'mute',text:detail.openTasks+' مهمة مفتوحة'}));
+          var actions=h('div',{class:'agent-actions'},h('a',{href:agentRoute,text:'الملف والإعدادات'}),h('a',{href:'#/tasks?agent='+encodeURIComponent(a.agentId),text:'المهام'}));
+          collection.appendChild(h('article',{class:'card agent-profile-card'},identity,statusRow,task,
+            a.reviewReason?h('div',{class:'warn agent-review',text:a.reviewReason}):null,actions));
+        });
+        results.appendChild(h('h3',{class:'agent-project-heading'},h('a',{href:'#/project/'+encodeURIComponent(id),text:projects.get(id)}),h('span',{class:'mute',text:' · '+members.length+' وكيل'})));
+        results.appendChild(collection);
+      });
+    }
+    function setMode(value){mode=value;grid.className=value==='grid'?'primary':'';rows.className=value==='list'?'primary':'';grid.setAttribute('aria-pressed',String(value==='grid'));rows.setAttribute('aria-pressed',String(value==='list'));draw();}
+    grid.addEventListener('click',function(){setMode('grid');});rows.addEventListener('click',function(){setMode('list');});
+    search.addEventListener('input',draw);[project,role,state,archive].forEach(function(el){el.addEventListener('change',draw);});
+    var reset=h('button',{type:'button',text:'مسح الفلاتر',on:{click:function(){search.value='';project.value='';role.value='';state.value='';archive.value='active';draw();}}});
+    var controls=h('div',{class:'panel team-controls'},h('div',{class:'team-filter-grid'},h('label',{},'بحث',search),h('label',{},'المشروع',project),h('label',{},'الدور',role),h('label',{},'الحالة',state),h('label',{},'الأرشيف',archive)),
+      h('div',{class:'agent-actions'},grid,rows,reset,refresh));
+    holder.replaceChildren(summary,controls);if(!r[1])holder.appendChild(empty('تعذّر تحميل بيانات المهام الحية؛ تعرض الكروت البيانات المتاحة فقط.'));holder.appendChild(resultCount);holder.appendChild(results);
+    draw();
+  }).catch(function(e){if(document.body.contains(holder))holder.replaceChildren(h('p',{class:'bad',text:'تعذّر تحميل الوكلاء: '+e.message}),h('button',{type:'button',text:'إعادة المحاولة',on:{click:teamView}}));});
 }
 
 function agentManage(a,box){
