@@ -1,5 +1,7 @@
 // Run from a separately provisioned, trusted signer checkout, never from a downloaded artifact.
 import { createPublicKey } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdir, mkdtemp, readFile, copyFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -7,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { REPO, VERSION, COMMIT, COMPONENTS, CATALOG_ASSET, github, signCatalog, verifyCatalog, stageComponent, fileDigest } from './update-release.mjs';
 import { verifyAutoContinuePolicy } from './verify-auto-continue-policy.mjs';
 
+const exec = promisify(execFile);
 const BUILD = 'build-runtime-artifacts.yml';
 const CHECK = 'clean-build.yml';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -94,7 +97,33 @@ async function inspect(request, approvedCommit) {
   return { commit, version, tag, schema, buildId, names };
 }
 
-export async function publishUnified({ approvedCommit, keyFile, request = github, signerRoot = ROOT, publish = false }) {
+// Only artifact downloads get a longer timeout and retry. Never retry a publication.
+async function publisherRequest(args) {
+  if (args[0] !== 'run' || args[1] !== 'download') return github(args);
+  const result = await exec('gh', args, { windowsHide: true, timeout: 600_000, maxBuffer: 128 * 1024 });
+  return result.stdout;
+}
+export async function downloadBuildArtifact({ request, buildId, name, dir }) {
+  const args = ['run','download',String(buildId),'--repo',REPO,'--name',name,'--dir',dir];
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    // dir is a fresh child of the publisher's own temporary directory.
+    await rm(dir, { recursive: true, force: true });
+    await mkdir(dir);
+    try {
+      await request(args);
+      return;
+    } catch (error) {
+      const reason = error.killed ? 'timeout or terminated' :
+        Number.isInteger(error.code) ? 'exit ' + error.code :
+        error.code === 'ENOENT' ? 'GitHub CLI not found' : 'download failed';
+      if (attempt === 2 || error.code === 'ENOENT') {
+        throw new Error('Artifact ' + name + ': ' + reason + ' (attempt ' + attempt + '). Run gh run download directly for network/CLI diagnostics.');
+      }
+    }
+  }
+}
+
+export async function publishUnified({ approvedCommit, keyFile, request = publisherRequest, signerRoot = ROOT, publish = false }) {
   if (approvedCommit) assert(COMMIT.test(approvedCommit), 'Use an exact 40-character commit SHA.');
   const candidate = await inspect(request, approvedCommit);
   if (candidate.state === 'already-published') return candidate;
@@ -109,7 +138,7 @@ export async function publishUnified({ approvedCommit, keyFile, request = github
     const out = path.join(tmp, 'out');
     await mkdir(out);
     for (const [name, dir] of [[candidate.names[0], neutral], [candidate.names[1], windows]]) {
-      await request(['run','download',String(candidate.buildId),'--repo',REPO,'--name',name,'--dir',dir]);
+      await downloadBuildArtifact({ request, buildId: candidate.buildId, name, dir });
     }
     const extensionRoot = path.join(neutral, 'unsigned-extension');
     for (const component of COMPONENTS.filter(c => c !== 'extension')) {
