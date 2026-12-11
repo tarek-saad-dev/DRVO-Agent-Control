@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -256,4 +258,57 @@ test('managed bridge can report its running version even with an older bootstrap
   assert.equal(componentInventoryFromCache(cache, null, module)['windows-bridge'].version, '0.3.9');
   assert.equal(componentInventoryFromCache(cache, null, 'file:///old-bootstrap.mjs')['windows-bridge'], null);
   assert.equal(componentInventoryFromCache(undefined, null), null);
+});
+
+test('hosted workflow links lead to existing local routes only while online', async (t) => {
+  const deviceToken = 'd'.repeat(64), viewToken = 'v'.repeat(64);
+  let now = 1000;
+  const server = createControlPlane({ deviceId: 'windows', deviceToken, viewToken, now: () => now });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const get = (path = '/') => fetch(base + path, { headers: {
+    authorization: 'Basic ' + Buffer.from('workspace:' + viewToken).toString('base64'),
+  } }).then((r) => r.text());
+  assert.doesNotMatch(await get(), /http:\/\/127\.0\.0\.1:47321\/#\/office/);
+  assert.match(await get(), /section=development/);
+  const response = await fetch(base + '/v1/heartbeat', { method: 'POST', headers: {
+    authorization: 'Bearer ' + deviceToken, 'content-type': 'application/json',
+  }, body: JSON.stringify({ protocol: 1, backend: '0.3.3', schema: 6, database: 'ready', catalogEnabled: true }) });
+  assert.equal(response.status, 200);
+  const html = await get();
+  for (const route of ['office', 'execution', 'inbox', 'meetings', 'memory', 'knowledge', 'notifications', 'system']) {
+    assert.ok(html.includes('http://127.0.0.1:47321/#/' + route), route);
+  }
+  const local = readFileSync(new URL('../../backend/ui/index.html', import.meta.url), 'utf8');
+  for (const [view, route] of Object.entries({ projects: 'projects', agents: 'team', tasks: 'tasks', conversations: 'conversations', memory: 'knowledge', approvals: 'execution', plans: 'execution' })) {
+    const page = await get('/?view=' + view + '&page=1');
+    assert.ok(page.includes('http://127.0.0.1:47321/#/' + route));
+    assert.ok(page.includes('href="/?view=' + view + '&amp;page=1">تحديث الحالة'));
+    assert.ok(local.includes('href="#/' + route + '"'));
+  }
+  now += 90_001;
+  assert.doesNotMatch(await get('/?view=tasks'), /http:\/\/127\.0\.0\.1:47321\/#\/tasks/);
+});
+
+test('local navigation highlights detail parents, avoids duplicate loads and never marks disconnected as healthy', () => {
+  const html = readFileSync(new URL('../../backend/ui/index.html', import.meta.url), 'utf8');
+  const active = html.slice(html.indexOf('function activeWorkspaceRoute('), html.indexOf('function cur(){'));
+  const cls = html.slice(html.indexOf('function cls('), html.indexOf('function pill('));
+  const nav = html.match(/function nav\(hash\)\{[^\n]+\}/)[0];
+  let loads = 0;
+  const ctx = { location: { hash: '#/projects' }, route: () => loads++ };
+  runInNewContext(active + '\n' + cls + '\n' + nav, ctx);
+  assert.equal(ctx.activeWorkspaceRoute('#/agent/x?tab=memory'), '#/team');
+  assert.equal(ctx.activeWorkspaceRoute('#/task/x'), '#/tasks');
+  assert.equal(ctx.activeWorkspaceRoute('#/meetings'), '#/meetings');
+  assert.equal(ctx.cls('disconnected'), 'bad');
+  assert.equal(ctx.cls('unverified'), 'bad');
+  assert.equal(ctx.cls('connected'), 'ok');
+  assert.equal(ctx.cls('needs-review'), 'warn');
+  ctx.nav('#/tasks');
+  assert.equal(loads, 0);
+  assert.equal(ctx.location.hash, '#/tasks');
+  ctx.nav('#/tasks');
+  assert.equal(loads, 1);
 });
