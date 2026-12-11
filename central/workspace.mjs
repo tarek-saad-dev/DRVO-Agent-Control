@@ -68,20 +68,60 @@ function externalLink(href, label, className = 'button') {
   return '<a class="' + className + '" href="' + href + '" rel="noreferrer">' + label + '</a>';
 }
 
-function renderDevelopment() {
-  return '<section class="panel"><div class="panel-heading"><div><h2>التطوير من أي مكان</h2>' +
+function renderDevelopment(status) {
+  return renderDevelopmentStatus(status) + '<section class="panel"><div class="panel-heading"><div><h2>التطوير من أي مكان</h2>' +
     '<p>المستودع الخاص هو مصدر الكود. يمكن متابعة التطوير والبناء حتى عندما يكون Windows غير متصل.</p></div>' +
     '<span class="tag">GitHub</span></div><div class="resource-grid">' +
     developmentLinks.map(([label, en, path, description]) =>
       '<a class="resource" href="' + REPOSITORY + path + '" rel="noreferrer"><span class="eyebrow" lang="en">' + en +
       '</span><strong>' + label + '</strong><span>' + description + '</span></a>').join('') +
-    '</div><p class="note">تفتح هذه الروابط البيانات الفعلية على GitHub بعد تسجيل الدخول. لا يتم عرض حالة بناء أو إصدار غير متحقق منها هنا.</p></section>' +
+    '</div><p class="note">تفتح هذه الروابط البيانات الفعلية على GitHub بعد تسجيل الدخول. الروابط لا تمنح الموقع صلاحية تعديل الكود أو نشره.</p></section>' +
     '<section class="panel"><h2>مسار الإصدار</h2><ol class="release-flow"><li>تطوير ومراجعة الكود</li><li>البناء على GitHub</li><li>التوقيع والاعتماد</li><li>استقبال الإصدار على الأجهزة</li></ol>' +
     '<p>التوقيع يتم باستخدام المفتاح الموثوق خارج GitHub. لا يحتاج تطوير الكود إلى تشغيل الجهاز المحلي.</p>' +
     '<a class="button primary" href="/?section=updates">مركز التحديثات</a></section>';
 }
 
-function renderUpdates(online, health) {
+const stateLabels = { running: 'يعمل', staged: 'مجهز للتشغيل', selected: 'نسخة مختارة', 'restart-required': 'التشغيل غير مؤكد / يحتاج تحقق' };
+function renderDevelopmentStatus(status) {
+  if (!status || !['fresh', 'stale'].includes(status.status)) {
+    return '<section class="panel"><h2>حالة GitHub</h2><p class="note">' +
+      (status?.status === 'unconfigured' ? 'لم يتم إعداد صلاحية قراءة المستودع على الخادم بعد.' : 'بيانات GitHub غير متاحة مؤقتًا.') + '</p></section>';
+  }
+  const build = status.build;
+  const buildText = build ? escape(build.conclusion ?? build.status) : '—';
+  return '<section class="panel"><div class="panel-heading"><h2>حالة GitHub</h2><span class="tag">' +
+    (status.status === 'stale' ? 'آخر قراءة محفوظة — غير حديثة' : 'بيانات فعلية') +
+    '</span></div><dl class="metrics development-metrics"><div class="metric"><dt>آخر Commit على main</dt><dd><a href="' +
+    REPOSITORY + '/commit/' + escape(status.main) + '" rel="noreferrer"><bdi>' + escape(status.main.slice(0, 7)) +
+    '</bdi></a></dd></div><div class="metric"><dt>آخر Clean build</dt><dd>' + (build ?
+      '<a href="' + REPOSITORY + '/actions/runs/' + build.id + '" rel="noreferrer"><bdi>' + buildText + '</bdi></a>' : '—') +
+    '</dd></div><div class="metric"><dt>آخر إصدار منشور</dt><dd><a href="' + REPOSITORY + '/releases/tag/' +
+    escape(status.release.tag) + '" rel="noreferrer"><bdi>' + escape(status.release.tag) + '</bdi></a></dd></div></dl>' +
+    '<p class="note">آخر قراءة: <bdi>' + new Date(status.checkedAt).toISOString() + '</bdi>. ' +
+    (build && build.commit !== status.main ? 'آخر بناء لا يطابق آخر Commit. ' : '') +
+    (status.release.hasCatalog ? 'يوجد ملف توقيع للإصدار؛ التحقق من التوقيع مسؤولية أداة التحديث.' : 'لا يوجد ملف تحديث موحد في هذا الإصدار.') +
+    '</p></section>';
+}
+
+function renderInventory(inventory, vpsCommit, online, health, developmentStatus) {
+  const labels = { extension: 'Chrome Extension', 'windows-backend': 'Windows Backend', 'windows-bridge': 'Windows Bridge', workspace: 'Local Workspace' };
+  const latest = developmentStatus?.release?.tag;
+  const rows = Object.entries(labels).map(([id, label]) => {
+    const item = inventory?.components?.[id];
+    const value = item ? escape(item.version) : id === 'windows-backend' && online && health?.backend ? escape(health.backend) : '—';
+    const detail = item ? stateLabels[item.state] + (item.release ? ' · ' + escape(item.release) : '') :
+      id === 'windows-backend' && online && health?.backend ? 'إصدار مبلغ عنه' : 'غير متحقق';
+    return '<div><dt lang="en">' + label + '</dt><dd><bdi>' + value + '</bdi> <span class="note">' + detail + '</span></dd></div>';
+  }).join('');
+  return '<section class="panel"><h2>الإصدارات على الأجهزة</h2><dl class="component-list">' + rows +
+    '<div><dt lang="en">VPS Backend</dt><dd>' + (vpsCommit ? '<a href="' + REPOSITORY + '/commit/' + vpsCommit +
+      '" rel="noreferrer"><bdi>' + vpsCommit.slice(0, 7) + '</bdi></a> · Commit وقت بدء الخدمة' : 'غير متحقق') +
+    '</dd></div></dl><p class="note">' + (inventory ? 'آخر تقرير Windows: <bdi>' + new Date(inventory.at).toISOString() + '</bdi>. ' :
+      'لم يصل تقرير مكونات حديث من Windows. ') + (latest ? 'آخر إصدار منشور على GitHub: <bdi>' + escape(latest) + '</bdi>. ' : '') +
+    'الإصدار المجهز للإضافة لا يثبت تشغيله في Chrome؛ والنسخة المختارة للواجهة ليست تحققًا من فتحها. هذه المعلومات لا تحل محل فحص التوافق والتوقيع المحلي.</p></section>';
+}
+
+function renderUpdates(online, health, catalog) {
   const components = [
     ['Chrome Extension', 'التحقق من الحزمة والتثبيت من Update Center المحلي، ثم Reload عند الحاجة.'],
     ['Windows Backend', 'تحديث موقع وتوافق SQL ثم إعادة تشغيل مضبوطة.'],
@@ -89,12 +129,13 @@ function renderUpdates(online, health) {
     ['Workspace', 'استقبال نسخة الواجهة المحلية المعتمدة.'],
     ['VPS Backend', 'تفعيل الإصدار الموقع باستخدام آلية نشر الخادم الحالية.'],
   ];
-  return '<section class="panel"><div class="panel-heading"><div><h2>الإصدارات والتحديثات</h2>' +
+  return renderDevelopmentStatus(catalog.developmentStatus) + renderInventory(catalog.inventory, catalog.vpsCommit, online, health, catalog.developmentStatus) +
+    '<section class="panel"><div class="panel-heading"><div><h2>الإصدارات والتحديثات</h2>' +
     '<p>المصدر المعتمد هو GitHub Releases. التثبيت يتم بعد التحقق من التوقيع والتوافق على الجهاز المستهدف.</p></div>' +
     externalLink(REPOSITORY + '/releases', 'الإصدارات المنشورة') + '</div><dl class="component-list">' +
     components.map(([name, description]) => '<div><dt lang="en">' + name + '</dt><dd>' + description + '</dd></div>').join('') +
     '</dl><p class="note">إصدار Backend المبلغ عنه: <bdi>' + (online ? health?.backend ?? '—' : '—') +
-    '</bdi>. لا تتوفر بعد قائمة الإصدارات المثبتة لكل المكونات من الخادم.</p></section>' +
+    '</bdi>. التثبيت والتراجع الآمن يتمان على الجهاز المستهدف.</p></section>' +
     '<section class="panel"><h2>تحديث Windows</h2><p>افتح مركز التحديثات على جهاز Windows نفسه للتحقق من الإصدارات المعتمدة وتثبيتها أو الرجوع عنها.</p>' +
     (online ? externalLink(LOCAL + '#/updates', 'فتح Update Center المحلي', 'button primary') :
       '<p class="note">الجهاز غير متصل؛ التثبيت المحلي غير متاح الآن. يمكنك متابعة الإصدارات المنشورة من GitHub.</p>') +
@@ -126,6 +167,6 @@ export function renderWorkspace({ online, lastSeen, health }, catalog = {}) {
 <body><a class="skip" href="#main">انتقل للمحتوى</a><header class="top"><a href="/" class="brand"><span class="brand-mark" aria-hidden="true">D</span><span>DRVO <small>COMPANY OS</small></span></a><div class="directory-actions"><span class="tag">Hosted Workspace</span><a class="button" href="/">تحديث الحالة</a>${catalog.managerAvailable ? '<a class="button" href="/?view=tasks&amp;operator=1">إدارة المهام</a>' : ''}</div></header>
 <div class="shell"><aside class="sidebar"><nav class="sections" aria-label="أقسام Workspace"><span class="nav-caption">مساحة العمل</span>${navLink('/', 'نظرة عامة', section === 'overview' && !catalog.selection)}${nav}<span class="nav-caption">التطوير والنظام</span>${navLink('/?section=development', 'مركز التطوير', section === 'development')}${navLink('/?section=updates', 'مركز التحديثات', section === 'updates')}</nav><div class="sidebar-foot">DRVO TECH · Windows + VPS</div></aside>
 <main id="main"><div class="intro"><div><div class="eyebrow">DRVO WORKSPACE</div><h1>${heading}</h1><p>Windows · آخر اتصال <bdi>${last}</bdi></p></div><span class="state ${online ? 'online' : 'offline'}">${online ? 'الجهاز متصل' : 'الجهاز غير متصل'}</span></div>
-${section === 'development' ? renderDevelopment() : section === 'updates' ? renderUpdates(online, health) : overview}
+${section === 'development' ? renderDevelopment(catalog.developmentStatus) : section === 'updates' ? renderUpdates(online, health, catalog) : overview}
 <footer>DRVO Tech · GitHub هو مصدر التطوير · البيانات الخاصة على Windows</footer></main></div></body></html>`;
 }

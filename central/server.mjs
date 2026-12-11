@@ -1,7 +1,9 @@
 import { createServer } from 'node:http';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { isHeartbeat } from './protocol.mjs';
+import { isHeartbeat, isComponentReport } from './protocol.mjs';
+import { createDevelopmentStatus } from './development-status.mjs';
+import { readFileSync } from 'node:fs';
 import { renderWorkspace } from './workspace.mjs';
 import { catalogSelection, createCatalogBroker } from './catalog.mjs';
 import { createTaskActions } from './task-actions.mjs';
@@ -9,7 +11,7 @@ import { createTaskActions } from './task-actions.mjs';
 const digest = (text) => createHash('sha256').update(text).digest();
 const validToken = (value) => typeof value === 'string' && /^[!-~]{48,256}$/.test(value);
 
-export function createControlPlane({ deviceId, deviceToken, viewToken, managerToken, now = Date.now }) {
+export function createControlPlane({ deviceId, deviceToken, viewToken, managerToken, githubReadToken, githubFetch, vpsCommit = null, now = Date.now }) {
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(deviceId ?? '') || !validToken(deviceToken) ||
       !validToken(viewToken) || deviceToken === viewToken) throw new Error('Configure a device id and distinct device and read credentials.');
   if (managerToken !== undefined && (!validToken(managerToken) || managerToken === deviceToken || managerToken === viewToken)) {
@@ -22,6 +24,9 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
   const actions = createTaskActions(now, randomUUID);
   const catalog = createCatalogBroker(now, randomUUID);
   let last = null;
+  let componentReport = null;
+  let requestedReportAt = null;
+  const development = createDevelopmentStatus({ token: githubReadToken, now, fetchImpl: githubFetch });
   const state = () => {
     const online = last !== null && now() - last.at <= 90_000;
     return { deviceId, online, lastSeen: last?.at ?? null, health: online ? last.health : null };
@@ -51,9 +56,12 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
         'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action ${canManage ? "'self'" : "'none'"}`,
         'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
       });
-      const status = state();
       const requestedSection = url.searchParams.get('section');
       const section = requestedSection === 'development' || requestedSection === 'updates' ? requestedSection : 'overview';
+      const developmentStatus = section === 'overview' ? null : await development();
+      const status = state();
+      const inventory = status.online && componentReport && now() - componentReport.at <= 360_000
+        ? componentReport : null;
       const selection = section === 'overview' ? catalogSelection(url) : null;
       const available = status.online && last.health.catalogEnabled === true && last.health.database === 'ready';
       if (!available) catalog.clear();
@@ -64,7 +72,8 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
         choice: canAct ? actions.offer(taskId, rowStatus, planId) : null,
       })) };
       return res.end(renderWorkspace(status, {
-        section, selection, available, rows: catalogRows, managerAvailable: !!manager && !canManage,
+        section, developmentStatus, inventory, vpsCommit: /^[a-f0-9]{40}$/.test(vpsCommit ?? '') ? vpsCommit : null,
+        selection, available, rows: catalogRows, managerAvailable: !!manager && !canManage,
         taskOutcome: canManage ? actions.status(url.searchParams.get('action')) : null,
         actionId: url.searchParams.get('action'),
       }));
@@ -108,6 +117,15 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
         return res.end();
       }
       const health = JSON.parse(raw);
+      if (Object.keys(health ?? {}).length === 1 && Object.hasOwn(health, 'componentReport')) {
+        if (!state().online || last.health.catalogEnabled !== true || requestedReportAt === null ||
+            now() - requestedReportAt > 90_000 || !isComponentReport(health.componentReport)) {
+          return send(400, { error: 'invalid-component-report' });
+        }
+        requestedReportAt = null;
+        componentReport = { at: now(), components: health.componentReport };
+        return send(200, { accepted: true });
+      }
       if (Object.keys(health ?? {}).length === 1 && Object.hasOwn(health, 'taskActionReply')) {
         if (!actions.acknowledge(health.taskActionReply)) return send(400, { error: 'invalid-task-action-reply' });
         catalog.clear();
@@ -122,13 +140,23 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
       if (!isHeartbeat(health)) return send(400, { error: 'invalid-heartbeat' });
       if (!state().online || health.catalogEnabled !== true || health.database !== 'ready' ||
           health.taskActionsEnabled !== last?.health.taskActionsEnabled) catalog.clear();
+      if (!state().online || health.catalogEnabled !== true) {
+        componentReport = null;
+        requestedReportAt = null;
+      }
       last = { at: now(), health };
       const acceptsActions = manager && actionReady();
       if (!acceptsActions) actions.cancelPending();
       const action = acceptsActions ? actions.dispatch() : undefined;
       if (action) return send(200, { accepted: true, taskAction: action });
       const request = health.catalogEnabled && health.database === 'ready' ? catalog.next() : undefined;
-      return send(200, { accepted: true, ...(request ? { catalogRequest: request } : {}) });
+      if (request) return send(200, { accepted: true, catalogRequest: request });
+      if (health.catalogEnabled === true && (!componentReport || now() - componentReport.at >= 120_000) &&
+          (requestedReportAt === null || now() - requestedReportAt >= 60_000)) {
+        requestedReportAt = now();
+        return send(200, { accepted: true, componentReportRequested: true });
+      }
+      return send(200, { accepted: true });
     } catch {
       if (!res.destroyed && !res.headersSent) send(400, { error: 'invalid-heartbeat' });
     }
@@ -136,7 +164,14 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  let vpsCommit = null;
+  try {
+    const head = readFileSync(new URL('../.git/HEAD', import.meta.url), 'utf8').trim();
+    vpsCommit = head === 'ref: refs/heads/main'
+      ? readFileSync(new URL('../.git/refs/heads/main', import.meta.url), 'utf8').trim() : head;
+  } catch { /* A packaged runtime may not have checkout metadata. */ }
   const server = createControlPlane({
+    vpsCommit, githubReadToken: process.env.DRVO_GITHUB_READ_TOKEN || undefined,
     deviceId: process.env.DRVO_DEVICE_ID,
     deviceToken: process.env.DRVO_DEVICE_TOKEN,
     viewToken: process.env.DRVO_VIEW_TOKEN,

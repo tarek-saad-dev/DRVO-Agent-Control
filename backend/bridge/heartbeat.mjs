@@ -4,9 +4,9 @@ import { writeFile, rename } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { catalogPage, catalogPath, isCatalogRequest } from '../../central/catalog.mjs';
 import { isTaskAction } from '../../central/task-actions.mjs';
-import { isHeartbeat, isOverview } from '../../central/protocol.mjs';
+import { isHeartbeat, isOverview, isComponentReport } from '../../central/protocol.mjs';
 
-export async function sendHeartbeat({ controlUrl, token, localPort = 47321, overviewToken, shareCatalog = false, allowTaskActions = false, fetchImpl = fetch }) {
+export async function sendHeartbeat({ controlUrl, token, localPort = 47321, overviewToken, shareCatalog = false, allowTaskActions = false, reportComponents = readRuntimeInventory, fetchImpl = fetch }) {
   const target = new URL(controlUrl);
   if (target.protocol !== 'https:' || target.username || target.password || target.pathname !== '/' ||
       target.search || target.hash || typeof token !== 'string' || token.length < 48) {
@@ -15,12 +15,14 @@ export async function sendHeartbeat({ controlUrl, token, localPort = 47321, over
   if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535) throw new Error('Invalid local API port.');
   let heartbeat = { protocol: 1, backend: null, schema: null, database: 'unavailable' };
   let supportsTaskActions = false;
+  let localHealth = null;
   try {
     const response = await fetchImpl('http://127.0.0.1:' + localPort + '/health', {
       signal: AbortSignal.timeout(3000), redirect: 'error',
     });
     if (response.ok) {
-      const { ok, version: backend, schemaVersion: schema, taskOperations } = await response.json();
+      localHealth = await response.json();
+      const { ok, version: backend, schemaVersion: schema, taskOperations } = localHealth;
       const candidate = { protocol: 1, backend, schema, database: 'ready' };
       if (ok === true && isHeartbeat(candidate)) {
         heartbeat = candidate;
@@ -51,8 +53,16 @@ export async function sendHeartbeat({ controlUrl, token, localPort = 47321, over
   });
   const sent = await deliver(heartbeat);
   if (!sent.ok) throw new Error('Control plane refused heartbeat (' + sent.status + ').');
-  if (!heartbeat.catalogEnabled || heartbeat.database !== 'ready') return;
-  const { catalogRequest, taskAction } = await sent.json();
+  if (!heartbeat.catalogEnabled) return;
+  const { catalogRequest, taskAction, componentReportRequested } = await sent.json();
+  if (componentReportRequested === true && typeof reportComponents === 'function' && !catalogRequest && !taskAction) {
+    try {
+      const componentReport = await reportComponents(localHealth);
+      if (isComponentReport(componentReport)) await deliver({ componentReport });
+    } catch { /* Optional version telemetry cannot disrupt heartbeat or task handling. */ }
+    return;
+  }
+  if (heartbeat.database !== 'ready') return;
   if (heartbeat.taskActionsEnabled && isTaskAction(taskAction) && taskAction.expiresAt > Date.now()) {
     const local = 'http://127.0.0.1:' + localPort;
     const prepare = taskAction.operation === 'prepare-execution';
@@ -90,6 +100,42 @@ export async function sendHeartbeat({ controlUrl, token, localPort = 47321, over
   if (Buffer.byteLength(JSON.stringify(payload)) > 1024) throw new Error('Catalog page exceeds transport limit.');
   const accepted = await deliver(payload);
   if (!accepted.ok) throw new Error('Control plane rejected the catalog response (' + accepted.status + ').');
+}
+
+// Selections are not proof of execution. Chrome is staged, Workspace is selected,
+// and Backend is running only when the live health identifies the selected commit.
+export function componentInventory(current, activeBridge, health) {
+  const item = (record, state) => {
+    if (!record || typeof record.version !== 'string' || !/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(record.version)) return null;
+    const release = typeof record.tag === 'string' && /^v\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(record.tag) ? record.tag : null;
+    return { version: record.version, release, state };
+  };
+  const backend = current?.['windows-backend'];
+  return {
+    extension: item(current?.extension, 'staged'),
+    'windows-backend': backend ? item(backend, health?.ok === true &&
+      typeof backend.commit === 'string' && /^[a-f0-9]{40}$/.test(backend.commit) &&
+      health.runtimeCommit === backend.commit && health.version === backend.version ? 'running' : 'restart-required')
+      : health?.ok === true ? item({ version: health.version }, 'running') : null,
+    'windows-bridge': item(activeBridge, 'running'),
+    workspace: item(current?.workspace, 'selected'),
+  };
+}
+
+export function componentInventoryFromCache(cache, health, moduleUrl = import.meta.url) {
+  if (!cache) return null;
+  let current;
+  try { current = JSON.parse(readFileSync(path.join(cache, 'current.json'), 'utf8')).current; }
+  catch { return null; }
+  const active = current?.['windows-bridge'];
+  const selectedPath = typeof active?.sha256 === 'string' && /^[0-9a-f]{64}$/.test(active.sha256)
+    ? pathToFileURL(path.join(cache, 'packages', 'windows-bridge', active.sha256, 'backend', 'bridge', 'heartbeat.mjs')).href : null;
+  return componentInventory(current, selectedPath === moduleUrl ? active : null, health);
+}
+
+function readRuntimeInventory(health) {
+  const data = process.env.DRVO_DATA_DIR || (process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'DRVO'));
+  return componentInventoryFromCache(process.env.DRVO_UPDATE_CACHE || (data && path.join(data, 'updates')), health);
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
