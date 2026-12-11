@@ -260,7 +260,7 @@ function projectView(id){
   }).catch(function(e){clear();app.appendChild(h('p',{class:'bad',text:e.message}));});
 }
 
-function qparam(k){var m=new RegExp('[?&]'+k+'=([^&]*)').exec(location.hash);return m?decodeURIComponent(m[1]):'';}
+function qparam(k){return new URLSearchParams(location.hash.split('?').slice(1).join('?')).get(k)||'';}
 
 function tasksView(){
   clear();var proj=qparam('project'),agent=qparam('agent');app.appendChild(h('h2',{text:'التاسكات'}));
@@ -741,9 +741,21 @@ function executionView(){
     tb.addEventListener('click',function(){run(tb,tm,function(){return post('/manage/project',{name:tn.value,isTest:true,objective:'تجربة الفريق قبل تشغيله على الأعمال الفعلية'});},reload);});
     app.appendChild(sect('بيئة تجربة معزولة (لا تظهر في اللوحة ولا المكتب)',h('div',{},tn,tb,' ',tm)));
   }).catch(function(e){app.appendChild(h('p',{class:'bad',text:e.message}));});
-  var iv=setInterval(function(){if(location.hash!=='#/execution'){clearInterval(iv);return;}},30000);
+  var iv=setInterval(function(){if(location.hash.split('?')[0]!=='#/execution'){clearInterval(iv);return;}},30000);
 }
-function route(){var hs=location.hash;if(hs==='#/execution')return executionView();if(hs==='#/system')return systemView();if(hs==='#/notifications')return notificationsView();if(hs===''||hs==='#/'||hs==='#')return dashboardView();if(hs==='#/memory')return home();if(hs==='#/projects')return projectsView();var pm=/^#\/project\/([^?]+)/.exec(hs);if(pm)return projectView(decodeURIComponent(pm[1]));if(/^#\/tasks/.test(hs))return tasksView();var tm=/^#\/task\/([^?]+)/.exec(hs);if(tm)return taskView(decodeURIComponent(tm[1]));if(hs==='#/team')return teamView();if(hs==='#/office')return officeView();if(hs==='#/inbox')return inboxView();if(hs==='#/meetings'||/^#\/meetings\?/.test(hs))return meetingsView();var mm=/^#\/meeting\/(\d+)/.exec(hs);if(mm)return meetingView(mm[1]);if(/^#\/knowledge/.test(hs))return knowledgeView();var m=/^#\/agent\/(.+)$/.exec(location.hash);if(m)return agent(decodeURIComponent(m[1]));if(location.hash==='#/conversations')return conversations();if(location.hash==='#/import')return importer();var cv=/^#\/conv\/(.+)$/.exec(location.hash);if(cv)return conv(decodeURIComponent(cv[1]));var s=/^#\/search\/(.*)$/.exec(location.hash);if(s)return results(decodeURIComponent(s[1]));home();}
+function route(){
+  var path=location.hash.slice(1).split('?')[0]||'/';
+  var pages={'/':dashboardView,'/execution':executionView,'/system':systemView,'/notifications':notificationsView,
+    '/memory':home,'/projects':projectsView,'/tasks':tasksView,'/team':teamView,'/office':officeView,
+    '/inbox':inboxView,'/meetings':meetingsView,'/knowledge':knowledgeView,'/conversations':conversations,'/import':importer};
+  if(Object.hasOwn(pages,path))return pages[path]();
+  var detail=/^\/(project|task|meeting|agent|conv|search)\/([^/]+)$/.exec(path);
+  if(!detail)return home();
+  var id;try{id=decodeURIComponent(detail[2]);}catch(_){return home();}
+  if(detail[1]==='meeting'&&!/^\d+$/.test(id))return home();
+  var handlers={project:projectView,task:taskView,meeting:meetingView,agent:agent,conv:conv,search:results};
+  return handlers[detail[1]](id);
+}
 var t=null;qi.addEventListener('input',function(){clearTimeout(t);t=setTimeout(function(){var v=qi.value.trim();location.hash=v?'#/search/'+encodeURIComponent(v):'#/';},350);});
 function applyTheme(v){if(v)document.documentElement.setAttribute('data-theme',v);}
 try{applyTheme(localStorage.getItem('drvo-theme'));}catch(e){}

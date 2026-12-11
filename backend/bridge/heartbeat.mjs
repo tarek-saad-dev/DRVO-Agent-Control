@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { catalogPage, catalogPath, isCatalogRequest } from '../../central/catalog.mjs';
 import { isHeartbeat, isOverview } from '../../central/protocol.mjs';
 
-export async function sendHeartbeat({ controlUrl, token, localPort = 47321, overviewToken, fetchImpl = fetch }) {
+export async function sendHeartbeat({ controlUrl, token, localPort = 47321, overviewToken, shareCatalog = false, fetchImpl = fetch }) {
   const target = new URL(controlUrl);
   if (target.protocol !== 'https:' || target.username || target.password || target.pathname !== '/' ||
       target.search || target.hash || typeof token !== 'string' || token.length < 48) {
@@ -32,12 +33,25 @@ export async function sendHeartbeat({ controlUrl, token, localPort = 47321, over
       }
     } catch { /* The optional counts are not available. */ }
   }
-  const sent = await fetchImpl(new URL('/v1/heartbeat', target).href, {
+  if (shareCatalog && overviewToken) heartbeat.catalogEnabled = true;
+  const deliver = (payload) => fetchImpl(new URL('/v1/heartbeat', target).href, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
     headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
-    body: JSON.stringify(heartbeat),
+    body: JSON.stringify(payload),
   });
+  const sent = await deliver(heartbeat);
   if (!sent.ok) throw new Error('Control plane refused heartbeat (' + sent.status + ').');
+  if (!heartbeat.catalogEnabled || heartbeat.database !== 'ready') return;
+  const { catalogRequest } = await sent.json();
+  if (!isCatalogRequest(catalogRequest)) return;
+  const response = await fetchImpl('http://127.0.0.1:' + localPort + catalogPath(catalogRequest), {
+    signal: AbortSignal.timeout(3000), redirect: 'error', headers: { 'X-DRVO-Token': overviewToken },
+  });
+  if (!response.ok) throw new Error('Local catalog read failed (' + response.status + ').');
+  const payload = { catalogReply: catalogPage(await response.json(), catalogRequest) };
+  if (Buffer.byteLength(JSON.stringify(payload)) > 1024) throw new Error('Catalog page exceeds transport limit.');
+  const accepted = await deliver(payload);
+  if (!accepted.ok) throw new Error('Control plane rejected the catalog response (' + accepted.status + ').');
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
@@ -47,6 +61,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     controlUrl: process.env.DRVO_CONTROL_URL,
     token: process.env.DRVO_DEVICE_TOKEN,
     overviewToken,
+    shareCatalog: process.env.DRVO_REMOTE_CATALOG === '1',
     localPort: Number(process.env.DRVO_LOCAL_PORT ?? 47321),
   }).catch((error) => {
     console.error(error.message);

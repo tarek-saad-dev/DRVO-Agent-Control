@@ -20,3 +20,12 @@ dd{margin:0;font-size:1.45rem;font-weight:700}
 .button{display:inline-block;border:1px solid var(--line);text-decoration:none}
 .primary{background:var(--green);border-color:var(--green)}
 a:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+.sections,.directory-actions{display:flex;gap:.65rem;flex-wrap:wrap;margin-bottom:1.4rem}
+.sections a{padding:.35rem .75rem;border-radius:.6rem;color:var(--ink);text-decoration:none}
+.sections a:hover,.sections a[aria-current=page]{background:var(--green);color:var(--accent)}
+.directory-panel{margin-bottom:1rem}
+.directory{list-style:none;margin:.8rem 0;padding:0}
+.directory li{padding:.7rem 0;display:flex;justify-content:space-between;align-items:center;gap:.8rem;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.directory li:last-child{border-bottom:0}
+.directory .state{border:1px solid var(--line);padding:.1rem .55rem;font-size:.8rem;white-space:nowrap}
+.directory-actions{margin:.6rem 0 0}

@@ -49,3 +49,43 @@ test('health-only Windows heartbeat is authenticated, scoped and expires', async
   now += 90_001;
   assert.deepEqual(await view(), { deviceId: 'windows', online: false, lastSeen: 1000, health: null });
 });
+
+test('authenticated Workspace requests one typed page and Windows returns only listed fields', async (t) => {
+  let now = 0;
+  const deviceToken = 'd'.repeat(64);
+  const viewToken = 'v'.repeat(64);
+  const server = createControlPlane({ deviceId: 'windows', deviceToken, viewToken, now: () => now });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const paths = [];
+  const heartbeat = () => sendHeartbeat({
+    controlUrl: 'https://central.example', token: deviceToken, overviewToken: 'local-ui', shareCatalog: true,
+    fetchImpl: async (url, options) => {
+      paths.push(url);
+      if (url.endsWith('/health')) return Response.json({ ok: true, version: '0.3.3', schemaVersion: 6 });
+      if (url.endsWith('/overview')) return Response.json({ counts: { tasks: 1, agents: 1, projects: 1 } });
+      if (url.endsWith('/tasks')) {
+        assert.equal(options.headers['X-DRVO-Token'], 'local-ui');
+        return Response.json({ tasks: [{ title: '<script>task</script>', status: 'needs-review', description: 'PRIVATE DETAIL' }] });
+      }
+      assert.equal(url, 'https://central.example/v1/heartbeat');
+      assert.equal(options.headers['X-DRVO-Token'], undefined);
+      assert.doesNotMatch(options.body, /PRIVATE DETAIL|local-ui/);
+      return fetch(base + '/v1/heartbeat', options);
+    },
+  });
+  const page = () => fetch(base + '/?view=tasks&page=0', {
+    headers: { authorization: 'Basic ' + Buffer.from('workspace:' + viewToken).toString('base64') },
+  }).then((r) => r.text());
+  await heartbeat();
+  assert.match(await page(), /تم طلب الصفحة/);
+  await heartbeat();
+  const workspace = await page();
+  assert.match(workspace, /&lt;script&gt;task&lt;\/script&gt;/);
+  assert.match(workspace, /needs-review/);
+  assert.doesNotMatch(workspace, /PRIVATE DETAIL|<script>task/);
+  assert.equal(paths.filter((path) => path.endsWith('/tasks')).length, 1);
+  now += 90_001;
+  assert.doesNotMatch(await page(), /needs-review|task&lt;/);
+});
