@@ -1,5 +1,13 @@
 # DRVO implementation status
 
+## v0.4.0 consolidated release candidate
+
+- The unpublished v0.3.9 candidate is superseded by this consolidated candidate after merge and successful cloud artifact build. Do not publish the old candidate with the old operator script once main advances.
+- Includes hosted development/update centers plus PR #5: agent directory, scalable virtual office, project manager, independent supervisor, project-scoped memory, retry reliability, transactional queue/result/review/cancellation workflows and verified VPS deployment entrypoint.
+- Both Clean build runs for PR #5 commit 9cb758d55bc330632f1d09d5cb9f4e44856117ce passed before the version-only preparation. The new candidate requires its own successful checks and artifact provenance. Extension/release version 0.4.0, Windows Backend 0.3.4; SQL schema remains 6.
+- Existing v0.3.8 signed release and installed components are unchanged. Offline signing, publication, host activation, actual Chrome/SQL verification and VPS configuration remain pending. No automatic installation or new remote write permissions are enabled.
+- Build-only artifacts expire after 14 days. Use one consolidated signing/publication cycle rather than deploying the unpublished intermediate candidate first.
+
 ## v0.3.9 release candidate
 
 - Packages the three merged hosted Workspace changes (PRs #1–#3) with live read-only GitHub metadata, negotiated component status and direct local workflow links. The signed release v0.3.8 remains the production baseline until approval and activation.
