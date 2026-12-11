@@ -126,7 +126,7 @@ function agent(id){
 }
 
 function results(text,f){
-  f=f||{};clear();app.appendChild(h('p',{},h('a',{href:'#/memory',text:'← الذاكرة'})));app.appendChild(h('h2',{text:'نتائج البحث: '+text}));
+  f=f||{project:qparam('project'),agent:qparam('agent')};clear();app.appendChild(h('p',{},h('a',{href:'#/memory',text:'← الذاكرة'})));app.appendChild(h('h2',{text:'نتائج البحث: '+text}));
   Promise.all([api('/overview'),api('/agents')]).then(function(m){
     var proj=sel([['','كل المشاريع']].concat(m[0].projects.map(function(p){return [p.projectId,p.name];})),f.project||''),ag=sel([['','كل الـ Agents']].concat(m[1].agents.map(function(a){return [a.agentId,a.name];})),f.agent||''),role=sel([['','الكل'],['user','برومبتات'],['assistant','ردود']],f.role||''),from=h('input',{type:'date',value:f.from||''}),to=h('input',{type:'date',value:f.to||''});
     var go=h('button',{text:'تطبيق',on:{click:function(){results(text,{project:proj.value,agent:ag.value,role:role.value,from:from.value,to:to.value});}}});
@@ -440,7 +440,7 @@ function agentManage(a,box){
     var ab=h('button',{text:f0.archivedAt?'إلغاء الأرشفة':'أرشفة (يحتفظ بالتاريخ)'}),am=msgBox();ab.addEventListener('click',function(){run(ab,am,function(){return post('/manage/agent/archive',{agentId:a,archived:!f0.archivedAt});},function(){agent(a);});});
     box.appendChild(sect('النقل والأرشفة',h('div',{},h('div',{class:'mute',text:'النقل يحافظ على المحادثات والذاكرة والتاريخ مع الـ Agent، ولا يسرّب بيانات المشروع القديم.'}),mv,h('label',{class:'mute'},force,' فك إسناد تاسكاته المفتوحة'),mb,' ',mm,h('hr'),ab,' ',am)));
     box.appendChild(sect('تقرير الـ Agent',h('div',{class:'mute',text:'مكتملة '+(rep.completed||0)+' · معلقة '+(rep.pending||0)+' · متوسط زمن التنفيذ '+(rep.avgMinutes==null?'-':Math.round(rep.avgMinutes)+' دقيقة')+' · مراجعات '+(rep.reviews||0)+' (اعتماد '+(rep.approved||0)+') · تشغيلات '+(rep.runs||0)+' ('+(rep.cycles||0)+' دورة — نشاط وليس إنجازًا)'})));
-    box.appendChild(agentInitPanel(a));box.appendChild(h('p',{},h('a',{href:'#/tasks?agent='+a,text:'تاسكات هذا الـ Agent'}),' · ',h('a',{href:'/agents/'+a+'/package',text:'Context Package (JSON)'})));
+    box.appendChild(agentInitPanel(a));box.appendChild(h('p',{},h('a',{href:'#/tasks?agent='+a,text:'تاسكات هذا الـ Agent'}),' · ',h('a',{href:'#/memory?agent='+encodeURIComponent(a),text:'معاينة السياق'})));
   });
 }
 
@@ -980,10 +980,59 @@ function managementView(){
   }).catch(function(e){if(document.body.contains(holder))holder.replaceChildren(h('p',{class:'bad',text:'تعذّر تحميل مركز الإدارة: '+e.message}),h('button',{text:'إعادة المحاولة',on:{click:managementView}}));});
 }
 
+function memoryAgents(agents,projectId){
+  return agents.filter(function(a){return !a.archivedAt&&(!projectId||String(a.projectId).toLowerCase()===String(projectId).toLowerCase());});
+}
+function memoryView(){
+  clear();app.appendChild(h('h2',{text:'Memory & Context Center'}));
+  var holder=h('div',{},empty('جارِ تحميل الذاكرة…'));app.appendChild(holder);
+  Promise.all([api('/overview'),api('/team')]).then(function(r){
+    if(!document.body.contains(holder))return;
+    var o=r[0],agents=r[1].agents,projects=o.projects||[];
+    var project=sel([['','كل المشاريع']].concat(projects.map(function(p){return [p.projectId,p.name];})),qparam('project'));
+    var agentSelect=sel([['','اختر الوكيل']],'');
+    var search=h('input',{type:'search',placeholder:'ابحث في الرسائل والمهام والقرارات','aria-label':'بحث الذاكرة'});
+    var go=h('button',{type:'button',text:'بحث'}),preview=h('button',{type:'button',text:'معاينة السياق',class:'primary'});
+    var area=h('div'),request=0;
+    function fill(){
+      var prev=agentSelect.value,opts=memoryAgents(agents,project.value);
+      agentSelect.replaceChildren(h('option',{value:'',text:'اختر الوكيل'}));
+      opts.forEach(function(a){agentSelect.appendChild(h('option',{value:a.agentId,text:a.name+' — '+(a.projectName||'')}));});
+      agentSelect.value=opts.some(function(a){return a.agentId===prev;})?prev:'';
+    }
+    function invalidate(){request++;area.replaceChildren();preview.disabled=!agentSelect.value;preview.textContent='معاينة السياق';}
+    project.addEventListener('change',function(){fill();invalidate();});
+    agentSelect.addEventListener('change',invalidate);fill();
+    if(memoryAgents(agents,project.value).some(function(a){return a.agentId===qparam('agent');}))agentSelect.value=qparam('agent');
+    invalidate();
+    function find(){var q=search.value.trim();if(q)nav('#/search/'+encodeURIComponent(q)+'?project='+encodeURIComponent(project.value)+'&agent='+encodeURIComponent(agentSelect.value));}
+    go.addEventListener('click',find);search.addEventListener('keydown',function(e){if(e.key==='Enter')find();});
+    preview.addEventListener('click',function(){
+      var id=agentSelect.value,seq=++request;if(!id)return;
+      preview.disabled=true;preview.textContent='جارِ التحميل…';area.replaceChildren(empty('جارِ تجهيز السياق المحلي…'));
+      api('/agents/'+encodeURIComponent(id)+'/package').then(function(p){
+        if(seq!==request||!document.body.contains(holder))return;
+        var txt=ta(p.text||'',12);txt.readOnly=true;txt.setAttribute('aria-label','السياق المحلي');
+        var copy=h('button',{text:'نسخ السياق'}),msg=msgBox();
+        copy.addEventListener('click',function(){txt.focus();txt.select();msg.textContent=document.execCommand('copy')?'تم النسخ':'انسخ النص المحدد يدويًا';});
+        area.replaceChildren(sect('السياق الحالي — معاينة فقط',h('div',{},h('p',{class:'mute',text:'سياق المشروع الحالي. لا يُرسل تلقائيًا إلى أي محادثة. '+(p.truncated?'تم اختصار النص للحد المحدد.':'')}),
+          p.taskId?h('a',{href:'#/task/'+encodeURIComponent(p.taskId),text:'فتح المهمة المرتبطة'}):empty('لا توجد مهمة حالية مرتبطة'),
+          h('p',{class:'mute',text:(p.text||'').length+' حرف'}),txt,h('div',{class:'agent-actions'},copy,msg,h('a',{href:'#/agent/'+encodeURIComponent(id),text:'الملف ونقاط الاستعادة'})))));
+      }).catch(function(e){if(seq===request&&document.body.contains(holder))area.replaceChildren(h('p',{class:'bad',text:'تعذّر تجهيز السياق: '+e.message}));})
+      .finally(function(){if(seq===request&&document.body.contains(holder)){preview.disabled=!agentSelect.value;preview.textContent='معاينة السياق';}});
+    });
+    var cards=h('div',{class:'cards'});
+    [['رسائل','messages'],['محادثات','conversations'],['نقاط استعادة','checkpoints'],['ملخصات','summaries'],['قرارات','decisions']].forEach(function(x){cards.appendChild(h('div',{class:'card'},h('div',{class:'num',text:String(o.counts[x[1]]??'—')}),h('div',{class:'lbl',text:x[0]})));});
+    holder.replaceChildren(cards,sect('البحث واسترجاع السياق',h('div',{},field('المشروع',project),field('الوكيل',agentSelect),h('div',{class:'agent-actions'},search,go,preview),area)),
+      sect('السجلات المحفوظة',h('div',{class:'agent-actions'},h('a',{href:'#/knowledge',text:'المعرفة والمصادر'}),h('a',{href:'#/conversations',text:'المحادثات'}),h('a',{href:'#/team',text:'الوكلاء'}))),
+      empty('الأعداد تشمل التاريخ المحفوظ محليًا. سياق التنفيذ مقيد بالمشروع الحالي؛ التاريخ القديم يظل متاحًا للمراجعة اليدوية.'));
+  }).catch(function(e){if(document.body.contains(holder))holder.replaceChildren(h('p',{class:'bad',text:'تعذّر تحميل الذاكرة: '+e.message}),h('button',{text:'إعادة المحاولة',on:{click:memoryView}}));});
+}
+
 function route(){
   var path=location.hash.slice(1).split('?')[0]||'/';
   var pages={'/':dashboardView,'/execution':executionView,'/management':managementView,'/system':systemView,'/notifications':notificationsView,
-    '/updates':updatesView,'/memory':home,'/projects':projectsView,'/tasks':tasksView,'/team':teamView,'/office':officeView,
+    '/updates':updatesView,'/memory':memoryView,'/projects':projectsView,'/tasks':tasksView,'/team':teamView,'/office':officeView,
     '/inbox':inboxView,'/meetings':meetingsView,'/knowledge':knowledgeView,'/conversations':conversations,'/import':importer};
   if(Object.hasOwn(pages,path))return pages[path]();
   var detail=/^\/(project|task|meeting|agent|conv|search)\/([^/]+)$/.exec(path);

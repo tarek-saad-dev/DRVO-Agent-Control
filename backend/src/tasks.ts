@@ -235,17 +235,18 @@ function relevanceTerms(task: any): string[] {
 
 export async function contextPackage(pool: Pool, agentId: string, taskId: string | null = null, replies = 5, maxChars = 9000) {
   const a = await q(pool, `SELECT a.Name AS name, a.Role AS role, a.Title AS title, a.Instructions AS instructions, p.ProjectId AS projectId, p.Name AS pname, p.Objective AS objective, p.Instructions AS pinstr, p.Rules AS rules
-    FROM core.Agents a JOIN core.Projects p ON p.ProjectId = a.ProjectId WHERE a.AgentId = @a`, { a: [T.id(), agentId] });
+    FROM core.Agents a JOIN core.Projects p ON p.ProjectId = a.ProjectId WHERE a.AgentId = @a AND a.IsDeleted = 0 AND a.ArchivedAt IS NULL`, { a: [T.id(), agentId] });
   if (!a.length) return null;
   const ag = a[0]; const lines: string[] = [];
   const sec = (h: string, body: string | null | undefined) => { if (body && String(body).trim()) lines.push(`## ${h}\n${String(body).trim()}`); };
   sec('المشروع', `${ag.pname}${ag.objective ? `\nالهدف: ${ag.objective}` : ''}`);
   sec('تعليمات المشروع', [ag.pinstr, ag.rules].filter(Boolean).join('\n'));
   sec('هويتك', `${ag.name}${ag.title ? ` — ${ag.title}` : ''}${ag.role ? ` (${ag.role})` : ''}${ag.instructions ? `\n${ag.instructions}` : ''}`);
-  const tid = taskId || (await q(pool, `SELECT TOP 1 TaskId FROM work.Tasks WHERE AssignedAgentId = @a AND Origin = N'ui' AND Status IN (N'in-progress', N'assigned', N'changes-requested') ORDER BY UpdatedAt DESC`, { a: [T.id(), agentId] }))[0]?.TaskId || null;
+  const tid = taskId || (await q(pool, `SELECT TOP 1 TaskId FROM work.Tasks WHERE AssignedAgentId = @a AND ProjectId = @p AND Origin = N'ui' AND Status IN (N'in-progress', N'assigned', N'changes-requested', N'ready') ORDER BY CASE Status WHEN N'in-progress' THEN 0 WHEN N'changes-requested' THEN 1 WHEN N'assigned' THEN 2 ELSE 3 END, UpdatedAt DESC`, { a: [T.id(), agentId], p: [T.str(100), ag.projectId] }))[0]?.TaskId || null;
   let task: any = null;
   if (tid) {
     const d = await taskDetail(pool, tid);
+    if (!d || String(d.task.projectId).toLowerCase() !== String(ag.projectId).toLowerCase() || String(d.task.agentId || '').toLowerCase() !== agentId.toLowerCase()) throw new Bad('task-context-outside-agent-scope');
     if (d) {
       task = d;
       const t = d.task;
@@ -255,7 +256,7 @@ export async function contextPackage(pool: Pool, agentId: string, taskId: string
       sec('ملاحظات المراجعة', d.reviews.slice(0, 2).filter((x: any) => x.notes).map((x: any) => `- ${x.decision}: ${x.notes}`).join('\n'));
     }
   }
-  const cp = await q(pool, 'SELECT TOP 1 Summary, NextAction FROM memory.AgentCheckpoints WHERE AgentId = @a ORDER BY CreatedAt DESC', { a: [T.id(), agentId] });
+  const cp = await q(pool, `SELECT TOP 1 cp.Summary, cp.NextAction FROM memory.AgentCheckpoints cp JOIN chat.Conversations c ON c.ConversationId = cp.ConversationId WHERE cp.AgentId = @a AND c.AgentId = @a AND c.ProjectId = @p ORDER BY cp.CreatedAt DESC`, { a: [T.id(), agentId], p: [T.str(100), ag.projectId] });
   if (cp.length) sec('آخر نقطة استعادة', [cp[0].Summary, cp[0].NextAction && `الخطوة التالية: ${cp[0].NextAction}`].filter(Boolean).join('\n'));
   // Context Engine: pick what is relevant to THIS task (keyword overlap with title/description/criteria), not just what is recent.
   const terms = relevanceTerms(task);
@@ -267,11 +268,11 @@ export async function contextPackage(pool: Pool, agentId: string, taskId: string
     sec('نتائج سابقة لهذه التاسك (مبلغ عنها، تحتاج تحقق)', prevRes.map((x: any) => `- ${String(x.r).slice(0, 400)}`).join('\n'));
     const ev = await q(pool, `SELECT TOP 6 LinkType AS ty, Ref AS ref, Confirmed AS c FROM work.TaskLinks WHERE TaskId = @t AND LinkType IN (N'test', N'github', N'evidence') ORDER BY LinkId DESC`, { t: [T.str(150), tid] });
     sec('أدلة ونتائج اختبارات', ev.map((x: any) => `- [${x.ty}${x.c ? ', مؤكد' : ', مبلغ عنه'}] ${String(x.ref).slice(0, 200)}`).join('\n'));
-    const fl = await q(pool, `SELECT TOP 6 FileName AS n FROM chat.Attachments WHERE TaskId = @t OR (ProjectId = @p AND TaskId IS NULL) ORDER BY AttachmentId DESC`, { t: [T.str(150), tid], p: [T.str(100), ag.projectId] });
+    const fl = await q(pool, `SELECT TOP 6 FileName AS n FROM chat.Attachments WHERE ProjectId = @p AND (TaskId = @t OR (TaskId IS NULL AND (AgentId IS NULL OR AgentId = @a))) ORDER BY AttachmentId DESC`, { t: [T.str(150), tid], p: [T.str(100), ag.projectId], a: [T.id(), agentId] });
     sec('ملفات متاحة', fl.map((x: any) => `- ${x.n}`).join('\n'));
   }
   const msgs = await q(pool, `SELECT TOP 5 m.Kind, m.Body, fa.Name AS fromName FROM collab.AgentMessages m LEFT JOIN core.Agents fa ON fa.AgentId = m.FromAgentId
-    WHERE m.ToAgentId = @a AND m.Status = N'open' AND (@t IS NULL OR m.TaskId IS NULL OR m.TaskId = @t) ORDER BY m.MessageId DESC`, { a: [T.id(), agentId], t: [T.str(150), tid] });
+    WHERE m.ToAgentId = @a AND m.ProjectId = @p AND m.Status = N'open' AND (@t IS NULL OR m.TaskId IS NULL OR m.TaskId = @t) ORDER BY m.MessageId DESC`, { a: [T.id(), agentId], p: [T.str(100), ag.projectId], t: [T.str(150), tid] });
   sec('رسائل وتسليمات مفتوحة لك', msgs.map((x: any) => `- (${x.Kind}${x.fromName ? ` من ${x.fromName}` : ''}) ${String(x.Body).slice(0, 700)}`).join('\n'));
   const kn = await q(pool, `SELECT TOP 80 Kind, Title, Body, Certainty, AgentId, Source, SourceRef FROM memory.KnowledgeRecords WHERE (ProjectId = @p OR ProjectId IS NULL) AND (AgentId IS NULL OR AgentId = @a) ORDER BY UpdatedAt DESC`, { p: [T.str(100), ag.projectId], a: [T.id(), agentId] });
   sec('معرفة المشروع (الأنسب للتاسك)', pick(kn, (x) => `${x.Title} ${x.Body}`, 6, (x) => (x.Certainty === 'confirmed' ? 1 : 0)).map((x: any) => `- [${x.Kind}${x.Certainty === 'assumed' ? ', افتراض' : ''}] ${x.Title}: ${String(x.Body).slice(0, 300)}${x.SourceRef || x.Source ? ` (مصدر: ${x.SourceRef || x.Source})` : ''}`).join('\n'));
@@ -280,9 +281,13 @@ export async function contextPackage(pool: Pool, agentId: string, taskId: string
   sec('قرارات مهمة', decPick.map((x: any) => `- ${x.Decision}`).join('\n'));
   const iss = await q(pool, `SELECT TOP 40 Title, Resolution, Status FROM memory.Issues WHERE ProjectId = @p ORDER BY IssueId DESC`, { p: [T.str(100), ag.projectId] });
   sec('مشاكل وحلول', pick(iss, (x) => `${x.Title} ${x.Resolution || ''}`, 4, (x) => (x.Status === 'open' ? 1 : 0)).map((x: any) => `- ${x.Title} (${x.Status})${x.Resolution ? ` → ${x.Resolution}` : ''}`).join('\n'));
-  const rep = await q(pool, `SELECT TOP (@n) Content FROM chat.Messages WHERE AgentId = @a AND Role = 2 ORDER BY MessageId DESC`, { a: [T.id(), agentId], n: [T.int(), replies] });
+  const summary = await q(pool, `SELECT TOP 1 s.Summary FROM memory.ConversationSummaries s JOIN chat.Conversations c ON c.ConversationId = s.ConversationId
+    WHERE s.AgentId = @a AND c.AgentId = @a AND c.ProjectId = @p ORDER BY s.CreatedAt DESC`, { a: [T.id(), agentId], p: [T.str(100), ag.projectId] });
+  if (summary.length) sec('ملخص محادثة محفوظة (يحتاج مراجعة)', String(summary[0].Summary || '').slice(0, 800));
+  const rep = await q(pool, `SELECT TOP (@n) m.Content FROM chat.Messages m JOIN chat.Conversations c ON c.ConversationId = m.ConversationId WHERE m.AgentId = @a AND c.AgentId = @a AND c.ProjectId = @p AND m.Role = 2 ORDER BY m.MessageId DESC`, { a: [T.id(), agentId], p: [T.str(100), ag.projectId], n: [T.int(), replies] });
   sec(`آخر ${rep.length} ردود`, rep.reverse().map((x: any, i: number) => `--- رد ${i + 1} ---\n${String(x.Content).slice(-1500)}`).join('\n'));
-  return { taskId: tid, text: lines.join('\n\n').slice(0, maxChars), task };
+  const full = lines.join('\n\n');
+  return { taskId: tid, text: full.slice(0, maxChars), task, truncated: full.length > maxChars, maxChars };
 }
 
 async function executionCandidate(db: Pool | Tx, b: any, lock = false) {
