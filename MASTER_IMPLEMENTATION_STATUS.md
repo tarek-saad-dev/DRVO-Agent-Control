@@ -1,5 +1,11 @@
 # DRVO implementation status
 
+## Cloud signing protection audit
+
+- Cloud signing remains pending. GitHub reports main as unprotected, and both the branch-protection and effective-rules APIs return HTTP 403 for this private repository under its current plan. The existing drvo-release environment has no approval rules or deployment branch policy, and its secret list is empty.
+- The active workflow on main matches the checked-in file. Its dispatch-only main check and scoped publishing job do not protect the workflow or signer from a direct main change. GitHub Actions is enabled with all actions allowed and a read-only default token. Leave DRVO_ED25519_PRIVATE_KEY local until effective protections require reviewed workflow and signer changes, limit deployments to protected main, and require release approval before secrets are released.
+- Cloud development can continue. Use the existing local signer for approved releases until the protection gap is resolved. This audit did not rebuild, dispatch, or republish v0.3.6.
+
 ## P0 live evidence and P1 foundation
 
 - The operator verified stable Chrome v0.3.6, visible agents, bindings and settings preserved, Auto Prepare active, and live sends off. The authenticated local /setup read reported extension and pairing OK with an authenticated extension request less than one minute old. Backend v0.3.3 and SQL schema 6 remain healthy. The stable deployment, fixed ID and v0.3.5 rollback were previously verified. Scope of preservation evidence is the visible Workspace inventory. An installed-extension draft/approval observation on the dedicated Test conversation and any live update-health banner remain pending manual Chrome access. No messages were sent and no unresolved Opal operation was retried. v0.3.6 was not rebuilt or republished.
