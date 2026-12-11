@@ -17,16 +17,21 @@ const TASK_OUTCOMES = {
   unknown: 'نتيجة التغيير غير مؤكدة. تحقّق من الحالة الحالية قبل أي إجراء آخر.',
 };
 
-function renderTaskForm({ choice, status }) {
+function renderTaskForm({ choice, status }, rows) {
   if (!choice) return '';
+  const prerequisites = rows.filter((item) => item.choice && item.choice !== choice);
   const options = Object.entries(TASK_OPERATIONS)
-    .filter(([operation]) => canApplyOperation(operation, status))
+    .filter(([operation]) => canApplyOperation(operation, status) &&
+      (operation !== 'add-dependency' || prerequisites.length))
     .map(([value, label]) => '<option value="' + value + '">' + label + '</option>').join('');
   if (!options) return '';
   return '<form method="post" action="/" class="task-action">' +
     '<input type="hidden" name="choice" value="' + choice + '">' +
     '<select aria-label="إجراء المهمة" name="operation" required><option value="">اختر إجراءً</option>' +
-    options + '</select><button type="submit" class="button">تطبيق</button></form>';
+    options + '</select>' + (prerequisites.length
+      ? '<select aria-label="المهمة السابقة" name="prerequisite"><option value="">المهمة السابقة (للربط فقط)</option>' +
+        prerequisites.map((item) => '<option value="' + item.choice + '">' + escape(item.label) + '</option>').join('') + '</select>'
+      : '') + '<button type="submit" class="button">تطبيق</button></form>';
 }
 
 function renderCatalog({ selection, available, rows, taskOutcome, actionId }) {
@@ -37,7 +42,7 @@ function renderCatalog({ selection, available, rows, taskOutcome, actionId }) {
     : !rows ? '<p role="status">تم طلب الصفحة من الجهاز. حدّث الحالة بعد نبضة الاتصال التالية.</p>'
       : rows.rows.length === 0 ? '<p>لا توجد سجلات في هذه الصفحة.</p>'
         : '<ul class="directory">' + rows.rows.map((item) =>
-          '<li><bdi>' + escape(item.label) + '</bdi><span class="state">' + escape(item.status) + '</span>' + renderTaskForm(item) + '</li>').join('') + '</ul>';
+          '<li><bdi>' + escape(item.label) + '</bdi><span class="state">' + escape(item.status) + '</span>' + renderTaskForm(item, rows.rows) + '</li>').join('') + '</ul>';
   const back = page > 0 ? '<a class="button" href="' + catalogUrl(view, page - 1) + '">السابق</a>' : '';
   const next = rows?.more ? '<a class="button" href="' + catalogUrl(view, page + 1) + '">التالي</a>' : '';
   const outcome = TASK_OUTCOMES[taskOutcome];

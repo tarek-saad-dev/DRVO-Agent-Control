@@ -17,14 +17,15 @@ test('remote manager changes task status once through the local backend; unknown
   const viewer = auth('workspace', viewToken);
   const get = (path = '/?view=tasks', authorization = manager) =>
     fetch(base + path, { headers: { authorization } }).then((response) => response.text());
-  const post = (choice, status, authorization = manager, source = origin) =>
+  const post = (choice, status, authorization = manager, source = origin, prerequisite) =>
     fetch(base + '/', { method: 'POST', redirect: 'manual', headers: { authorization, origin: source },
-      body: new URLSearchParams({ choice, operation: status }) });
+      body: new URLSearchParams({ choice, operation: status, ...(prerequisite ? { prerequisite } : {}) }) });
   let status = 'in-progress';
   let uncertain = false;
   let taskOperations;
   const writes = [];
   const preparations = [];
+  const dependencies = [];
   const beat = () => sendHeartbeat({
     controlUrl: origin, token: deviceToken, overviewToken: 'local-only',
     shareCatalog: true, allowTaskActions: true,
@@ -35,7 +36,13 @@ test('remote manager changes task status once through the local backend; unknown
         case 'http://127.0.0.1:47321/overview':
           return Response.json({ counts: { projects: 1, agents: 1, tasks: 1 } });
         case 'http://127.0.0.1:47321/tasks':
-          return Response.json({ tasks: [{ taskId: 'ui:task1', title: 'Test task', status }] });
+          return Response.json({ tasks: [
+            { taskId: 'ui:task1', title: 'Test task', status },
+            { taskId: 'ui:task2', title: 'Earlier task', status: 'completed' },
+          ] });
+        case 'http://127.0.0.1:47321/manage/task/dependency':
+          dependencies.push(JSON.parse(init.body));
+          return Response.json({ ok: true });
         case 'http://127.0.0.1:47321/manage/task/execute':
           preparations.push(JSON.parse(init.body));
           return Response.json({ requestId: 7, prompt: 'PRIVATE LOCAL PROMPT' });
@@ -74,6 +81,17 @@ test('remote manager changes task status once through the local backend; unknown
   await beat();
   assert.deepEqual(preparations, [{ taskId: 'ui:task1', expectedStatus: 'in-progress' }]);
   assert.match(await get(prepare.headers.get('location')), /تم تطبيق الإجراء/);
+  await beat();
+  const dependencyPage = await get();
+  const dependencyChoice = choiceOf(dependencyPage);
+  const prerequisite = dependencyPage.match(/<option value="([^"]+)">Earlier task<\/option>/)?.[1];
+  assert.ok(prerequisite);
+  assert.equal((await post(dependencyChoice, 'add-dependency', manager, origin, dependencyChoice)).status, 409);
+  const linked = await post(dependencyChoice, 'add-dependency', manager, origin, prerequisite);
+  assert.equal(linked.status, 303);
+  await beat();
+  assert.deepEqual(dependencies, [{ taskId: 'ui:task1', dependsOn: 'ui:task2', expectedStatus: 'in-progress' }]);
+  assert.match(await get(linked.headers.get('location')), /تم تطبيق الإجراء/);
   await beat();
   const choice = choiceOf(await get());
   assert.ok(choice);

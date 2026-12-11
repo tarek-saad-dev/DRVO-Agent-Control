@@ -54,8 +54,10 @@ export async function sendHeartbeat({ controlUrl, token, localPort = 47321, over
   if (heartbeat.taskActionsEnabled && isTaskAction(taskAction) && taskAction.expiresAt > Date.now()) {
     const local = 'http://127.0.0.1:' + localPort;
     const prepare = taskAction.operation === 'prepare-execution';
-    const path = prepare ? '/manage/task/execute' : '/manage/task/status';
-    const details = prepare ? {} : { status: taskAction.operation, note: 'Changed from hosted Workspace' };
+    const dependency = taskAction.operation === 'add-dependency';
+    const path = dependency ? '/manage/task/dependency' : prepare ? '/manage/task/execute' : '/manage/task/status';
+    const details = dependency ? { dependsOn: taskAction.dependsOn }
+      : prepare ? {} : { status: taskAction.operation, note: 'Changed from hosted Workspace' };
     let outcome = 'unknown';
     try {
       const result = await fetchImpl(local + path, {

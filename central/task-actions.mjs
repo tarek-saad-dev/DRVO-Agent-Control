@@ -4,6 +4,7 @@ export const TASK_OPERATIONS = Object.freeze({
   'in-progress': 'بدء أو استئناف العمل',
   'needs-review': 'طلب المراجعة',
   'prepare-execution': 'تجهيز تعليمات للتأكيد المحلي',
+  'add-dependency': 'إضافة مهمة سابقة',
 });
 
 export const isTaskRef = (value) => typeof value === 'string' && /^[A-Za-z0-9:_-]{1,64}$/.test(value);
@@ -23,7 +24,12 @@ const exact = (value, keys) => !!value && typeof value === 'object' &&
   Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 
 export function isTaskAction(value) {
-  return exact(value, ['id', 'taskId', 'operation', 'expectedStatus', 'expiresAt']) &&
+  const keys = ['id', 'taskId', 'operation', 'expectedStatus', 'expiresAt'];
+  if (value?.operation === 'add-dependency') {
+    if (!isTaskRef(value.dependsOn) || value.dependsOn === value.taskId) return false;
+    keys.push('dependsOn');
+  }
+  return exact(value, keys) &&
     isId(value.id) && isTaskRef(value.taskId) && canApplyOperation(value.operation, value.expectedStatus) && Number.isSafeInteger(value.expiresAt);
 }
 
@@ -46,22 +52,29 @@ export function createTaskActions(now, randomId) {
   return {
     offer(taskId, status) {
       prune();
-      if (!isTaskRef(taskId) || !canChangeFrom(status)) return null;
+      if (!isTaskRef(taskId) || !isStatus(status) || status === 'cancelled') return null;
       if (choices.size >= LIMIT) choices.delete(choices.keys().next().value);
       const id = randomId();
       choices.set(id, { taskId, status, expiresAt: now() + TTL });
       return id;
     },
-    enqueue(choiceId, operation) {
+    enqueue(choiceId, operation, prerequisiteId) {
       prune();
       const choice = choices.get(choiceId);
+      const prerequisite = choices.get(prerequisiteId);
+      if (operation === 'add-dependency') {
+        if (!prerequisite || prerequisite.taskId === choice?.taskId) return null;
+      } else if (prerequisiteId) return null;
       if (!choice || !canApplyOperation(operation, choice.status) || actions.size >= LIMIT ||
           [...actions.values()].some(({ action, state }) =>
             action.taskId === choice.taskId && ['pending', 'dispatched', 'unknown'].includes(state))) return null;
       choices.delete(choiceId);
       const id = randomId();
       actions.set(id, {
-        action: { id, taskId: choice.taskId, operation, expectedStatus: choice.status, expiresAt: now() + TTL },
+        action: {
+          id, taskId: choice.taskId, operation, expectedStatus: choice.status, expiresAt: now() + TTL,
+          ...(prerequisite ? { dependsOn: prerequisite.taskId } : {}),
+        },
         state: 'pending',
       });
       return id;

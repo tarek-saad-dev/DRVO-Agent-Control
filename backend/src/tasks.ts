@@ -109,10 +109,16 @@ export async function saveTask(pool: Pool, b: any) {
   });
 }
 
-async function addDependencyTx(tx: Tx, taskId: string, dep: string) {
-  const a = await q(tx, 'SELECT ProjectId FROM work.Tasks WHERE TaskId = @t', { t: [T.str(150), taskId] });
+async function addDependencyTx(tx: Tx, taskId: string, dep: string, expectedStatus?: string) {
+  const lock = await q(tx, `DECLARE @result int;
+    EXEC @result = sp_getapplock @Resource = N'DRVO-task-dependency-graph', @LockMode = N'Exclusive',
+      @LockOwner = N'Transaction', @LockTimeout = 3000;
+    SELECT @result AS result;`);
+  if (Number(lock[0]?.result ?? -1) < 0) throw new Bad('dependency-graph-busy');
+  const a = await q(tx, 'SELECT ProjectId, Status FROM work.Tasks WITH (UPDLOCK, ROWLOCK) WHERE TaskId = @t', { t: [T.str(150), taskId] });
   const d = await q(tx, 'SELECT ProjectId FROM work.Tasks WHERE TaskId = @t', { t: [T.str(150), dep] });
   if (!a.length || !d.length || String(a[0].ProjectId).toLowerCase() !== String(d[0].ProjectId).toLowerCase()) throw new Bad('dependency-must-be-in-same-project');
+  if (expectedStatus !== undefined && expectedStatus !== a[0].Status) throw new Bad('task-status-changed');
   if (taskId === dep || (await wouldCycle(tx, taskId, dep))) throw new Bad('dependency-cycle');
   await q(tx, `IF NOT EXISTS (SELECT 1 FROM work.TaskDependencies WHERE TaskId = @t AND DependsOnTaskId = @d) INSERT work.TaskDependencies (TaskId, DependsOnTaskId) VALUES (@t, @d)`, { t: [T.str(150), taskId], d: [T.str(150), dep] });
 }
@@ -120,7 +126,7 @@ async function addDependencyTx(tx: Tx, taskId: string, dep: string) {
 export async function setDependency(pool: Pool, b: any) {
   return inTx(pool, async (tx) => {
     if (b.remove) await q(tx, 'DELETE work.TaskDependencies WHERE TaskId = @t AND DependsOnTaskId = @d', { t: [T.str(150), b.taskId], d: [T.str(150), b.dependsOn] });
-    else await addDependencyTx(tx, b.taskId, b.dependsOn);
+    else await addDependencyTx(tx, b.taskId, b.dependsOn, b.expectedStatus);
     await logTask(tx, b.taskId, b.remove ? 'dependency-removed' : 'dependency-added', b.dependsOn);
     return { ok: true };
   });

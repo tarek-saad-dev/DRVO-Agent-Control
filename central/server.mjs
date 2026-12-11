@@ -95,8 +95,9 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
       if (taskForm) {
         if (!actionReady()) return send(409, { error: 'task-management-unavailable' });
         const form = new URLSearchParams(raw);
-        if (form.size !== 2 || !form.has('choice') || !form.has('operation')) return send(400, { error: 'invalid-action' });
-        const id = actions.enqueue(form.get('choice'), form.get('operation'));
+        if (!form.has('choice') || !form.has('operation') ||
+            form.size !== (form.has('prerequisite') ? 3 : 2)) return send(400, { error: 'invalid-action' });
+        const id = actions.enqueue(form.get('choice'), form.get('operation'), form.get('prerequisite'));
         if (!id) return send(409, { error: 'action-expired-or-in-progress' });
         res.writeHead(303, { Location: '/?view=tasks&action=' + id, 'Cache-Control': 'no-store' });
         return res.end();
