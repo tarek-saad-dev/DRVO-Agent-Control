@@ -126,6 +126,7 @@ const AC_CONFIG_KEY = 'autoContinue';          // local: per-agent settings (ena
 const AC_MARKER_KEY = 'autoContinueActive';    // local: agents with an active run (detects browser restarts)
 const AC_RUNS_KEY = 'autoContinueRuns';        // session: run state (survives worker restarts, not browser restarts)
 const autoContinue = createAutoContinue({
+  runtimeVersion: chrome.runtime.getManifest().version,
   getAgent,
   modeFor: (agent) => (supports(adapterForTarget(agent.targetId)?.id, 'unattendedSubmission') ? 'continue' : 'prepare'),
   ...autoContinueSendPolicy({
