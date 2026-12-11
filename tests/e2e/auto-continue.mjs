@@ -360,9 +360,11 @@ async function main() {
       await msg('setSettings', { patch: { liveEnabled: true } });
       await card('Uncertain Project Fixture').locator('[data-testid=ac-start]').click();
       await waitRun(a.id, x => x?.phase === 'awaiting-approval');
-      await msg('send', { agentId: a.id, command: PROMPT, liveConfirmed: true });
+      const receipt = await msg('send', { agentId: a.id, command: PROMPT, liveConfirmed: true });
+      assert(receipt?.ok === true && receipt.data?.status === 'unknown', 'engine reports an uncertain outcome');
       const stopped = await waitRun(a.id, x => x?.status === 'stopped', 30000);
-      assert(stopped.stopReason === 'uncertain-submission', JSON.stringify(stopped));
+      // The registry review event may stop the run before the submission receipt arrives.
+      assert(['uncertain-submission', 'review-required'].includes(stopped.stopReason), JSON.stringify(stopped));
       await sleep(3000);
       const state = await mockState(page);
       assert(state.sendClicks === 1 && state.submitted.length === 0, 'one uncertain attempt, no retry');
