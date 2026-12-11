@@ -1,6 +1,9 @@
 name: Build unified runtime artifacts
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [manifest.json]
 permissions:
   contents: read
 
@@ -14,6 +17,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
+      - run: node --test tests/central/*.test.mjs tests/updates/*.test.mjs
       - run: npm run build:release
       - run: |
           node tools/update-build.mjs pack windows-bridge . runtime-artifacts
@@ -30,6 +34,7 @@ jobs:
             runtime-artifacts/
             unsigned-extension/
           if-no-files-found: error
+          retention-days: 14
 
   windows-backend:
     runs-on: windows-latest
@@ -51,3 +56,4 @@ jobs:
           name: drvo-windows-backend
           path: runtime-artifacts/drvo-windows-backend.json.gz
           if-no-files-found: error
+          retention-days: 14
