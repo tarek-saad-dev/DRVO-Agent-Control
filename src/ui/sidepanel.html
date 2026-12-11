@@ -233,6 +233,18 @@
     </div>
   </main>
   <dialog id="dlg" data-testid="dialog"><form method="dialog" id="dlg-form"><div id="dlg-body"></div><div class="row"><button value="ok" class="primary" id="dlg-ok" data-testid="dlg-ok">Save</button><button value="cancel" class="ghost" data-testid="dlg-cancel">Cancel</button></div></form></dialog>
+  <dialog id="agent-group-dialog" aria-labelledby="agent-group-title">
+    <form id="agent-group-form">
+      <h3 id="agent-group-title">Edit project group</h3>
+      <label>Project group
+        <input id="agent-group-input" data-testid="agent-group-input" list="agent-group-options" maxlength="60" autocomplete="off" />
+        <datalist id="agent-group-options"></datalist>
+      </label>
+      <p class="muted small">Choose an existing group or type a new project name. Empty means Default. This changes card grouping only; task assignments and conversation binding stay unchanged.</p>
+      <p id="agent-group-error" class="status err" role="alert"></p>
+      <div class="row"><button type="submit" class="primary" id="agent-group-save" data-testid="agent-group-save">Save</button><button type="button" class="ghost" id="agent-group-cancel" data-testid="agent-group-cancel">Cancel</button></div>
+    </form>
+  </dialog>
   <script type="module" src="sidepanel.js"></script>
 </body>
 </html>
