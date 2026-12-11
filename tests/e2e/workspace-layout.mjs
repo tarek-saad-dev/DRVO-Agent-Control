@@ -11,7 +11,7 @@ const html = (await readFile(path.join(dir, 'sidepanel.html'), 'utf8'))
   .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
   .replace(/<link\b[^>]*>/gi, '');
 const css = await readFile(path.join(dir, 'sidepanel.css'), 'utf8');
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({ channel: 'chromium', headless: true });
 try {
   const context = await browser.newContext({ serviceWorkers: 'block' });
   await context.route('**/*', route => route.abort());
