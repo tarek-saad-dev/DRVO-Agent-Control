@@ -1,4 +1,4 @@
-import { isTaskRef } from './task-actions.mjs';
+import { isPlanRef, isTaskRef } from './task-actions.mjs';
 
 export const CATALOG_VIEWS = Object.freeze({
   projects: { path: '/projects', collection: 'projects', title: 'name', label: 'المشاريع' },
@@ -7,6 +7,7 @@ export const CATALOG_VIEWS = Object.freeze({
   conversations: { path: '/conversations', collection: 'conversations', title: 'agentName', label: 'المحادثات', paged: true },
   memory: { path: '/knowledge', collection: 'records', title: 'title', status: 'certainty', label: 'الذاكرة' },
   approvals: { path: '/execution', collection: 'send', title: 'title', fixedStatus: 'awaiting-approval', label: 'الموافقات', group: 'todo' },
+  plans: { path: '/execution', collection: 'plans', title: 'title', label: 'الخطط', group: 'todo' },
 });
 export const PAGE_SIZE = 3;
 const TTL_MS = 45_000;
@@ -46,6 +47,7 @@ export function catalogPage(data, request, includeTaskRefs = false) {
       label: [...String(record?.[spec.title] ?? '').replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, ' ')].slice(0, 42).join(''),
       status: typeof status === 'string' && statusPattern.test(status) ? status : 'unknown',
       ...(includeTaskRefs && request.view === 'tasks' && isTaskRef(record?.taskId) ? { taskId: record.taskId } : {}),
+      ...(includeTaskRefs && request.view === 'plans' && isPlanRef(record?.planId) ? { planId: record.planId } : {}),
     };
   });
   return { id: request.id, rows, more: request.page < 166 && records.length > offset + PAGE_SIZE };
@@ -55,7 +57,8 @@ function isCatalogReply(value) {
   return exact(value, ['id', 'rows', 'more']) && typeof value.id === 'string' && requestId.test(value.id) &&
     typeof value.more === 'boolean' && Array.isArray(value.rows) && value.rows.length <= PAGE_SIZE &&
     value.rows.every((row) => (exact(row, ['label', 'status']) ||
-      exact(row, ['label', 'status', 'taskId']) && isTaskRef(row.taskId)) &&
+      exact(row, ['label', 'status', 'taskId']) && isTaskRef(row.taskId) ||
+      exact(row, ['label', 'status', 'planId']) && isPlanRef(row.planId)) &&
       typeof row.label === 'string' && [...row.label].length <= 42 &&
       typeof row.status === 'string' && statusPattern.test(row.status));
 }
@@ -98,6 +101,7 @@ export function createCatalogBroker(now, randomId) {
       if (!match) return false;
       const [key, entry] = match;
       if (entry.request.view !== 'tasks' && value.rows.some((row) => row.taskId)) return false;
+      if (entry.request.view !== 'plans' && value.rows.some((row) => row.planId)) return false;
       entry.reply = value;
       expire(key, entry);
       return true;

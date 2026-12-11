@@ -26,6 +26,7 @@ test('remote manager changes task status once through the local backend; unknown
   const writes = [];
   const preparations = [];
   const dependencies = [];
+  const plans = [];
   const beat = () => sendHeartbeat({
     controlUrl: origin, token: deviceToken, overviewToken: 'local-only',
     shareCatalog: true, allowTaskActions: true,
@@ -35,6 +36,11 @@ test('remote manager changes task status once through the local backend; unknown
           return Response.json({ ok: true, version: '0.3.3', schemaVersion: 6, taskOperations });
         case 'http://127.0.0.1:47321/overview':
           return Response.json({ counts: { projects: 1, agents: 1, tasks: 1 } });
+        case 'http://127.0.0.1:47321/execution':
+          return Response.json({ todo: { plans: [{ planId: 7, title: 'Approved plan', status: 'approved', prompt: 'PRIVATE PLANNER PROMPT' }] } });
+        case 'http://127.0.0.1:47321/manage/ai/plan/apply':
+          plans.push(JSON.parse(init.body));
+          return Response.json({ ok: true, created: 2, taskIds: ['ui:test1', 'ui:test2'] });
         case 'http://127.0.0.1:47321/tasks':
           return Response.json({ tasks: [
             { taskId: 'ui:task1', title: 'Test task', status },
@@ -58,7 +64,7 @@ test('remote manager changes task status once through the local backend; unknown
         }
         case origin + '/v1/heartbeat':
           assert.equal(init.headers['X-DRVO-Token'], undefined);
-          assert.doesNotMatch(init.body, /PRIVATE LOCAL PROMPT/);
+          assert.doesNotMatch(init.body, /PRIVATE LOCAL PROMPT|PRIVATE PLANNER PROMPT|ui:test1/);
           return fetch(base + '/v1/heartbeat', init);
         default:
           throw new Error('unapproved endpoint');
@@ -120,4 +126,15 @@ test('remote manager changes task status once through the local backend; unknown
   assert.match(await get(possiblyApplied.headers.get('location')), /نتيجة التغيير غير مؤكدة/);
   await beat();
   assert.equal((await post(choiceOf(await get()), 'needs-review')).status, 409);
+
+  await get('/?view=plans');
+  await beat();
+  const planChoice = choiceOf(await get('/?view=plans'));
+  assert.ok(planChoice);
+  assert.equal((await post(planChoice, 'blocked')).status, 409);
+  const plan = await post(planChoice, 'apply-plan');
+  assert.equal(plan.status, 303);
+  await beat();
+  assert.deepEqual(plans, [{ planId: 7 }]);
+  assert.match(await get(plan.headers.get('location')), /تم تطبيق الإجراء/);
 });

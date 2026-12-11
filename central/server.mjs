@@ -57,8 +57,9 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
       if (!available) catalog.clear();
       const rows = selection && available ? catalog.read(selection) : null;
       const canAct = canManage && actionReady();
-      const catalogRows = rows && { ...rows, rows: rows.rows.map(({ label, status: rowStatus, taskId }) => ({
-        label, status: rowStatus, choice: canAct ? actions.offer(taskId, rowStatus) : null,
+      const catalogRows = rows && { ...rows, rows: rows.rows.map(({ label, status: rowStatus, taskId, planId }) => ({
+        label, status: rowStatus, kind: planId ? 'plan' : 'task',
+        choice: canAct ? actions.offer(taskId, rowStatus, planId) : null,
       })) };
       return res.end(renderWorkspace(status, {
         selection, available, rows: catalogRows, managerAvailable: !!manager && !canManage,
@@ -97,9 +98,11 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
         const form = new URLSearchParams(raw);
         if (!form.has('choice') || !form.has('operation') ||
             form.size !== (form.has('prerequisite') ? 3 : 2)) return send(400, { error: 'invalid-action' });
-        const id = actions.enqueue(form.get('choice'), form.get('operation'), form.get('prerequisite'));
+        const operation = form.get('operation');
+        const id = actions.enqueue(form.get('choice'), operation, form.get('prerequisite'));
         if (!id) return send(409, { error: 'action-expired-or-in-progress' });
-        res.writeHead(303, { Location: '/?view=tasks&action=' + id, 'Cache-Control': 'no-store' });
+        const view = operation === 'apply-plan' ? 'plans' : 'tasks';
+        res.writeHead(303, { Location: '/?view=' + view + '&action=' + id, 'Cache-Control': 'no-store' });
         return res.end();
       }
       const health = JSON.parse(raw);

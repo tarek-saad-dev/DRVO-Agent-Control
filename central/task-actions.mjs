@@ -5,9 +5,11 @@ export const TASK_OPERATIONS = Object.freeze({
   'needs-review': 'طلب المراجعة',
   'prepare-execution': 'تجهيز تعليمات للتأكيد المحلي',
   'add-dependency': 'إضافة مهمة سابقة',
+  'apply-plan': 'تنفيذ الخطة المعتمدة',
 });
 
 export const isTaskRef = (value) => typeof value === 'string' && /^[A-Za-z0-9:_-]{1,64}$/.test(value);
+export const isPlanRef = (value) => Number.isSafeInteger(value) && value > 0;
 const isStatus = (value) => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,24}$/.test(value);
 const isId = (value) => typeof value === 'string' && /^[a-f0-9-]{36}$/.test(value);
 const canChangeFrom = (value) => isStatus(value) && !['completed', 'cancelled', 'approved'].includes(value);
@@ -16,21 +18,24 @@ const SOURCE_STATES = {
   'in-progress': ['assigned', 'ready', 'changes-requested', 'waiting', 'blocked'],
   'needs-review': ['in-progress', 'changes-requested', 'waiting', 'blocked'],
 };
-export const canApplyOperation = (operation, status) =>
+export const canApplyOperation = (operation, status, kind = 'task') =>
   typeof operation === 'string' && Object.hasOwn(TASK_OPERATIONS, operation) &&
-  canChangeFrom(status) && operation !== status &&
-  (SOURCE_STATES[operation]?.includes(status) ?? true);
+  (kind === 'plan' ? operation === 'apply-plan' && status === 'approved'
+    : operation !== 'apply-plan' && canChangeFrom(status) && operation !== status &&
+      (SOURCE_STATES[operation]?.includes(status) ?? true));
 const exact = (value, keys) => !!value && typeof value === 'object' &&
   Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 
 export function isTaskAction(value) {
-  const keys = ['id', 'taskId', 'operation', 'expectedStatus', 'expiresAt'];
+  const plan = value?.operation === 'apply-plan';
+  const keys = ['id', plan ? 'planId' : 'taskId', 'operation', 'expectedStatus', 'expiresAt'];
   if (value?.operation === 'add-dependency') {
     if (!isTaskRef(value.dependsOn) || value.dependsOn === value.taskId) return false;
     keys.push('dependsOn');
   }
   return exact(value, keys) &&
-    isId(value.id) && isTaskRef(value.taskId) && canApplyOperation(value.operation, value.expectedStatus) && Number.isSafeInteger(value.expiresAt);
+    isId(value.id) && (plan ? isPlanRef(value.planId) : isTaskRef(value.taskId)) &&
+    canApplyOperation(value.operation, value.expectedStatus, plan ? 'plan' : 'task') && Number.isSafeInteger(value.expiresAt);
 }
 
 const TTL = 90_000;
@@ -50,12 +55,13 @@ export function createTaskActions(now, randomId) {
     }
   };
   return {
-    offer(taskId, status) {
+    offer(taskId, status, planId) {
       prune();
-      if (!isTaskRef(taskId) || !isStatus(status) || status === 'cancelled') return null;
+      const plan = isPlanRef(planId);
+      if (plan ? status !== 'approved' : !isTaskRef(taskId) || !isStatus(status) || status === 'cancelled') return null;
       if (choices.size >= LIMIT) choices.delete(choices.keys().next().value);
       const id = randomId();
-      choices.set(id, { taskId, status, expiresAt: now() + TTL });
+      choices.set(id, { ...(plan ? { planId } : { taskId }), status, expiresAt: now() + TTL });
       return id;
     },
     enqueue(choiceId, operation, prerequisiteId) {
@@ -63,16 +69,19 @@ export function createTaskActions(now, randomId) {
       const choice = choices.get(choiceId);
       const prerequisite = choices.get(prerequisiteId);
       if (operation === 'add-dependency') {
-        if (!prerequisite || prerequisite.taskId === choice?.taskId) return null;
+        if (!isTaskRef(prerequisite?.taskId) || prerequisite.taskId === choice?.taskId) return null;
       } else if (prerequisiteId) return null;
-      if (!choice || !canApplyOperation(operation, choice.status) || actions.size >= LIMIT ||
+      const plan = isPlanRef(choice?.planId);
+      if (!choice || !canApplyOperation(operation, choice.status, plan ? 'plan' : 'task') || actions.size >= LIMIT ||
           [...actions.values()].some(({ action, state }) =>
-            action.taskId === choice.taskId && ['pending', 'dispatched', 'unknown'].includes(state))) return null;
+            (plan ? action.planId === choice.planId : action.taskId === choice.taskId) &&
+            ['pending', 'dispatched', 'unknown'].includes(state))) return null;
       choices.delete(choiceId);
       const id = randomId();
       actions.set(id, {
         action: {
-          id, taskId: choice.taskId, operation, expectedStatus: choice.status, expiresAt: now() + TTL,
+          id, ...(plan ? { planId: choice.planId } : { taskId: choice.taskId }),
+          operation, expectedStatus: choice.status, expiresAt: now() + TTL,
           ...(prerequisite ? { dependsOn: prerequisite.taskId } : {}),
         },
         state: 'pending',

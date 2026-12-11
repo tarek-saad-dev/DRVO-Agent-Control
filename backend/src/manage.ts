@@ -78,7 +78,7 @@ export async function upsertProject(pool: Pool, b: any) {
   });
 }
 
-export async function upsertMilestone(pool: Pool, b: any) {
+export async function upsertMilestone(pool: Pool | Tx, b: any) {
   if (!b.projectId || !String(b.title || '').trim()) throw new Bad('projectId-and-title-required');
   const p: Record<string, [any, any]> = { p: [T.str(100), b.projectId], t: [T.str(300), cut(String(b.title).trim(), 300)], d: [T.text(), b.description ?? null], due: [T.time(), toDate(b.dueDate)], st: [T.str(20), ['open', 'done'].includes(b.status) ? b.status : 'open'], id: [T.big(), b.milestoneId || null] };
   if (b.milestoneId) await q(pool, `UPDATE core.ProjectMilestones SET Title = @t, Description = @d, DueDate = @due, Status = @st WHERE MilestoneId = @id AND ProjectId = @p`, p);

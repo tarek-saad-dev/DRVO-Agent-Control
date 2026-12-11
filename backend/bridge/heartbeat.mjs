@@ -55,7 +55,9 @@ export async function sendHeartbeat({ controlUrl, token, localPort = 47321, over
     const local = 'http://127.0.0.1:' + localPort;
     const prepare = taskAction.operation === 'prepare-execution';
     const dependency = taskAction.operation === 'add-dependency';
-    const path = dependency ? '/manage/task/dependency' : prepare ? '/manage/task/execute' : '/manage/task/status';
+    const plan = taskAction.operation === 'apply-plan';
+    const path = plan ? '/manage/ai/plan/apply' : dependency ? '/manage/task/dependency'
+      : prepare ? '/manage/task/execute' : '/manage/task/status';
     const details = dependency ? { dependsOn: taskAction.dependsOn }
       : prepare ? {} : { status: taskAction.operation, note: 'Changed from hosted Workspace' };
     let outcome = 'unknown';
@@ -63,7 +65,7 @@ export async function sendHeartbeat({ controlUrl, token, localPort = 47321, over
       const result = await fetchImpl(local + path, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
         headers: { 'content-type': 'application/json', origin: local, 'X-DRVO-Token': overviewToken },
-        body: JSON.stringify({
+        body: JSON.stringify(plan ? { planId: taskAction.planId } : {
           taskId: taskAction.taskId, expectedStatus: taskAction.expectedStatus, ...details,
         }),
       });

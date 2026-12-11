@@ -63,50 +63,52 @@ async function checkAgentInProject(tx: Tx, agentId: string | null, projectId: st
 }
 
 export async function saveTask(pool: Pool, b: any) {
+  return inTx(pool, (tx) => saveTaskInTx(tx, b));
+}
+
+export async function saveTaskInTx(tx: Tx, b: any) {
   const title = String(b.title || '').trim(); if (!title) throw new Bad('title-required');
-  return inTx(pool, async (tx) => {
-    const existing = b.taskId ? await q(tx, 'SELECT ProjectId, Status, AssignedAgentId FROM work.Tasks WHERE TaskId = @t AND Origin = N\'ui\'', { t: [T.str(150), b.taskId] }) : [];
-    if (b.taskId && !existing.length) throw new Bad('task-not-found');
-    const projectId = existing.length ? existing[0].ProjectId : String(b.projectId || '');
-    const pr = await q(tx, 'SELECT Status FROM core.Projects WHERE ProjectId = @p', { p: [T.str(100), projectId] });
-    if (!pr.length || pr[0].Status === 'archived') throw new Bad('project-not-available');
-    await checkAgentInProject(tx, b.assignedAgentId || null, projectId, 'assignee');
-    await checkAgentInProject(tx, b.supervisorId || null, projectId, 'supervisor');
-    if (b.parentTaskId) {
-      const par = await q(tx, 'SELECT ProjectId FROM work.Tasks WHERE TaskId = @t', { t: [T.str(150), b.parentTaskId] });
-      if (!par.length || String(par[0].ProjectId).toLowerCase() !== projectId.toLowerCase() || b.parentTaskId === b.taskId) throw new Bad('invalid-parent');
-    }
-    if (b.milestoneId) {
-      const m = await q(tx, 'SELECT 1 AS x FROM core.ProjectMilestones WHERE MilestoneId = @m AND ProjectId = @p', { m: [T.big(), b.milestoneId], p: [T.str(100), projectId] });
-      if (!m.length) throw new Bad('invalid-milestone');
-    }
-    const id = b.taskId || `task-${uid().slice(0, 12)}`;
-    const assignee = b.assignedAgentId || null;
-    const p: P = {
-      id: [T.str(150), id], p: [T.str(100), projectId], par: [T.str(150), b.parentTaskId || null], t: [T.str(400), cut(title, 400)], d: [T.text(), b.description ?? null], o: [T.text(), b.objective ?? null],
-      a: [T.id(), assignee], s: [T.id(), b.supervisorId || null], pr: [T.tiny(), b.priority == null || b.priority === '' ? null : Math.min(Math.max(Number(b.priority) || 0, 1), 4)],
-      dl: [T.time(), toDate(b.deadline)], na: [T.text(), b.nextAction ?? null], m: [T.big(), b.milestoneId || null],
-    };
-    if (existing.length) {
-      await q(tx, `UPDATE work.Tasks SET ParentTaskId = @par, Title = @t, Description = @d, Objective = @o, AssignedAgentId = @a, SupervisorId = @s, Priority = @pr, Deadline = @dl, NextAction = @na, MilestoneId = @m,
-        Status = CASE WHEN @a IS NOT NULL AND Status IN (N'backlog', N'pending', N'ready') THEN N'assigned' ELSE Status END, UpdatedAt = SYSUTCDATETIME() WHERE TaskId = @id`, p);
-      if ((existing[0].AssignedAgentId || null) !== assignee) {
-        await logTask(tx, id, 'assigned', assignee ? `assigned to ${assignee}` : 'unassigned', null, null, null);
-        if (assignee) await notify(tx, { projectId, to: assignee, taskId: id, kind: 'request', body: `تم إسناد تاسك لك: ${title}`, auto: true });
-      }
-    } else {
-      await q(tx, `INSERT work.Tasks (TaskId, ProjectId, ParentTaskId, AssignedAgentId, SupervisorId, Kind, Title, Description, Objective, Priority, Deadline, NextAction, MilestoneId, Status, Origin, CreatedAt)
-        VALUES (@id, @p, @par, @a, @s, N'work', @t, @d, @o, @pr, @dl, @na, @m, CASE WHEN @a IS NOT NULL THEN N'assigned' ELSE N'backlog' END, N'ui', SYSUTCDATETIME())`, p);
-      for (const text of Array.isArray(b.criteria) ? b.criteria : []) {
-        if (String(text).trim()) await q(tx, 'INSERT work.AcceptanceCriteria (TaskId, Text) VALUES (@t, @x)', { t: [T.str(150), id], x: [T.str(1000), cut(String(text).trim(), 1000)] });
-      }
-      for (const dep of Array.isArray(b.dependsOn) ? b.dependsOn : []) await addDependencyTx(tx, id, dep);
-      await logTask(tx, id, 'created', title, null, assignee ? 'assigned' : 'backlog');
-      await audit(tx, { projectId, taskId: id, agentId: assignee, type: 'task.created', message: title });
+  const existing = b.taskId ? await q(tx, 'SELECT ProjectId, Status, AssignedAgentId FROM work.Tasks WHERE TaskId = @t AND Origin = N\'ui\'', { t: [T.str(150), b.taskId] }) : [];
+  if (b.taskId && !existing.length) throw new Bad('task-not-found');
+  const projectId = existing.length ? existing[0].ProjectId : String(b.projectId || '');
+  const pr = await q(tx, 'SELECT Status FROM core.Projects WHERE ProjectId = @p', { p: [T.str(100), projectId] });
+  if (!pr.length || pr[0].Status === 'archived') throw new Bad('project-not-available');
+  await checkAgentInProject(tx, b.assignedAgentId || null, projectId, 'assignee');
+  await checkAgentInProject(tx, b.supervisorId || null, projectId, 'supervisor');
+  if (b.parentTaskId) {
+    const par = await q(tx, 'SELECT ProjectId FROM work.Tasks WHERE TaskId = @t', { t: [T.str(150), b.parentTaskId] });
+    if (!par.length || String(par[0].ProjectId).toLowerCase() !== projectId.toLowerCase() || b.parentTaskId === b.taskId) throw new Bad('invalid-parent');
+  }
+  if (b.milestoneId) {
+    const m = await q(tx, 'SELECT 1 AS x FROM core.ProjectMilestones WHERE MilestoneId = @m AND ProjectId = @p', { m: [T.big(), b.milestoneId], p: [T.str(100), projectId] });
+    if (!m.length) throw new Bad('invalid-milestone');
+  }
+  const id = b.taskId || `task-${uid().slice(0, 12)}`;
+  const assignee = b.assignedAgentId || null;
+  const p: P = {
+    id: [T.str(150), id], p: [T.str(100), projectId], par: [T.str(150), b.parentTaskId || null], t: [T.str(400), cut(title, 400)], d: [T.text(), b.description ?? null], o: [T.text(), b.objective ?? null],
+    a: [T.id(), assignee], s: [T.id(), b.supervisorId || null], pr: [T.tiny(), b.priority == null || b.priority === '' ? null : Math.min(Math.max(Number(b.priority) || 0, 1), 4)],
+    dl: [T.time(), toDate(b.deadline)], na: [T.text(), b.nextAction ?? null], m: [T.big(), b.milestoneId || null],
+  };
+  if (existing.length) {
+    await q(tx, `UPDATE work.Tasks SET ParentTaskId = @par, Title = @t, Description = @d, Objective = @o, AssignedAgentId = @a, SupervisorId = @s, Priority = @pr, Deadline = @dl, NextAction = @na, MilestoneId = @m,
+      Status = CASE WHEN @a IS NOT NULL AND Status IN (N'backlog', N'pending', N'ready') THEN N'assigned' ELSE Status END, UpdatedAt = SYSUTCDATETIME() WHERE TaskId = @id`, p);
+    if ((existing[0].AssignedAgentId || null) !== assignee) {
+      await logTask(tx, id, 'assigned', assignee ? `assigned to ${assignee}` : 'unassigned', null, null, null);
       if (assignee) await notify(tx, { projectId, to: assignee, taskId: id, kind: 'request', body: `تم إسناد تاسك لك: ${title}`, auto: true });
     }
-    return { taskId: id };
-  });
+  } else {
+    await q(tx, `INSERT work.Tasks (TaskId, ProjectId, ParentTaskId, AssignedAgentId, SupervisorId, Kind, Title, Description, Objective, Priority, Deadline, NextAction, MilestoneId, Status, Origin, CreatedAt)
+      VALUES (@id, @p, @par, @a, @s, N'work', @t, @d, @o, @pr, @dl, @na, @m, CASE WHEN @a IS NOT NULL THEN N'assigned' ELSE N'backlog' END, N'ui', SYSUTCDATETIME())`, p);
+    for (const text of Array.isArray(b.criteria) ? b.criteria : []) {
+      if (String(text).trim()) await q(tx, 'INSERT work.AcceptanceCriteria (TaskId, Text) VALUES (@t, @x)', { t: [T.str(150), id], x: [T.str(1000), cut(String(text).trim(), 1000)] });
+    }
+    for (const dep of Array.isArray(b.dependsOn) ? b.dependsOn : []) await addDependencyTx(tx, id, dep);
+    await logTask(tx, id, 'created', title, null, assignee ? 'assigned' : 'backlog');
+    await audit(tx, { projectId, taskId: id, agentId: assignee, type: 'task.created', message: title });
+    if (assignee) await notify(tx, { projectId, to: assignee, taskId: id, kind: 'request', body: `تم إسناد تاسك لك: ${title}`, auto: true });
+  }
+  return { taskId: id };
 }
 
 async function addDependencyTx(tx: Tx, taskId: string, dep: string, expectedStatus?: string) {

@@ -17,11 +17,11 @@ const TASK_OUTCOMES = {
   unknown: 'نتيجة التغيير غير مؤكدة. تحقّق من الحالة الحالية قبل أي إجراء آخر.',
 };
 
-function renderTaskForm({ choice, status }, rows) {
+function renderTaskForm({ choice, status, kind }, rows) {
   if (!choice) return '';
-  const prerequisites = rows.filter((item) => item.choice && item.choice !== choice);
+  const prerequisites = kind === 'task' ? rows.filter((item) => item.choice && item.choice !== choice) : [];
   const options = Object.entries(TASK_OPERATIONS)
-    .filter(([operation]) => canApplyOperation(operation, status) &&
+    .filter(([operation]) => canApplyOperation(operation, status, kind) &&
       (operation !== 'add-dependency' || prerequisites.length))
     .map(([value, label]) => '<option value="' + value + '">' + label + '</option>').join('');
   if (!options) return '';
@@ -49,7 +49,7 @@ function renderCatalog({ selection, available, rows, taskOutcome, actionId }) {
   return '<section class="panel directory-panel"><h2>' + heading + '</h2>' +
     (outcome ? '<p role="status">' + outcome + '</p>' : '') + contents +
     '<div class="directory-actions">' + back + '<a class="button" href="' +
-    (taskOutcome ? '?view=tasks&amp;action=' + encodeURIComponent(actionId) : catalogUrl(view, page)) + '">تحديث الصفحة</a>' + next + '</div></section>';
+    catalogUrl(view, page) + (taskOutcome ? '&amp;action=' + encodeURIComponent(actionId) : '') + '">تحديث الصفحة</a>' + next + '</div></section>';
 }
 
 export function renderWorkspace({ online, lastSeen, health }, catalog = {}) {

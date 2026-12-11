@@ -2,9 +2,9 @@
 // configures). Without an enabled provider NOTHING is generated and the program keeps working with its management features.
 // Every call is recorded with the exact text that was sent. A hosted (non-local) provider needs an explicit confirmation per call.
 // AI output is only ever a PROPOSAL: plans need approval, reviews need acceptance, extracted knowledge is stored as "assumed".
-import { Pool, q, T, cut } from './db';
+import { Pool, Tx, inTx, q, T, cut } from './db';
 import { Bad, upsertMilestone, upsertKnowledge } from './manage';
-import { saveTask, taskDetail, reviewTask, setStatus } from './tasks';
+import { saveTaskInTx, taskDetail, reviewTask, setStatus } from './tasks';
 import { notify } from './collab';
 
 export const MAX_SENT = 24000;
@@ -192,7 +192,7 @@ export async function planProject(pool: Pool, b: any) {
 export async function plansList(pool: Pool, projectId: string | null) {
   return q(pool, `SELECT PlanId AS planId, ProjectId AS projectId, Goal AS goal, Status AS status, Model AS model, AgentId AS agentId, Prompt AS prompt, CreatedAt AS createdAt, AppliedAt AS appliedAt FROM ai.Plans WHERE (@p IS NULL OR ProjectId = @p) ORDER BY PlanId DESC`, { p: [T.str(100), projectId] });
 }
-export async function planGet(pool: Pool, id: number) {
+export async function planGet(pool: Pool | Tx, id: number) {
   const r = await q(pool, `SELECT PlanId AS planId, ProjectId AS projectId, Goal AS goal, Status AS status, PlanJson AS planJson, Warnings AS warnings, Model AS model, AgentId AS agentId, Prompt AS prompt, CreatedAt AS createdAt, AppliedAt AS appliedAt FROM ai.Plans WHERE PlanId = @i`, { i: [T.big(), id] });
   if (!r.length) return null;
   return { ...r[0], plan: JSON.parse(r[0].planJson), warnings: JSON.parse(r[0].warnings || '[]'), planJson: undefined };
@@ -204,29 +204,45 @@ export async function planDecide(pool: Pool, b: any) {
   return { ok: true, status: st };
 }
 
-/** Applies an APPROVED plan: milestones, tasks (assigned only to roster agents), dependencies and acceptance criteria. */
+/** Applies the approved plan and its task graph in one Windows SQL transaction. */
 export async function planApply(pool: Pool, b: any) {
-  const p = await planGet(pool, b.planId);
-  if (!p) throw new Bad('plan-not-found');
-  if (p.status === 'applied') throw new Bad('plan-already-applied');
-  if (p.status !== 'approved') throw new Bad('plan-must-be-approved-first');
-  const claim = await q(pool, `UPDATE ai.Plans SET Status = N'applied', AppliedAt = SYSUTCDATETIME() OUTPUT INSERTED.PlanId WHERE PlanId = @i AND Status = N'approved'`, { i: [T.big(), b.planId] });
-  if (!claim.length) throw new Bad('plan-already-applied');
-  const mid = new Map<string, number>();
-  for (const m of p.plan.milestones) {
-    await upsertMilestone(pool, { projectId: p.projectId, title: m.title });
-    const r = await q(pool, `SELECT TOP 1 MilestoneId FROM core.ProjectMilestones WHERE ProjectId = @p AND Title = @t ORDER BY MilestoneId DESC`, { p: [T.str(100), p.projectId], t: [T.str(300), m.title] });
-    mid.set(m.title, Number(r[0].MilestoneId));
-  }
-  const ids = new Map<string, string>(); const order: any[] = [];
-  const pending = [...p.plan.tasks];
-  while (pending.length) { const i = pending.findIndex((t: any) => t.dependsOn.every((k: string) => ids.has(k))); if (i < 0) break; const t = pending.splice(i, 1)[0]; order.push(t);
-    const r: any = await saveTask(pool, { projectId: p.projectId, title: t.title, description: t.description, objective: t.objective, priority: t.priority, assignedAgentId: t.agentId, criteria: t.criteria,
-      dependsOn: t.dependsOn.map((k: string) => ids.get(k)), milestoneId: t.milestone ? mid.get(t.milestone) : null });
-    ids.set(t.key, r.taskId);
-    await q(pool, 'UPDATE work.Tasks SET PlanId = @pl WHERE TaskId = @t', { pl: [T.big(), b.planId], t: [T.str(150), r.taskId] });
-  }
-  return { ok: true, created: order.length, taskIds: [...ids.values()] };
+  return inTx(pool, async (tx) => {
+    const p = await planGet(tx, b.planId);
+    if (!p) throw new Bad('plan-not-found');
+    if (p.status === 'applied') throw new Bad('plan-already-applied');
+    if (p.status !== 'approved') throw new Bad('plan-must-be-approved-first');
+    const claim = await q(tx, `UPDATE ai.Plans SET Status = N'applied', AppliedAt = SYSUTCDATETIME()
+      OUTPUT INSERTED.PlanId WHERE PlanId = @i AND Status = N'approved'`, { i: [T.big(), b.planId] });
+    if (!claim.length) throw new Bad('plan-already-applied');
+
+    const mid = new Map<string, number>();
+    for (const m of p.plan.milestones) {
+      await upsertMilestone(tx, { projectId: p.projectId, title: m.title });
+      const r = await q(tx, 'SELECT TOP 1 MilestoneId FROM core.ProjectMilestones WHERE ProjectId = @p AND Title = @t ORDER BY MilestoneId DESC',
+        { p: [T.str(100), p.projectId], t: [T.str(300), m.title] });
+      if (!r.length) throw new Bad('plan-milestone-not-created');
+      mid.set(m.title, Number(r[0].MilestoneId));
+    }
+
+    const ids = new Map<string, string>();
+    const pending = [...p.plan.tasks];
+    if (new Set(pending.map((t: any) => t.key)).size !== pending.length) throw new Bad('plan-task-keys-not-unique');
+    while (pending.length) {
+      const i = pending.findIndex((task: any) => task.dependsOn.every((key: string) => ids.has(key)));
+      if (i < 0) throw new Bad('plan-dependency-unresolved');
+      const [task] = pending.splice(i, 1);
+      const result = await saveTaskInTx(tx, {
+        projectId: p.projectId, title: task.title, description: task.description, objective: task.objective,
+        priority: task.priority, assignedAgentId: task.agentId, criteria: task.criteria,
+        dependsOn: task.dependsOn.map((key: string) => ids.get(key)),
+        milestoneId: task.milestone ? mid.get(task.milestone) : null,
+      });
+      await q(tx, 'UPDATE work.Tasks SET PlanId = @pl WHERE TaskId = @t',
+        { pl: [T.big(), b.planId], t: [T.str(150), result.taskId] });
+      ids.set(task.key, result.taskId);
+    }
+    return { ok: true, created: ids.size, taskIds: [...ids.values()] };
+  });
 }
 
 // ---------------- AI Supervisor ----------------
