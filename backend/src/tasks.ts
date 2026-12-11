@@ -211,7 +211,7 @@ export async function addLink(pool: Pool, b: any) {
 export async function reviewTask(pool: Pool, b: any) {
   if (!['approved', 'changes-requested'].includes(b.decision)) throw new Bad('invalid-decision');
   return inTx(pool, async (tx) => {
-    const r = await q(tx, 'SELECT Status, AssignedAgentId, ProjectId, Title FROM work.Tasks WHERE TaskId = @t', { t: [T.str(150), b.taskId] });
+    const r = await q(tx, 'SELECT Status, AssignedAgentId, ProjectId, Title FROM work.Tasks WITH (UPDLOCK, ROWLOCK) WHERE TaskId = @t', { t: [T.str(150), b.taskId] });
     if (!r.length) throw new Bad('task-not-found');
     if (r[0].Status !== 'needs-review') throw new Bad('task-not-awaiting-review');
     if (b.reviewerId && b.reviewerId === r[0].AssignedAgentId) throw new Bad('reviewer-not-independent');
@@ -300,7 +300,7 @@ async function executionCandidate(db: Pool | Tx, b: any, lock = false) {
   if (!['assigned', 'ready', 'in-progress', 'changes-requested'].includes(t[0].Status)) throw new Bad('task-status-not-executable');
   const dep = await q(db, `SELECT COUNT(*) AS n FROM work.TaskDependencies d JOIN work.Tasks x ON x.TaskId = d.DependsOnTaskId WHERE d.TaskId = @t AND x.Status <> N'completed'`, { t: [T.str(150), b.taskId] });
   if (dep[0].n > 0) throw new Bad('dependencies-not-completed');
-  const pend = await q(db, `SELECT COUNT(*) AS n FROM work.ExecutionRequests WHERE TaskId = @t AND Status = N'prepared'`, { t: [T.str(150), b.taskId] });
+  const pend = await q(db, `SELECT COUNT(*) AS n FROM work.ExecutionRequests WHERE TaskId = @t AND (Status = N'prepared' OR (Status = N'sent' AND ResultSummary IS NULL))`, { t: [T.str(150), b.taskId] });
   if (pend[0].n > 0) throw new Bad('request-already-prepared');
   return t[0].AssignedAgentId;
 }

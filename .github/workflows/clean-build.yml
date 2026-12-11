@@ -33,4 +33,4 @@ jobs:
       - run: npm ci --prefix backend
       - run: npm run build --prefix backend
       - run: node --check backend/dist/server.js
-      - run: node --test tests/backend/plan-transaction.test.mjs tests/backend/context-package.test.mjs
+      - run: node --test tests/backend/plan-transaction.test.mjs tests/backend/context-package.test.mjs tests/backend/workflow-atomicity.test.mjs

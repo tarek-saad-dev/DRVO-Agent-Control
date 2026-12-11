@@ -868,7 +868,9 @@ function setupWizard(st,reload){
 function todoSection(title,items,render,none){return sect(title+' ('+items.length+')',items.length?h('div',{},items.map(render)):empty(none));}
 function executionView(){
   clear();app.appendChild(h('h2',{text:'مركز التنفيذ'}));
+  var loading=h('p',{class:'mute',text:'جارِ تحميل مركز التنفيذ…'});app.appendChild(loading);
   Promise.all([api('/execution'),api('/system'),api('/ai/analyses?status=proposed'),api('/setup')]).then(function(r){
+    if(!document.body.contains(loading))return;
     var d=r[0],sys=r[1],an=r[2].analyses||[],stp=r[3],reload=executionView;clear();
     app.appendChild(h('h2',{text:'مركز التنفيذ'}));
     // connectivity strip
@@ -877,6 +879,7 @@ function executionView(){
     app.appendChild(h('div',{class:'panel'},h('span',{class:okc?'':'bad',text:'الإضافة: '+(ago==null?'لم تتزامن أبدًا — لازم الاقتران':ago<1?'متزامنة الآن':'آخر مزامنة منذ '+ago+' دقيقة'+(okc?'':' — تحقق من تشغيل الإضافة والاقتران'))}),' · Backend '+sys.backendVersion+' · Schema '+sys.schemaVersion+' · ',h('a',{href:'#/system',text:'النظام والاقتران'})));
     app.appendChild(setupWizard(stp,reload));
     var ts=teamSetupPanel(d,reload);if(ts)app.appendChild(ts);
+    app.appendChild(h('div',{class:'agent-actions'},h('a',{href:'#/management',text:'التخطيط والمراجعة'}),h('a',{href:'#/memory',text:'الذاكرة والسياق'}),h('a',{href:'#/tasks',text:'لوحة المهام'})));
     // everything that needs the human
     var t=d.todo;
     app.appendChild(h('h3',{text:'محتاج منك الآن ('+d.total+')'}));

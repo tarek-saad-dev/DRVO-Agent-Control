@@ -121,12 +121,22 @@ async function pickAgent(pool: Pool, projectId: string, explicit: string | null,
   return r[0].AgentId as string;
 }
 
-async function queueChat(pool: Pool, o: { purpose: string; agentId: string; refId: number; title: string; prompt: string }) {
+// Serialize creation within one project. Exact pending prompts are never queued twice.
+async function guardPendingChat(tx: Tx, projectId: string, agentId: string, purpose: string, prompt: string) {
+  const project = await q(tx, 'SELECT ProjectId FROM core.Projects WITH (UPDLOCK, ROWLOCK) WHERE ProjectId = @p', { p: [T.str(100), projectId] });
+  if (!project.length) throw new Bad('project-not-found');
+  const existing = await q(tx, `SELECT TOP 1 RequestId FROM work.ExecutionRequests
+    WHERE AgentId = @a AND Purpose = @pu AND Prompt = @pr AND Status IN (N'prepared', N'sent')`,
+    { a: [T.id(), agentId], pu: [T.str(20), purpose], pr: [T.text(), prompt] });
+  if (existing.length) throw new Bad('request-already-prepared');
+}
+
+async function queueChat(pool: Pool | Tx, o: { purpose: string; agentId: string; refId: number; title: string; prompt: string }) {
   const r = await q(pool, `INSERT work.ExecutionRequests (TaskId, AgentId, Prompt, Purpose, RefId, Title) OUTPUT INSERTED.RequestId VALUES (NULL, @a, @p, @pu, @ref, @ti)`,
     { a: [T.id(), o.agentId], p: [T.text(), o.prompt], pu: [T.str(20), o.purpose], ref: [T.big(), o.refId], ti: [T.str(300), cut(o.title, 300)] });
   return Number(r[0].RequestId);
 }
-async function closeChatRequest(pool: Pool, purpose: string, refId: number, reply: string) {
+async function closeChatRequest(pool: Pool | Tx, purpose: string, refId: number, reply: string) {
   await q(pool, `UPDATE work.ExecutionRequests SET Status = N'result-recorded', ResultSummary = @s, ResultAt = SYSUTCDATETIME() WHERE Purpose = @pu AND RefId = @r AND Status IN (N'prepared', N'sent')`,
     { pu: [T.str(20), purpose], r: [T.big(), refId], s: [T.text(), cut(reply, 20000)] });
 }
@@ -176,11 +186,14 @@ export async function planProject(pool: Pool, b: any) {
     const data = { goal, project: { name: brief.project.Name, objective: brief.project.Objective, rules: brief.project.Rules }, roster: brief.agents.map((a: any) => ({ id: a.id, name: a.name, role: a.role, specialty: a.specialty })), existingTasks: brief.tasks.map((t: any) => t.title) };
     const prompt = fit(PLAN_SYSTEM, data, [popLast((d) => d.existingTasks), clip((d) => d.project.rules, (d, v) => (d.project.rules = v)), clip((d) => d.project.objective, (d, v) => (d.project.objective = v)), popLast((d) => d.roster)]);
     if (b.dryRun) return chatDry(prompt, agentId);
-    const r = await q(pool, `INSERT ai.Plans (ProjectId, Goal, PlanJson, Status, Model, AgentId, Prompt) OUTPUT INSERTED.PlanId VALUES (@p, @g, N'{}', N'awaiting-reply', @m, @a, @pr)`,
-      { p: [T.str(100), b.projectId], g: [T.text(), goal], m: [T.str(100), CHAT_MODEL], a: [T.id(), agentId], pr: [T.text(), prompt] });
-    const planId = Number(r[0].PlanId);
-    const requestId = await queueChat(pool, { purpose: 'plan', agentId, refId: planId, title: `خطة المشروع: ${goal.slice(0, 80)}`, prompt });
-    return { planId, awaiting: true, agentId, requestId, prompt, warnings: [] as string[] };
+    return inTx(pool, async (tx) => {
+      await guardPendingChat(tx, b.projectId, agentId, 'plan', prompt);
+      const r = await q(tx, `INSERT ai.Plans (ProjectId, Goal, PlanJson, Status, Model, AgentId, Prompt) OUTPUT INSERTED.PlanId VALUES (@p, @g, N'{}', N'awaiting-reply', @m, @a, @pr)`,
+        { p: [T.str(100), b.projectId], g: [T.text(), goal], m: [T.str(100), CHAT_MODEL], a: [T.id(), agentId], pr: [T.text(), prompt] });
+      const planId = Number(r[0].PlanId);
+      const requestId = await queueChat(tx, { purpose: 'plan', agentId, refId: planId, title: `خطة المشروع: ${goal.slice(0, 80)}`, prompt });
+      return { planId, awaiting: true, agentId, requestId, prompt, warnings: [] as string[] };
+    });
   }
   const user = JSON.stringify({ goal, project: brief.project, roster: brief.agents, existingTasks: brief.tasks });
   const res = await callAI(pool, 'plan', PLAN_SYSTEM, user, b);
@@ -284,11 +297,14 @@ export async function supervisorAnalyze(pool: Pool, b: any) {
     const agentId = await pickAgent(pool, ev.d.task.projectId, b.agentId || null, ['supervisor', 'reviewer', 'project-manager'], 'supervisor', ev.d.task.agentId || null);
     const prompt = fit(SUP_SYSTEM, JSON.parse(JSON.stringify(ud)), [(d) => { const r = d.reportedResults; if (!r?.length) return false; const l = r.length - 1; if (String(r[l]).length > 400) { r[l] = String(r[l]).slice(0, Math.floor(String(r[l]).length * 0.6)); return true; } r.pop(); return true; }, popLast((d) => d.reviews), popLast((d) => d.files), popLast((d) => d.links), clip((d) => d.task.description, (d, v) => (d.task.description = v))]);
     if (b.dryRun) return chatDry(prompt, agentId);
-    const r = await q(pool, `INSERT ai.Analyses (Kind, ProjectId, TaskId, ResultJson, Status, Model, AgentId, Prompt) OUTPUT INSERTED.AnalysisId VALUES (N'review', @p, @t, N'{}', N'awaiting-reply', @m, @a, @pr)`,
-      { p: [T.str(100), ev.d.task.projectId], t: [T.str(150), b.taskId], m: [T.str(100), CHAT_MODEL], a: [T.id(), agentId], pr: [T.text(), prompt] });
-    const analysisId = Number(r[0].AnalysisId);
-    const requestId = await queueChat(pool, { purpose: 'review', agentId, refId: analysisId, title: `مراجعة: ${ev.d.task.title}`, prompt });
-    return { analysisId, awaiting: true, agentId, requestId, prompt };
+    return inTx(pool, async (tx) => {
+      await guardPendingChat(tx, ev.d.task.projectId, agentId, 'review', prompt);
+      const r = await q(tx, `INSERT ai.Analyses (Kind, ProjectId, TaskId, ResultJson, Status, Model, AgentId, Prompt) OUTPUT INSERTED.AnalysisId VALUES (N'review', @p, @t, N'{}', N'awaiting-reply', @m, @a, @pr)`,
+        { p: [T.str(100), ev.d.task.projectId], t: [T.str(150), b.taskId], m: [T.str(100), CHAT_MODEL], a: [T.id(), agentId], pr: [T.text(), prompt] });
+      const analysisId = Number(r[0].AnalysisId);
+      const requestId = await queueChat(tx, { purpose: 'review', agentId, refId: analysisId, title: `مراجعة: ${ev.d.task.title}`, prompt });
+      return { analysisId, awaiting: true, agentId, requestId, prompt };
+    });
   }
   const res = await callAI(pool, 'review', SUP_SYSTEM, JSON.stringify(ud), b);
   if (res?.dryRun) return res;
@@ -304,9 +320,15 @@ export async function analysesList(pool: Pool, f: { projectId?: string | null; t
   return r.map((x: any) => ({ ...x, analysisId: Number(x.analysisId), result: JSON.parse(x.resultJson), resultJson: undefined }));
 }
 
+async function analysisGet(pool: Pool | Tx, id: number) {
+  if (!Number.isSafeInteger(id) || id < 1) throw new Bad('analysis-not-found');
+  const rows = await q(pool, `SELECT AnalysisId AS analysisId, Kind AS kind, ProjectId AS projectId, TaskId AS taskId, Status AS status, ResultJson AS resultJson, SourceRef AS sourceRef FROM ai.Analyses WHERE AnalysisId = @i`, { i: [T.big(), id] });
+  return rows.length ? { ...rows[0], result: JSON.parse(rows[0].resultJson) } : null;
+}
+
 /** Human decision on a proposal. Accepting a review applies it through the normal gated task functions. */
 export async function analysisDecide(pool: Pool, b: any) {
-  const a = (await analysesList(pool, {})).find((x: any) => x.analysisId === Number(b.analysisId));
+  const a = await analysisGet(pool, Number(b.analysisId));
   if (!a) throw new Bad('analysis-not-found');
   if (a.status !== 'proposed') throw new Bad('analysis-already-decided');
   if (b.accept) {
@@ -335,11 +357,14 @@ export async function projectAdvice(pool: Pool, b: any) {
     const data = { project: { name: brief.project.Name, objective: brief.project.Objective }, tasks: tasks.map((t: any) => ({ t: t.title, s: t.status, p: t.priority, d: t.deadline })), issues };
     const prompt = fit(ADV_SYSTEM, data, [popLast((d) => d.issues), (d) => { const done = d.tasks.findIndex((x: any) => x.s === 'completed' || x.s === 'cancelled'); if (done < 0) return false; d.tasks.splice(done, 1); return true; }, popLast((d) => d.tasks)]);
     if (b.dryRun) return chatDry(prompt, agentId);
-    const r = await q(pool, `INSERT ai.Analyses (Kind, ProjectId, ResultJson, Status, Model, AgentId, Prompt) OUTPUT INSERTED.AnalysisId VALUES (N'advice', @p, N'{}', N'awaiting-reply', @m, @a, @pr)`,
-      { p: [T.str(100), b.projectId], m: [T.str(100), CHAT_MODEL], a: [T.id(), agentId], pr: [T.text(), prompt] });
-    const analysisId = Number(r[0].AnalysisId);
-    const requestId = await queueChat(pool, { purpose: 'advice', agentId, refId: analysisId, title: 'مراجعة تقدم المشروع', prompt });
-    return { analysisId, awaiting: true, agentId, requestId, prompt };
+    return inTx(pool, async (tx) => {
+      await guardPendingChat(tx, b.projectId, agentId, 'advice', prompt);
+      const r = await q(tx, `INSERT ai.Analyses (Kind, ProjectId, ResultJson, Status, Model, AgentId, Prompt) OUTPUT INSERTED.AnalysisId VALUES (N'advice', @p, N'{}', N'awaiting-reply', @m, @a, @pr)`,
+        { p: [T.str(100), b.projectId], m: [T.str(100), CHAT_MODEL], a: [T.id(), agentId], pr: [T.text(), prompt] });
+      const analysisId = Number(r[0].AnalysisId);
+      const requestId = await queueChat(tx, { purpose: 'advice', agentId, refId: analysisId, title: 'مراجعة تقدم المشروع', prompt });
+      return { analysisId, awaiting: true, agentId, requestId, prompt };
+    });
   }
   const res = await callAI(pool, 'advice', ADV_SYSTEM, JSON.stringify({ project: brief.project, tasks, issues }), b);
   if (res?.dryRun) return res;
@@ -364,11 +389,14 @@ export async function extractKnowledge(pool: Pool, b: any) {
     const room = CHAT_LIMIT - EXT_SYSTEM.length - CHAT_FOOT.length - 60;
     const prompt = `${EXT_SYSTEM}${CHAT_FOOT}\n\n## النص\n${text.slice(0, Math.max(200, room))}`;
     if (b.dryRun) return chatDry(prompt, agentId);
-    const r = await q(pool, `INSERT ai.Analyses (Kind, ProjectId, TaskId, ResultJson, Status, Model, SourceRef, AgentId, Prompt) OUTPUT INSERTED.AnalysisId VALUES (N'extract', @p, @t, N'{}', N'awaiting-reply', @m, @sr, @a, @pr)`,
-      { p: [T.str(100), b.projectId], t: [T.str(150), b.taskId || null], m: [T.str(100), CHAT_MODEL], sr: [T.str(300), cut(b.sourceRef || 'provided text', 300)], a: [T.id(), agentId], pr: [T.text(), prompt] });
-    const analysisId = Number(r[0].AnalysisId);
-    const requestId = await queueChat(pool, { purpose: 'extract', agentId, refId: analysisId, title: 'استخراج معرفة', prompt });
-    return { analysisId, awaiting: true, agentId, requestId, prompt, truncated: text.length > room };
+    return inTx(pool, async (tx) => {
+      await guardPendingChat(tx, b.projectId, agentId, 'extract', prompt);
+      const r = await q(tx, `INSERT ai.Analyses (Kind, ProjectId, TaskId, ResultJson, Status, Model, SourceRef, AgentId, Prompt) OUTPUT INSERTED.AnalysisId VALUES (N'extract', @p, @t, N'{}', N'awaiting-reply', @m, @sr, @a, @pr)`,
+        { p: [T.str(100), b.projectId], t: [T.str(150), b.taskId || null], m: [T.str(100), CHAT_MODEL], sr: [T.str(300), cut(b.sourceRef || 'provided text', 300)], a: [T.id(), agentId], pr: [T.text(), prompt] });
+      const analysisId = Number(r[0].AnalysisId);
+      const requestId = await queueChat(tx, { purpose: 'extract', agentId, refId: analysisId, title: 'استخراج معرفة', prompt });
+      return { analysisId, awaiting: true, agentId, requestId, prompt, truncated: text.length > room };
+    });
   }
   const res = await callAI(pool, 'extract', EXT_SYSTEM, text.slice(0, 16000), b);
   if (res?.dryRun) return res;
@@ -389,22 +417,26 @@ export async function ingestReply(pool: Pool, b: any) {
     if (p.status !== 'awaiting-reply') throw new Bad('not-awaiting-reply');
     const brief = await projectBrief(pool, p.projectId);
     const { plan, warnings } = validatePlan(parseJson(reply), new Set(brief.agents.map((a: any) => a.id)));
-    const c = await q(pool, `UPDATE ai.Plans SET PlanJson = @j, Warnings = @w, Status = N'draft' OUTPUT INSERTED.PlanId WHERE PlanId = @i AND Status = N'awaiting-reply'`, { i: [T.big(), id], j: [T.text(), JSON.stringify(plan)], w: [T.text(), JSON.stringify(warnings)] });
+    return inTx(pool, async (tx) => {
+    const c = await q(tx, `UPDATE ai.Plans SET PlanJson = @j, Warnings = @w, Status = N'draft' OUTPUT INSERTED.PlanId WHERE PlanId = @i AND Status = N'awaiting-reply'`, { i: [T.big(), id], j: [T.text(), JSON.stringify(plan)], w: [T.text(), JSON.stringify(warnings)] });
     if (!c.length) throw new Bad('not-awaiting-reply');
-    await closeChatRequest(pool, 'plan', id, reply);
+    await closeChatRequest(tx, 'plan', id, reply);
     return { ok: true, planId: id, status: 'draft', warnings, tasks: plan.tasks.length };
+    });
   }
-  const a: any = (await analysesList(pool, {})).find((x: any) => x.analysisId === id);
+  const a: any = await analysisGet(pool, id);
   if (!a || a.kind !== b.kind) throw new Bad('analysis-not-found');
   if (a.status !== 'awaiting-reply') throw new Bad('not-awaiting-reply');
   let result: any, summary: string;
   if (a.kind === 'review') { const out = shapeReview(parseJson(reply), await evidenceBundle(pool, a.taskId)); result = out; summary = cut(`${out.verdict}: ${out.nextAction}`, 1000) || ""; }
   else if (a.kind === 'extract') { const items = shapeExtract(parseJson(reply)); result = { items }; summary = `${items.length} items`; }
   else { const j = parseJson(reply); result = j; summary = cut(j.summary || '', 1000) || ""; }
-  const c = await q(pool, `UPDATE ai.Analyses SET ResultJson = @j, Summary = @s, Status = N'proposed' OUTPUT INSERTED.AnalysisId WHERE AnalysisId = @i AND Status = N'awaiting-reply'`, { i: [T.big(), id], j: [T.text(), JSON.stringify(result)], s: [T.str(1000), summary] });
+  return inTx(pool, async (tx) => {
+  const c = await q(tx, `UPDATE ai.Analyses SET ResultJson = @j, Summary = @s, Status = N'proposed' OUTPUT INSERTED.AnalysisId WHERE AnalysisId = @i AND Status = N'awaiting-reply'`, { i: [T.big(), id], j: [T.text(), JSON.stringify(result)], s: [T.str(1000), summary] });
   if (!c.length) throw new Bad('not-awaiting-reply');
-  await closeChatRequest(pool, a.kind, id, reply);
+  await closeChatRequest(tx, a.kind, id, reply);
   return { ok: true, analysisId: id, status: 'proposed', ...(a.kind === 'review' ? { verdict: result.verdict, forced: result.forced } : {}) };
+  });
 }
 
 // ---------------- execution results (Goal → Plan → Task → Run → Result → Review) ----------------
