@@ -82,3 +82,9 @@ These rules apply to every human or AI agent (Cursor, Claude, Codex, …) workin
 - Use the private GitHub repository for all distributable source. Install locked dependencies with npm ci at the root and in backend/. Run the clean-build workflow before handing off. Keep production SQL, conversations, files and credentials on the Windows node.
 - Reuse the existing staged deployment and rollback tools. Verify Chrome's loaded path and same-ID storage preservation before migrating it. Signed update delivery is pending.
 - Do not edit src/lib/auto-continue-policy.js, src/lib/auto-continue.js, the owner approval lock or its verifier without explicit user approval for those exact changes. Do not use the publisher key to renew the signed lock without that approval. Test automatic runs only with local mocks.
+
+## Fast release path (ongoing)
+- Use one small PR per coherent change; bump manifest/root package and lock versions together for every distributable release, and bump the backend package/lock for backend changes. Never overwrite an existing tag.
+- Keep GitHub the source of truth and reuse Clean build and unified runtime artifact workflows. Batch related work to avoid unnecessary full builds. Verify exact commit, signatures and all assets before publishing. Keep the signing host independent; never auto-pull executable signer code or upload the private key to an unprotected repository.
+- Agents is the primary update UI. Visible clients may check once per minute using the shared short cache; explicit refresh is coalesced and rate bounded. No extra background service, database migration or new runtime dependency for discovery. Retain current/verified rollback and clean temporary artifacts.
+- End-to-end sign/publish/receive/reload evidence is required before claiming an update is installed. Unattended signing is gated by effective branch protection and trusted signer enrollment; do not report it as active until verified.

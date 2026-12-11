@@ -31,3 +31,12 @@ test('failed job never automatically retries',async()=>{
   const b={id:'00000000-0000-4000-8000-000000000003',command:'rollback',chromeIdle:true};
   jobs.start(b);await new Promise(r=>setImmediate(r));assert.equal(jobs.status().state,'failed');jobs.start(b);assert.equal(count,1);
 });
+
+const {useCachedUpdateStatus}=require('../../backend/dist/update-center.js');
+test('shared discovery cache is short and explicit refresh is rate bounded',()=>{
+  assert.equal(useCachedUpdateStatus(44_999,false),true);
+  assert.equal(useCachedUpdateStatus(45_000,false),false);
+  assert.equal(useCachedUpdateStatus(9_999,true),true);
+  assert.equal(useCachedUpdateStatus(10_000,true),false);
+  assert.equal(useCachedUpdateStatus(-1,false),false);
+});

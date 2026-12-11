@@ -7,6 +7,11 @@ const run = promisify(execFile);
 const ids = ['extension', 'windows-backend', 'windows-bridge', 'workspace'];
 const unattended = ['windows-bridge', 'workspace'];
 
+// Keep one short shared cache for visible clients; the existing 15-minute
+// automatic installation cadence is independent. Explicit refresh is bounded.
+export function useCachedUpdateStatus(age: number, force: boolean) {
+  return age >= 0 && age < (force ? 10_000 : 45_000);
+}
 export function localUpdateCenter(dataDir: string, port: number) {
   const cache = process.env.DRVO_UPDATE_CACHE || path.join(dataDir, 'updates');
   const root = process.env.DRVO_SOURCE_ROOT || path.resolve(__dirname, '..', '..');
@@ -43,8 +48,8 @@ export function localUpdateCenter(dataDir: string, port: number) {
 
   async function check(force = false): Promise<any> {
     if (checking) return checking;
-    if (!force && status && Date.now() - checkedAt < 15 * 60_000) return status;
-    if (!force && Date.now() - lastFailureAt < 60_000) throw Object.assign(new Error('update-check-unavailable'), { status: 503 });
+    if (status && checkedAt && useCachedUpdateStatus(Date.now() - checkedAt, force)) return status;
+    if (lastFailureAt && Date.now() - lastFailureAt < (force ? 10_000 : 60_000)) throw Object.assign(new Error('update-check-unavailable'), { status: 503 });
     checking = (async () => {
       try {
         const summary = await invoke(['check']);
@@ -75,8 +80,8 @@ export function localUpdateCenter(dataDir: string, port: number) {
     check,
     extensionJobStatus: jobs.status,
     startExtensionJob: jobs.start,
-    async extensionNotice() {
-      const state = await check();
+    async extensionNotice(force = false) {
+      const state = await check(force);
       const item = state.components?.find((c: any) => c.id === 'extension');
       return { latest: state.latest ?? null, checkedAt: state.checkedAt, extension: item ? {
         installed: item.installed ?? null, available: item.available ?? null, update: item.update === true, rollback: item.rollback === true,

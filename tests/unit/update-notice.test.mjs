@@ -21,3 +21,13 @@ test('discovery uses a fixed loopback GET, never pairs or writes and fails close
   assert.equal(await getUpdateNotice({storage,request:async()=>({ok:false})}),null);
   assert.equal(await getUpdateNotice({storage,request:async()=>{throw Error('offline')}}),null);
 });
+
+test('explicit check uses only the fixed authenticated loopback refresh endpoint',async()=>{
+  const storage={get:async()=>({backendToken:'x'.repeat(32)})};
+  await getUpdateNotice({storage,refresh:true,request:async(url,init)=>{
+    assert.equal(url,'http://127.0.0.1:47321/updates/extension?refresh=1');
+    assert.equal(init.method,'GET');
+    assert.equal(init.headers['X-DRVO-Token'],'x'.repeat(32));
+    return {ok:true,json:async()=>({})};
+  }});
+});
