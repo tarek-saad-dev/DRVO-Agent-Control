@@ -5,12 +5,33 @@
 import { chromium } from 'playwright';
 import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startMockServer } from '../mock/server.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const evidenceDir = path.join(root, 'docs', 'evidence', 'auto-continue');
+const releaseMode = process.argv.includes('--release');
+const version = JSON.parse(await readFile(path.join(root, 'manifest.json'), 'utf8')).version;
+const releaseName = 'DRVO-Agent-Control-' + version;
+const extensionRoot = releaseMode ? path.join(root, 'release', releaseName) : root;
+const evidenceDir = path.join(root, 'docs', 'evidence', releaseMode ? 'release-auto-continue' : 'auto-continue');
+async function verifyBuiltFiles() {
+  if (!releaseMode) return;
+  const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  assert(!process.env.GITHUB_SHA || process.env.GITHUB_SHA === commit, 'CI source SHA matches checkout');
+  const sums = (await readFile(path.join(root, 'release', 'SHA256SUMS.txt'), 'utf8')).split(/\r?\n/);
+  const entries = sums.filter(l => l.includes('  ' + releaseName + '/'));
+  assert(entries.length > 10, 'runtime checksums present');
+  for (const line of entries) {
+    const [sha, rel] = line.split('  ');
+    const file = path.resolve(root, 'release', rel);
+    assert(file.startsWith(extensionRoot + path.sep), 'runtime file confined to build');
+    assert(createHash('sha256').update(await readFile(file)).digest('hex') === sha, 'runtime checksum ' + rel);
+  }
+  console.log('RELEASE_PACKAGE_VERIFIED commit=' + commit + ' version=' + version + ' files=' + entries.length);
+}
 const PORT = 4176;
 const M = (id, q = 'ui=live&duration=1200') => `http://127.0.0.1:${PORT}/mock/c/${id}${q ? `?${q}` : ''}`;
 const PROMPT = 'كمل تنفيذ';
@@ -23,15 +44,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function launch() {
   context = await chromium.launchPersistentContext(userDataDir, {
     channel: 'chromium', headless: true, viewport: { width: 1200, height: 900 },
-    args: [`--disable-extensions-except=${root}`, `--load-extension=${root}`],
+    args: [`--disable-extensions-except=${extensionRoot}`, `--load-extension=${extensionRoot}`, ...(releaseMode ? ['--host-resolver-rules=MAP * ~NOTFOUND'] : [])],
   });
+  if (releaseMode) await context.route(/^https?:\/\//, route => route.abort());
   let [sw] = context.serviceWorkers();
   if (!sw) sw = await context.waitForEvent('serviceworker');
   const extId = new URL(sw.url()).host;
+  if (releaseMode) assert(extId === 'eonbilgoipcmbfneflamndjcbifckpmc', 'fixed release extension ID');
   panel = await context.newPage();
   await panel.setViewportSize({ width: 420, height: 1400 });
   await panel.goto(`chrome-extension://${extId}/src/ui/sidepanel.html`);
   await panel.waitForSelector('[data-testid=version]');
+  if (releaseMode) assert(await panel.evaluate(() => chrome.runtime.getManifest().version) === version, 'actual loaded release version');
 }
 
 const msg = (type, payload = {}) => panel.evaluate(([type, payload]) => chrome.runtime.sendMessage({ type, ...payload }), [type, payload]);
@@ -89,6 +113,7 @@ async function waitRun(agentId, pred, timeout = 30000, label = 'run state') {
 }
 
 async function t(name, fn) {
+  if (releaseMode && !name.startsWith('ChatGPT adapter')) return;
   const started = Date.now();
   try {
     const evidence = await fn();
@@ -104,7 +129,8 @@ async function t(name, fn) {
 async function main() {
   await rm(evidenceDir, { recursive: true, force: true });
   await mkdir(evidenceDir, { recursive: true });
-  const server = await startMockServer(PORT);
+  await verifyBuiltFiles();
+  const server = releaseMode ? null : await startMockServer(PORT);
   userDataDir = await mkdtemp(path.join(tmpdir(), 'drvo-ac-'));
   await launch();
   await msg('setSettings', { patch: { armDelayMs: 500 } });
@@ -294,6 +320,7 @@ async function main() {
     await live.waitForSelector('.composer .ProseMirror');
     const seeded = await register(conversation, 'DRVO Project Test Agent');
     await waitReady('DRVO Project Test Agent', 20000);
+    await panel.bringToFront(); // fixture conversation is not the active tab
     await configure('DRVO Project Test Agent', { max: 2 });
     assert(/Auto Prepare/.test(await card('DRVO Project Test Agent').locator('[data-testid=ac-mode]').textContent()));
     await msg('setSettings', { patch: { liveEnabled: true } });
@@ -305,10 +332,49 @@ async function main() {
     await msg('send', { agentId: seeded.id, command: PROMPT, liveConfirmed: true });
     await waitRun(seeded.id, (x) => x?.phase === 'awaiting-approval' && x.cycles === 1, 25000);
     assert((await mockState(live)).submitted.length === 1, 'next prompt only staged');
+    await sleep(2500);
+    assert((await mockState(live)).sendClicks === 1, 'no extra click in background');
+    await msg('acStop', { agentId: seeded.id });
+    await msg('removeAgent', { agentId: seeded.id });
     await msg('setSettings', { patch: { liveEnabled: false } });
     await live.close();
     await context.unroute('https://chatgpt.com/**');
     return { approvedSends: 1, unattendedSends: 0, liveAfter: false };
+  });
+
+  await t('ChatGPT adapter stops after an uncertain approved submission in an isolated Project fixture', async () => {
+    await context.route('https://chatgpt.com/**', async route => {
+      const u = new URL(route.request().url());
+      if (u.pathname === '/mock/mock.js') return route.fulfill({ contentType: 'text/javascript', body: await readFile(path.join(root, 'tests/mock/mock.js')) });
+      return route.fulfill({ contentType: 'text/html', body: await readFile(path.join(root, 'tests/mock/conversation.html')) });
+    });
+    const url = 'https://chatgpt.com/g/g-local-fixture/c/00000000-0000-4000-8000-000000000042';
+    const page = await context.newPage();
+    try {
+      await page.goto(url + '?ui=live&swallow=1');
+      await page.waitForSelector('.composer .ProseMirror');
+      const a = await register(url, 'Uncertain Project Fixture');
+      await waitReady('Uncertain Project Fixture', 20000);
+      await configure('Uncertain Project Fixture', { max: 5 });
+      await panel.bringToFront();
+      await msg('setSettings', { patch: { liveEnabled: true } });
+      await card('Uncertain Project Fixture').locator('[data-testid=ac-start]').click();
+      await waitRun(a.id, x => x?.phase === 'awaiting-approval');
+      await msg('send', { agentId: a.id, command: PROMPT, liveConfirmed: true });
+      const stopped = await waitRun(a.id, x => x?.status === 'stopped', 30000);
+      assert(stopped.stopReason === 'uncertain-submission', JSON.stringify(stopped));
+      await sleep(3000);
+      const state = await mockState(page);
+      assert(state.sendClicks === 1 && state.submitted.length === 0, 'one uncertain attempt, no retry');
+      assert(!!(await storage()).agents.find(x => x.id === a.id)?.review, 'review required');
+      await msg('acknowledgeReview', { agentId: a.id });
+      await msg('removeAgent', { agentId: a.id });
+      return { attempts: 1, retries: 0, reason: stopped.stopReason };
+    } finally {
+      await msg('setSettings', { patch: { liveEnabled: false } });
+      await page.close();
+      await context.unroute('https://chatgpt.com/**');
+    }
   });
 
   await t('Browser restart: an active run is never resumed', async () => {
@@ -336,7 +402,8 @@ async function main() {
 
   await panel.screenshot({ path: path.join(evidenceDir, 'panel.png'), fullPage: true });
   await context.close();
-  server.close();
+  server?.close();
+  await verifyBuiltFiles();
   await rm(userDataDir, { recursive: true, force: true });
   const summary = { ranAt: new Date().toISOString(), passed: results.filter((r) => r.pass).length, failed: results.filter((r) => !r.pass).length, results };
   await writeFile(path.join(evidenceDir, 'auto-continue-results.json'), JSON.stringify(summary, null, 2));
@@ -344,4 +411,4 @@ async function main() {
   process.exit(summary.failed ? 1 : 0);
 }
 
-main().catch(async (e) => { console.error(e); await context?.close().catch(() => {}); process.exit(2); });
+main().catch(async (e) => { console.error(e); await context?.close().catch(() => {}); if (userDataDir) await rm(userDataDir, { recursive: true, force: true }).catch(() => {}); process.exit(2); });

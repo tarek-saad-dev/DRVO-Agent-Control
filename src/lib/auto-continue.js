@@ -80,6 +80,7 @@ export const STOP_TEXT = {
   'live-rate-limited': 'The 30-second live-send interval had not elapsed. Nothing was sent — press Start again shortly.',
   'cycle-not-observed': 'No response was observed after the submission; nothing more will be sent.',
   'browser-restart': 'The browser restarted. Runs never resume by themselves — press Start.',
+  'extension-updated': 'The extension version changed. The old run was stopped — press Start for a new run.',
   'capability-changed': 'The adapter no longer permits this mode.',
   'rollover-failed': 'The conversation is full and a new chat could not be started — see the log.',
 };
@@ -110,7 +111,7 @@ export function createAutoContinue(deps) {
     getAgent, modeFor, submit, resample, store, sendGate = async () => ({}), log = async () => {}, notify = () => {},
     rollover = null, // (agentId, prompt) => { status, conversationUrl, conversationId, tabId }
     now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, settleMs = () => 2500,
-    timing = AC_TIMING,
+    timing = AC_TIMING, runtimeVersion = 'dev',
   } = deps;
   let config = {};   // agentId -> { enabled, prompt, maxCycles }
   let runs = {};     // agentId -> run
@@ -173,11 +174,18 @@ export function createAutoContinue(deps) {
         await logDraft(r, 'restored');
         r.draftRestoreLogged = true;
       }
-      if (r.status !== 'running') continue;
+      if (!isActive(r)) continue;
       if (r.phase === 'submitting' || r.phase === 'rolling-over') {
         // The worker stopped while a continuation was being submitted: outcome unknown, never retried.
-        Object.assign(r, { status: 'stopped', stopReason: 'uncertain-submission', phase: null, updatedAt: now() });
+        Object.assign(r, { status: 'stopped', stopReason: 'uncertain-submission', phase: null, staged: null, updatedAt: now() });
         await log('autocontinue.stopped', STOP_TEXT['uncertain-submission'], { agentId: r.agentId, level: 'error' });
+      } else if (r.runtimeVersion !== runtimeVersion) {
+        // Never carry a staged approval or an active run into an upgrade/rollback.
+        // Retain the configuration and history; only a fresh Start creates a new run.
+        Object.assign(r, { status: 'stopped', stopReason: 'extension-updated', phase: null, staged: null, updatedAt: now() });
+        await log('autocontinue.stopped', STOP_TEXT['extension-updated'], { agentId: r.agentId, level: 'warn' });
+      } else if (r.status !== 'running') {
+        continue;
       } else if (r.phase === 'settling') {
         r.phase = 'in-cycle'; // the settle timer was lost: re-confirm from a fresh sample
         Promise.resolve().then(() => serial(r.agentId, () => refreshFromSample(r.agentId)));
@@ -223,7 +231,7 @@ export function createAutoContinue(deps) {
       if (agent.connection !== 'connected') throw new Error('autocontinue-not-connected');
       const mode = modeFor(agent);
       runs[agentId] = {
-        agentId, runId: `${agentId}:${now()}`, status: 'running', mode,
+        agentId, runId: `${agentId}:${now()}`, status: 'running', mode, runtimeVersion,
         phase: mode === 'continue' && agent.targetId === 'chatgpt' ? 'waiting-send' : 'waiting-cycle',
         prompt: cfg.prompt, maxCycles: cfg.maxCycles, cycles: 0, continuations: 0,
         binding: { tabId: agent.tabId, conversationId: agent.conversationId, conversationUrl: agent.conversationUrl },
