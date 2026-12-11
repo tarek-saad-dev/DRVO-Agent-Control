@@ -1,5 +1,11 @@
 # DRVO implementation status
 
+## v0.3.9 release candidate
+
+- Packages the three merged hosted Workspace changes (PRs #1–#3) with live read-only GitHub metadata, negotiated component status and direct local workflow links. The signed release v0.3.8 remains the production baseline until approval and activation.
+- The unsigned runtime build is triggered by a version manifest change on main or manual dispatch; artifact retention is 14 days. Central and updater regression tests are included in the cloud checks. No signing, publication or production activation is automatic.
+- Host activation and the offline publisher signature remain operator-controlled. For live GitHub metadata configure a repository-scoped read-only token on the VPS (Contents and Actions read). No new permissions or remote writes are required on Windows.
+
 ## Hosted Workspace — development-first handoff
 
 - Hosted DRVO shell and navigation, GitHub Development/Updates views, authenticated read-only GitHub metadata with cache, and negotiated Windows component inventory have been implemented. PRs #1 and #2 passed cloud clean-build and were merged. No new production release has been signed or deployed for these changes.
