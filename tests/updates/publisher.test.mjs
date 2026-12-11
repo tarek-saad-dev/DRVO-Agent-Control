@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { selectRun, verifyDraft, publishUnified } from '../../tools/publish-unified-release.mjs';
+import { mkdtemp, writeFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { selectRun, verifyDraft, publishUnified, downloadBuildArtifact } from '../../tools/publish-unified-release.mjs';
 import { REPO } from '../../tools/update-release.mjs';
 
 const commit = 'a'.repeat(40);
@@ -58,4 +61,30 @@ test('explicit exact-commit preflight is read-only and checks both CI runs and a
   responses.set('/actions/workflows/clean-build.yml/runs?head_sha=' + commit + '&event=push&per_page=50',
     { workflow_runs: [{ ...run, conclusion: 'failure' }] });
   await assert.rejects(publishUnified({ approvedCommit: commit, request }), /not succeeded/);
+});
+
+test('failed download is retried once in a clean temporary directory', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'drvo-download-test-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'artifact');
+  let calls = 0;
+  await downloadBuildArtifact({ buildId: 10, name: 'drvo-windows-backend', dir, request: async args => {
+    calls++;
+    assert.deepEqual(await readdir(dir), []);
+    assert.equal(args[args.length - 1], dir);
+    await writeFile(path.join(dir, 'partial'), 'fixture');
+    if (calls === 1) throw Object.assign(new Error('timeout'), { killed: true });
+  } });
+  assert.equal(calls, 2);
+});
+test('download failure stops after two attempts without publishing', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'drvo-download-test-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let calls = 0;
+  await assert.rejects(downloadBuildArtifact({ buildId: 10, name: 'drvo-windows-backend',
+    dir: path.join(root,'artifact'), request: async () => {
+      calls++;
+      throw Object.assign(new Error('private diagnostic'), { code: 1 });
+    } }), /Artifact drvo-windows-backend: exit 1 \(attempt 2\)/);
+  assert.equal(calls, 2);
 });
