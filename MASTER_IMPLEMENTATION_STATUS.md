@@ -1,5 +1,11 @@
 # DRVO implementation status
 
+## VPS Workspace deployment preparation
+
+- The central service now serves an authenticated, responsive Arabic Workspace at the domain root and a scoped device API. Windows connects outbound over HTTPS. Local SQL readiness and optional aggregate counts can be displayed remotely. No names, records, conversation content, SQL credentials, or local UI token leave Windows. The central state expires when the node goes offline.
+- Local Workspace keeps the existing project, execution and approval flows, links to the VPS dashboard, and has a local-only action to receive and verify an approved signed extension release. Receiving does not deploy or reload Chrome. The local backend builds, the hosted Workspace/heartbeat integration passes, and the receive handler verified the existing private v0.3.6 asset without rebuilding or installing it.
+- Still required for deployment: authorized VPS access, DNS for agents.drvotech.com, and TLS on that vhost. Provision distinct device and viewer credentials on the VPS and configure the Windows heartbeat afterwards. The hosted page currently offers monitoring and a link to local management. Full remote management within one Workspace is not yet implemented.
+
 ## Cloud signing protection audit
 
 - Cloud signing remains pending. GitHub reports main as unprotected, and both the branch-protection and effective-rules APIs return HTTP 403 for this private repository under its current plan. The existing drvo-release environment has no approval rules or deployment branch policy, and its secret list is empty.

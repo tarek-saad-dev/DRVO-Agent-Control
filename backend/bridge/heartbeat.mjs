@@ -1,7 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { isHeartbeat } from '../../central/protocol.mjs';
+import { isHeartbeat, isOverview } from '../../central/protocol.mjs';
 
-export async function sendHeartbeat({ controlUrl, token, localPort = 47321, fetchImpl = fetch }) {
+export async function sendHeartbeat({ controlUrl, token, localPort = 47321, overviewToken, fetchImpl = fetch }) {
   const target = new URL(controlUrl);
   if (target.protocol !== 'https:' || target.username || target.password || target.pathname !== '/' ||
       target.search || target.hash || typeof token !== 'string' || token.length < 48) {
@@ -19,6 +20,18 @@ export async function sendHeartbeat({ controlUrl, token, localPort = 47321, fetc
       if (ok === true && isHeartbeat(candidate)) heartbeat = candidate;
     }
   } catch { /* The node is reachable but its local database health is unavailable. */ }
+  if (overviewToken && heartbeat.database === 'ready') {
+    try {
+      const response = await fetchImpl('http://127.0.0.1:' + localPort + '/overview', {
+        signal: AbortSignal.timeout(3000), redirect: 'error', headers: { 'X-DRVO-Token': overviewToken },
+      });
+      if (response.ok) {
+        const { counts } = await response.json();
+        const overview = { projects: counts?.projects, agents: counts?.agents, tasks: counts?.tasks };
+        if (isOverview(overview)) heartbeat.overview = overview;
+      }
+    } catch { /* The optional counts are not available. */ }
+  }
   const sent = await fetchImpl(new URL('/v1/heartbeat', target).href, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
     headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
@@ -28,9 +41,12 @@ export async function sendHeartbeat({ controlUrl, token, localPort = 47321, fetc
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const overviewToken = process.env.DRVO_OVERVIEW_TOKEN_FILE
+    ? JSON.parse(readFileSync(process.env.DRVO_OVERVIEW_TOKEN_FILE, 'utf8').replace(/^\uFEFF/, '')).ui : undefined;
   sendHeartbeat({
     controlUrl: process.env.DRVO_CONTROL_URL,
     token: process.env.DRVO_DEVICE_TOKEN,
+    overviewToken,
     localPort: Number(process.env.DRVO_LOCAL_PORT ?? 47321),
   }).catch((error) => {
     console.error(error.message);

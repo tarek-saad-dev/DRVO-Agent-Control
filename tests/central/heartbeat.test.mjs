@@ -16,20 +16,36 @@ test('health-only Windows heartbeat is authenticated, scoped and expires', async
   });
   const view = () => request('/v1/device', viewToken).then((r) => r.json());
   assert.equal((await view()).online, false);
+  const guest = await fetch(base + '/');
+  assert.equal(guest.status, 401);
+  assert.match(guest.headers.get('www-authenticate'), /Basic realm="DRVO Workspace"/);
+  const openWorkspace = () => fetch(base + '/', {
+    headers: { authorization: 'Basic ' + Buffer.from('workspace:' + viewToken).toString('base64') },
+  }).then((r) => r.text());
+  assert.match(await openWorkspace(), /الجهاز غير متصل/);
   assert.equal((await request('/v1/device', deviceToken)).status, 401);
   const heartbeat = { protocol: 1, backend: '0.3.3', schema: 6, database: 'ready' };
   const post = (token, data) => request('/v1/heartbeat', token, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
   assert.equal((await post(viewToken, heartbeat)).status, 401);
   assert.equal((await post(deviceToken, { ...heartbeat, conversation: 'private' })).status, 400);
   assert.equal((await request('/v1/execute', deviceToken, { method: 'POST' })).status, 404);
-  await sendHeartbeat({ controlUrl: 'https://central.example', token: deviceToken, fetchImpl: async (url, init) => {
+  await sendHeartbeat({ controlUrl: 'https://central.example', token: deviceToken, overviewToken: 'test-local-only', fetchImpl: async (url, init) => {
     if (url === 'http://127.0.0.1:47321/health') {
       return Response.json({ ok: true, version: '0.3.3', schemaVersion: 6, database: 'local-name' });
     }
+    if (url === 'http://127.0.0.1:47321/overview') {
+      assert.equal(init.headers['X-DRVO-Token'], 'test-local-only');
+      return Response.json({ counts: { projects: 3, agents: 4, tasks: 5, messages: 400 }, projects: [{ name: 'private-name' }] });
+    }
     assert.equal(url, 'https://central.example/v1/heartbeat');
+    assert.equal(Object.hasOwn(init.headers, 'X-DRVO-Token'), false);
     return fetch(base + '/v1/heartbeat', init);
   } });
-  assert.deepEqual(await view(), { deviceId: 'windows', online: true, lastSeen: 1000, health: heartbeat });
+  assert.deepEqual(await view(), { deviceId: 'windows', online: true, lastSeen: 1000, health: { ...heartbeat, overview: { projects: 3, agents: 4, tasks: 5 } } });
+  const workspace = await openWorkspace();
+  assert.match(workspace, /الجهاز متصل/);
+  assert.match(workspace, /<dt>المهام<\/dt><dd>5<\/dd>/);
+  assert.doesNotMatch(workspace, /private-name|test-local-only/);
   now += 90_001;
   assert.deepEqual(await view(), { deviceId: 'windows', online: false, lastSeen: 1000, health: null });
 });

@@ -5,6 +5,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadConfig, Config } from './config';
+import { releaseReceiver } from './release-receiver';
 import { connect, Pool } from './db';
 import { applyEvents, SyncEvent } from './sync';
 import { health, listAgents, agentMessages, agentContext } from './queries';
@@ -58,6 +59,7 @@ export async function start() {
   const m = await migrate(cfg, (s) => log(s));
   const pool: Pool = await connect(cfg, cfg.database);
   const tokens = loadTokens(cfg.dataDir);
+  const receiveRelease = releaseReceiver(cfg.dataDir);
   const pairing = new Pairing();
   let extSeenAt: number | null = null;
   log(`DRVO backend ${VERSION} connected to ${cfg.server}/${cfg.database} (schema ${m.version}).`);
@@ -150,6 +152,11 @@ export async function start() {
         if (url.pathname === '/repos') return send(200, { repos: await G.reposList(pool, sp.get('project')), commits: await G.commitsList(pool, sp.get('project')) });
         if (url.pathname === '/files') return send(200, { files: await filesList(pool, { projectId: sp.get('project'), taskId: sp.get('task'), agentId: sp.get('agent') }) });
         if (url.pathname === '/meta') return send(200, { roles: M.AGENT_ROLES, statuses: K.TASK_STATUSES });
+      }
+      if (isWrite && url.pathname === '/manage/release/receive') {
+        if (role !== 'ui' || origin !== self) return send(403, { error: 'local-workspace-only' });
+        const body = JSON.parse((await readBody(req, 1024)).toString('utf8'));
+        return send(200, await receiveRelease(body?.version));
       }
       if (isWrite && parts[0] === 'manage' && url.pathname !== '/manage/file') {
         const b = JSON.parse((await readBody(req, MAX_JSON_BYTES)).toString('utf8') || '{}');

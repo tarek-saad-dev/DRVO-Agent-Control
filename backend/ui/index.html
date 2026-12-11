@@ -17,7 +17,14 @@ button.primary,.tabs button.on{background:var(--accbg);color:var(--accink);borde
 input,select,textarea{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 10px;max-width:100%}
 input[type=checkbox]{width:auto}textarea{width:100%}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-header{flex-wrap:wrap}header a.cur{border-bottom:2px solid var(--accbg)}
+header{flex-wrap:wrap}
+header .workspace-nav{display:flex;flex-wrap:wrap;gap:0.35rem 0.85rem;align-items:center;min-width:0}
+header .workspace-nav a{white-space:nowrap;padding:0.25rem 0}
+@media(max-width:700px){header{position:static;padding:0.8rem;gap:0.55rem}header .workspace-nav{width:100%;flex-wrap:nowrap;overflow:auto;padding-bottom:0.25rem}header input{min-width:0;width:100%;max-width:none}}
+:root{--bg:#f5f7fa;--card:#fff;--ink:#172031;--mute:#526177;--acc:#176844}
+header a.cur{border-bottom:2px solid var(--accbg)}
+header .cloud{margin-inline-start:auto}
+header a.cur{border-bottom:2px solid var(--accbg)}
 details{margin:10px 0}summary{cursor:pointer;color:var(--acc);padding:4px 0}
 .badge{background:var(--bad);color:#fff;border-radius:99px;padding:0 7px;font-size:12px;margin-inline-start:4px}
 .office{width:100%;height:auto;background:var(--card);border:1px solid var(--line);border-radius:12px}
@@ -44,7 +51,7 @@ h2{font-size:17px;margin:22px 0 10px}h3{font-size:15px;margin:0 0 6px}
 </style>
 </head>
 <body>
-<header><a class="logo" href="#/">DRVO Workspace</a><a href="#/execution">مركز التنفيذ</a><a href="#/projects">المشاريع</a><a href="#/tasks">التاسكات</a><a href="#/team">الفريق</a><a href="#/office">المكتب</a><a href="#/inbox">الرسائل<span id="inb"></span></a><a href="#/meetings">الاجتماعات</a><a href="#/memory">الذاكرة</a><a href="#/conversations">المحادثات</a><a href="#/knowledge">المعرفة</a><a href="#/notifications">الانتباه</a><a href="#/system">النظام</a><a href="#/import">استيراد</a><input id="q" placeholder="ابحث في ذاكرة كل المشاريع والـ Agents..." autocomplete="off"><span class="mute" id="st"></span><button id="theme" aria-label="theme" title="داكن / فاتح">◐</button></header>
+<header><a class="logo" href="#/">DRVO Workspace</a><a class="cloud" href="https://agents.drvotech.com/" rel="noreferrer">لوحة التشغيل</a><nav class="workspace-nav" aria-label="أقسام Workspace"><a href="#/execution">مركز التنفيذ</a><a href="#/projects">المشاريع</a><a href="#/tasks">التاسكات</a><a href="#/team">الفريق</a><a href="#/office">المكتب</a><a href="#/inbox">الرسائل<span id="inb"></span></a><a href="#/meetings">الاجتماعات</a><a href="#/memory">الذاكرة</a><a href="#/conversations">المحادثات</a><a href="#/knowledge">المعرفة</a><a href="#/notifications">الانتباه</a><a href="#/system">النظام</a><a href="#/import">استيراد</a></nav><input id="q" placeholder="ابحث في ذاكرة كل المشاريع والـ Agents..." autocomplete="off"><span class="mute" id="st"></span><button id="theme" aria-label="theme" title="داكن / فاتح">◐</button></header>
 <main id="app"></main>
 <script>
 (function(){
@@ -556,7 +563,15 @@ function systemView(){
   clear();app.appendChild(h('h2',{text:'النظام'}));
   provInfo().then(function(s){
     var rows=h('div',{class:'panel'});rows.appendChild(h('div',{class:'row',text:'إصدار الـ Backend: '+s.backendVersion+' · إصدار المخطط: '+s.schemaVersion}));
-    rows.appendChild(h('div',{class:'row',text:'الإضافة المطلوبة: 0.3.3 (يجب اقترانها مرة واحدة)'}));app.appendChild(rows);
+    app.appendChild(rows);
+    var versionBox=h('input',{type:'text',dir:'ltr',maxlength:'17',placeholder:'0.3.7',autocomplete:'off','aria-label':'إصدار GitHub المعتمد'});
+    var receiveButton=h('button',{text:'استقبال تحديث الإضافة'}), receiveMessage=msgBox();
+    receiveButton.addEventListener('click',function(){
+      run(receiveButton,receiveMessage,function(){return post('/manage/release/receive',{version:versionBox.value.trim()});},function(){
+        receiveMessage.textContent='تم التحقق من الإصدار وتجهيزه. الإضافة الحالية تعمل كما هي.';
+      });
+    });
+    app.appendChild(sect('تحديث الإضافة',h('div',{},h('p',{class:'mute',text:'أدخل رقم الإصدار المعتمد على GitHub. الاستقبال يجهّز الحزمة بعد التحقق من التوقيع.'}),versionBox,' ',receiveButton,' ',receiveMessage)));
     var pb=h('button',{text:'اقتران الإضافة (نافذة 120 ثانية)'}),pm=msgBox();pb.addEventListener('click',function(){run(pb,pm,function(){return post('/manage/pair/open',{});},function(){pm.textContent='النافذة مفتوحة: افتح الـ side panel في الإضافة خلال دقيقتين';});});
     app.appendChild(sect('اقتران الإضافة بالـ Backend',h('div',{},h('div',{class:'mute',text:'الـ Backend يرفض أي طلب بدون توكن. الإضافة تستلم توكنها مرة واحدة عند فتح هذه النافذة فقط.'}),pb,' ',pm)));
     var p=s.provider,nm=inp(p?p.name:'','text','اسم'),url=inp(p?p.baseUrl:'http://127.0.0.1:11434/v1','text','عنوان OpenAI-compatible (مثال محلي: http://127.0.0.1:11434/v1)'),md=inp(p?p.model:'','text','اسم النموذج'),ke=inp(p?p.keyEnv:'','text','اسم متغير البيئة للمفتاح (اختياري، ليس المفتاح نفسه)'),sb=h('button',{text:'حفظ وتفعيل'}),db=h('button',{text:'إيقاف الذكاء'}),sm=msgBox();

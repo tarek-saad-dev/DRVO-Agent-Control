@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { isHeartbeat } from './protocol.mjs';
+import { renderWorkspace } from './workspace.mjs';
 
 const digest = (text) => createHash('sha256').update(text).digest();
 const validToken = (value) => typeof value === 'string' && /^[!-~]{48,256}$/.test(value);
@@ -11,23 +12,37 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, now = Dat
       !validToken(viewToken) || deviceToken === viewToken) throw new Error('Configure a device id and distinct device and read credentials.');
   const device = digest('Bearer ' + deviceToken);
   const reader = digest('Bearer ' + viewToken);
+  const browserReader = digest('Basic ' + Buffer.from('workspace:' + viewToken).toString('base64'));
   let last = null;
+  const state = () => {
+    const online = last !== null && now() - last.at <= 90_000;
+    return { deviceId, online, lastSeen: last?.at ?? null, health: online ? last.health : null };
+  };
 
   return createServer({ requestTimeout: 5000, headersTimeout: 5000, maxHeaderSize: 4096 }, async (req, res) => {
     const send = (status, payload) => {
       res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify(payload));
     };
+    if (req.method === 'GET' && req.url === '/') {
+      if (!timingSafeEqual(digest(req.headers.authorization ?? ''), browserReader)) {
+        res.setHeader('WWW-Authenticate', 'Basic realm="DRVO Workspace", charset="UTF-8"');
+        return send(401, { error: 'unauthorized' });
+      }
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
+      });
+      return res.end(renderWorkspace(state()));
+    }
     const deviceRead = req.method === 'GET' && req.url === '/v1/device';
     const heartbeat = req.method === 'POST' && req.url === '/v1/heartbeat';
     if (!deviceRead && !heartbeat) return send(404, { error: 'not-found' });
     if (!timingSafeEqual(digest(req.headers.authorization ?? ''), deviceRead ? reader : device)) {
       return send(401, { error: 'unauthorized' });
     }
-    if (deviceRead) {
-      const online = last !== null && now() - last.at <= 90_000;
-      return send(200, { deviceId, online, lastSeen: last?.at ?? null, health: online ? last.health : null });
-    }
+    if (deviceRead) return send(200, state());
     if (req.headers['content-type'] !== 'application/json') return send(415, { error: 'json-required' });
     try {
       const chunks = [];
