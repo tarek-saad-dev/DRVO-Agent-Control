@@ -35,13 +35,25 @@ export function verifyDraft(draft, tag, commit, expected) {
   }
 }
 
+async function requireProtectedMain(request, main) {
+  assert(main.protected === true, 'Automatic signing requires protected main.');
+  const protection = await api(request, '/branches/main/protection');
+  assert(protection.enforce_admins?.enabled === true &&
+    protection.required_pull_request_reviews?.required_approving_review_count >= 1 &&
+    protection.required_pull_request_reviews?.dismiss_stale_reviews === true &&
+    protection.required_status_checks?.strict === true &&
+    protection.allow_force_pushes?.enabled === false &&
+    protection.allow_deletions?.enabled === false,
+    'Automatic signing requires enforced reviewed main and strict status checks.');
+}
+
 async function inspect(request, approvedCommit) {
   const main = await api(request, '/branches/main');
   const head = main.commit?.sha;
   assert(COMMIT.test(head ?? ''), 'Cannot resolve main.');
   // Automatic release selection requires protected main. An exact, independently approved
   // commit is an explicit alternative for repositories without enforceable protection.
-  if (!approvedCommit) assert(main.protected === true, 'Automatic signing requires protected main.');
+  if (!approvedCommit) await requireProtectedMain(request, main);
   const runs = (await api(request, '/actions/workflows/' + BUILD + '/runs?branch=main&event=push&per_page=50')).workflow_runs;
   assert(Array.isArray(runs), 'Cannot resolve build runs.');
   const commit = approvedCommit || runs[0]?.head_sha;
@@ -124,7 +136,7 @@ export async function publishUnified({ approvedCommit, keyFile, request = github
     const draft = await api(request, '/releases?per_page=100','--paginate','--jq',query);
     verifyDraft(draft, candidate.tag, candidate.commit, expected);
     const head = await api(request, '/branches/main');
-    assert(approvedCommit || head.protected === true, 'Main protection changed; draft left unpublished.');
+    if (!approvedCommit) await requireProtectedMain(request, head);
     const current = decode(await api(request, '/contents/manifest.json?ref=' + head.commit.sha));
     assert(current.version === candidate.version, 'New version appeared; draft left unpublished.');
     if (head.commit.sha !== candidate.commit) {
