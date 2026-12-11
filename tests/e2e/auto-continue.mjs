@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startMockServer } from '../mock/server.mjs';
+import { Deployer } from '../../tools/deploy.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const packaged = process.env.DRVO_PACKAGED_AUTO_CONTINUE === '1';
@@ -44,6 +45,7 @@ async function launch() {
   await panel.setViewportSize({ width: 420, height: 1400 });
   await panel.goto(`chrome-extension://${extId}/src/ui/sidepanel.html`);
   await panel.waitForSelector('[data-testid=version]');
+  if (packaged) assert(await panel.evaluate(() => chrome.runtime.getManifest().version) === version, 'expected packaged version is running');
 }
 
 const msg = (type, payload = {}) => panel.evaluate(([type, payload]) => chrome.runtime.sendMessage({ type, ...payload }), [type, payload]);
@@ -118,6 +120,7 @@ async function t(name, fn) {
 async function main() {
   await rm(evidenceDir, { recursive: true, force: true });
   await mkdir(evidenceDir, { recursive: true });
+  if (packaged) new Deployer(root).verifyRelease(version);
   const server = packaged ? null : await startMockServer(PORT);
   userDataDir = await mkdtemp(path.join(tmpdir(), 'drvo-ac-'));
   await launch();
@@ -307,6 +310,8 @@ async function main() {
     await configure('DRVO Project Test Agent', { max: 5 });
     assert(!/Auto Prepare/.test(await card('DRVO Project Test Agent').locator('[data-testid=ac-mode]').textContent()), 'Auto Continue, not Auto Prepare');
     await msg('setSettings', { patch: { liveEnabled: true } });
+    const refused = await msg('send', { agentId: seeded.id, command: PROMPT });
+    assert(refused?.data?.code === 'live-not-confirmed', 'manual sends still require confirmation');
     await card('DRVO Project Test Agent').locator('[data-testid=ac-start]').click();
     await live.bringToFront();
     const end = await waitRun(seeded.id, (r) => r?.phase === 'awaiting-approval' ||
@@ -343,7 +348,8 @@ async function main() {
     await card('Background ChatGPT').locator('[data-testid=ac-start]').click();
     const run = await waitRun(agent.id, (x) => x?.status === 'stopped', 40000);
     const state = await mockState(page);
-    assert(run.stopReason === 'uncertain-submission', JSON.stringify(run));
+    assert(['uncertain-submission', 'review-required'].includes(run.stopReason), JSON.stringify(run));
+    assert(!!(await storage()).agents.find((entry) => entry.id === agent.id)?.review, 'unknown outcome requires review');
     assert(state.swallowed === 1 && state.submitted.length === 0, 'one attempted send and no retry');
     await msg('setSettings', { patch: { liveEnabled: false } });
     await page.close();
@@ -376,6 +382,7 @@ async function main() {
 
   await panel.screenshot({ path: path.join(evidenceDir, 'panel.png'), fullPage: true });
   await context.close();
+  if (packaged) new Deployer(root).verifyRelease(version);
   server?.close();
   await rm(userDataDir, { recursive: true, force: true });
   const summary = { ranAt: new Date().toISOString(), passed: results.filter((r) => r.pass).length, failed: results.filter((r) => !r.pass).length, results };
