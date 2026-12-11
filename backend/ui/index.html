@@ -514,7 +514,7 @@ function officeView(){
   function schedule(){clearTimeout(timer);if(document.body.contains(holder))timer=setTimeout(tick,15000);}
   function tick(){
     if(!document.body.contains(holder))return;
-    if(document.hidden||holder.contains(document.activeElement)||document.querySelector('.ovl')){schedule();return;}
+    if(document.hidden||results.contains(document.activeElement)||document.activeElement===project||document.querySelector('.ovl')){schedule();return;}
     draw();
   }
   function draw(){
