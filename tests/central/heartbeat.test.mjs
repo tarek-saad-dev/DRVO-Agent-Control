@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createControlPlane } from '../../central/server.mjs';
-import { sendHeartbeat, componentInventory } from '../../backend/bridge/heartbeat.mjs';
+import { sendHeartbeat, componentInventory, componentInventoryFromCache } from '../../backend/bridge/heartbeat.mjs';
 import { createDevelopmentStatus } from '../../central/development-status.mjs';
 
 test('health-only Windows heartbeat is authenticated, scoped and expires', async (t) => {
@@ -241,4 +245,15 @@ test('authenticated development renders live metadata, never the read token', as
   assert.equal(count, 3);
   await fetch(base + '/?section=updates', { headers: auth });
   assert.equal(count, 3);
+});
+
+test('managed bridge can report its running version even with an older bootstrap launcher', async (t) => {
+  const cache = await mkdtemp(path.join(tmpdir(), 'drvo-inventory-'));
+  t.after(() => rm(cache, { recursive: true, force: true }));
+  const active = { sha256: 'f'.repeat(64), version: '0.3.9', tag: 'v0.3.9' };
+  await writeFile(path.join(cache, 'current.json'), JSON.stringify({ current: { 'windows-bridge': active } }));
+  const module = pathToFileURL(path.join(cache, 'packages', 'windows-bridge', active.sha256, 'backend', 'bridge', 'heartbeat.mjs')).href;
+  assert.equal(componentInventoryFromCache(cache, null, module)['windows-bridge'].version, '0.3.9');
+  assert.equal(componentInventoryFromCache(cache, null, 'file:///old-bootstrap.mjs')['windows-bridge'], null);
+  assert.equal(componentInventoryFromCache(undefined, null), null);
 });
