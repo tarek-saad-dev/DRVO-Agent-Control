@@ -415,13 +415,13 @@ function disableInlineActions() {
 function updateDraftPresent() {
   return !!$('cmd').value.trim();
 }
-async function renderInlineUpdate() {
+async function renderInlineUpdate(force = false) {
   if (!updateDialog.open || inlineBusy || inlineRefresh) return;
   inlineRefresh = true;
   disableInlineActions();
   try {
     const local = await call('inlineUpdateStatus');
-    const notice = local.hold && !local.deployment ? null : await getUpdateNotice();
+    const notice = local.hold && !local.deployment ? null : await getUpdateNotice({refresh: force === true && !local.hold});
     if (!updateDialog.open) return;
     const running = chrome.runtime.getManifest().version;
     $('inline-update-running').textContent = 'v'+running;
@@ -459,7 +459,7 @@ async function renderInlineUpdate() {
 function openInlineUpdate(event) {
   event?.preventDefault();
   if (!updateDialog.open) updateDialog.showModal();
-  renderInlineUpdate();
+  renderInlineUpdate(true);
 }
 async function performInlineUpdate(command) {
   if (inlineBusy || updateDraftPresent()) return;
@@ -475,12 +475,12 @@ $('approved-update-button').addEventListener('click', openInlineUpdate);
 $('inline-update-nav').addEventListener('click', openInlineUpdate);
 $('inline-update-close').addEventListener('click', () => updateDialog.close());
 updateDialog.addEventListener('close', () => clearTimeout(inlineTimer));
-$('inline-update-refresh').addEventListener('click', renderInlineUpdate);
+$('inline-update-refresh').addEventListener('click', () => renderInlineUpdate(true));
 $('inline-update-install').addEventListener('click', () => performInlineUpdate('install'));
 $('inline-update-rollback').addEventListener('click', () => performInlineUpdate('rollback'));
 $('inline-update-reload').addEventListener('click', () => performInlineUpdate('reload'));
 document.addEventListener('visibilitychange', refreshApprovedUpdateNotice);
-setInterval(refreshApprovedUpdateNotice, 5 * 60_000);
+setInterval(refreshApprovedUpdateNotice, 60_000);
 refreshApprovedUpdateNotice();
 
 async function renderDeploy() {

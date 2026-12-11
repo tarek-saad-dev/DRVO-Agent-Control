@@ -16,11 +16,11 @@ export function updateNoticeLabel(notice,running) {
     return {label:'Update v'+e.available,available:true,title:'A signed update is available. Open local Update Center.'};
   return {label:'Updates',available:false,title:'Open local Update Center.'};
 }
-export async function getUpdateNotice({ storage = chrome.storage.local, request = fetch } = {}) {
+export async function getUpdateNotice({ storage = chrome.storage.local, request = fetch, refresh = false } = {}) {
   try {
     const { backendToken } = await storage.get('backendToken');
     if(typeof backendToken!=='string'||backendToken.length<32)return null;
-    const res=await request('http://127.0.0.1:47321/updates/extension',{
+    const res=await request('http://127.0.0.1:47321/updates/extension'+(refresh===true?'?refresh=1':''),{
       method:'GET',headers:{'X-DRVO-Token':backendToken},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30_000)
     });
     if(!res.ok)return null;

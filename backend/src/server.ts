@@ -177,7 +177,7 @@ export async function start() {
       }
       // The notice route remains read-only.
       if (role === 'ext' && req.method === 'GET' && url.pathname === '/updates/extension') {
-        return send(200, await updates.extensionNotice(), { 'Cache-Control': 'no-store' });
+        return send(200, await updates.extensionNotice(url.searchParams.get('refresh') === '1'), { 'Cache-Control': 'no-store' });
       }
       if (role === 'ui' && req.method === 'GET' && url.pathname === '/updates') {
         return send(200, await updates.check(url.searchParams.get('refresh') === '1'));

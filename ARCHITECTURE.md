@@ -279,3 +279,6 @@ Permissions are `sidePanel`, `storage` and `scripting`; `tabs` was removed. Chro
 - `BrowserAdapter` → Native Messaging desktop controller or other browsers.
 - `TARGETS` in policy.js → additional conversation hosts.
 - The engine's `submit()` is the single entry point a future orchestrator would call, subject to the same guard.
+
+## Fast signed-release discovery (v0.4.6 candidate)
+The existing visible Agents header checks every 60 seconds and on visibility change (hidden windows skip checks). The local paired GET can request refresh explicitly from the in-window dialog; backend requests are coalesced, cache age is 45 seconds normally and 10 seconds for explicit refresh, and failed calls are throttled. The existing background Bridge/Workspace automatic installation interval remains 15 minutes. Discovery is not signing, publication or automatic installation; maintenance holds, signed catalog verification, schema compatibility and rollback remain unchanged. A newly published update is normally visible on the next successful check, not guaranteed real-time push. No new permissions or dependencies.

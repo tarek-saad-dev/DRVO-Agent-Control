@@ -35,7 +35,7 @@ try{
   const send=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Access-Control-Allow-Origin':'chrome-extension://eonbilgoipcmbfneflamndjcbifckpmc','Access-Control-Allow-Headers':'Content-Type,X-DRVO-Token','Access-Control-Allow-Methods':'GET,POST,OPTIONS','Access-Control-Allow-Private-Network':'true'});res.end(JSON.stringify(value));};
   if(req.method==='OPTIONS')return send(204,{});
   if(!paired||req.headers['x-drvo-token']!==token)return send(403,{error:'fixture-unpaired'});
-  if(req.url==='/updates/extension')return send(200,{latest:'v'+nextVersion,extension:{installed:staged?nextVersion:version,available:nextVersion,update:!staged,rollback:staged}});
+  if(req.url==='/updates/extension'||req.url==='/updates/extension?refresh=1')return send(200,{latest:'v'+nextVersion,extension:{installed:staged?nextVersion:version,available:nextVersion,update:!staged,rollback:staged}});
   if(req.url==='/updates/extension/job'&&req.method==='GET')return send(200,job);
   if(req.url==='/updates/extension/job'&&req.method==='POST'){
    let body='';for await(const part of req)body+=part;
