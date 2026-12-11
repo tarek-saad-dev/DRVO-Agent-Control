@@ -20,3 +20,21 @@ export function isHeartbeat(value) {
       value.database === 'ready' && typeof value.backend === 'string' && version.test(value.backend) &&
       Number.isSafeInteger(value.schema) && value.schema >= 0 && value.schema <= 65535);
 }
+
+export const COMPONENT_REPORT_IDS = ['extension', 'windows-backend', 'windows-bridge', 'workspace'];
+const releaseTag = /^v\d{1,5}\.\d{1,5}\.\d{1,5}$/;
+const componentStates = {
+  extension: ['staged'],
+  'windows-backend': ['running', 'restart-required'],
+  'windows-bridge': ['running'],
+  workspace: ['selected'],
+};
+export function isComponentReport(value) {
+  return exact(value, COMPONENT_REPORT_IDS) && COMPONENT_REPORT_IDS.every((id) => {
+    const item = value[id];
+    return item === null || (exact(item, ['version', 'release', 'state']) &&
+      typeof item.version === 'string' && version.test(item.version) &&
+      (item.release === null || typeof item.release === 'string' && releaseTag.test(item.release)) &&
+      componentStates[id].includes(item.state));
+  });
+}

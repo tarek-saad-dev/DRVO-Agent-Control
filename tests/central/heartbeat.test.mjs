@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createControlPlane } from '../../central/server.mjs';
-import { sendHeartbeat } from '../../backend/bridge/heartbeat.mjs';
+import { sendHeartbeat, componentInventory } from '../../backend/bridge/heartbeat.mjs';
+import { createDevelopmentStatus } from '../../central/development-status.mjs';
 
 test('health-only Windows heartbeat is authenticated, scoped and expires', async (t) => {
   let now = 1000;
@@ -128,4 +129,116 @@ test('development and update pages remain authenticated and honest while Windows
   const fallback = await fetch(base + '/?section=unknown', { headers: auth }).then((r) => r.text());
   assert.ok(fallback.includes('نظرة عامة'));
   assert.ok(!fallback.includes('unknown'));
+});
+
+test('GitHub metadata is read-only, cached, bounded and fails closed without leaking credentials', async () => {
+  let now = 1000, calls = 0, fail = false;
+  const secret = 'private-read-fixture';
+  const main = 'a'.repeat(40);
+  const service = createDevelopmentStatus({ token: secret, now: () => now, fetchImpl: async (url, init) => {
+    calls++;
+    assert.ok(url.startsWith('https://api.github.com/repos/tarek-saad-dev/DRVO-Agent-Control/'));
+    assert.equal(init.method, 'GET');
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.headers.authorization, 'Bearer ' + secret);
+    if (fail) return new Response('denied', { status: 403 });
+    if (url.endsWith('/git/ref/heads/main')) return Response.json({ object: { sha: main }, secret });
+    if (url.includes('/actions/')) return Response.json({ workflow_runs: [{ id: 123, head_sha: main, status: 'completed', conclusion: 'success', html_url: 'https://untrusted.invalid/' }] });
+    return Response.json({ tag_name: 'v0.3.8', draft: false, prerelease: false, assets: [{ name: 'drvo-update.signed.json' }], body: secret });
+  } });
+  const [one, two] = await Promise.all([service(), service()]);
+  assert.deepEqual(one, two);
+  assert.equal(calls, 3);
+  assert.equal(one.status, 'fresh');
+  assert.equal(one.release.tag, 'v0.3.8');
+  assert.equal(one.build.id, 123);
+  assert.doesNotMatch(JSON.stringify(one), /private-read-fixture|untrusted.invalid/);
+  await service();
+  assert.equal(calls, 3);
+  now += 300_001;
+  fail = true;
+  assert.equal((await service()).status, 'stale');
+  assert.equal(calls, 6);
+  await service();
+  assert.equal(calls, 6);
+  assert.deepEqual(await createDevelopmentStatus()(), { status: 'unconfigured' });
+  const oversized = createDevelopmentStatus({ token: secret, fetchImpl: async () => new Response('x'.repeat(131073)) });
+  assert.deepEqual(await oversized(), { status: 'unavailable' });
+});
+
+test('component report is negotiated, scoped, expiring and does not interrupt older control planes', async (t) => {
+  let now = 1000;
+  const deviceToken = 'd'.repeat(64), viewToken = 'v'.repeat(64);
+  const sha = 'a'.repeat(40);
+  const selected = { tag: 'v0.3.8', version: '0.3.8', commit: sha, credential: 'PRIVATE' };
+  const current = { extension: selected, 'windows-backend': { ...selected, version: '0.3.3' }, 'windows-bridge': selected, workspace: selected };
+  const localHealth = { ok: true, version: '0.3.3', schemaVersion: 6, runtimeCommit: sha };
+  const report = componentInventory(current, selected, localHealth);
+  assert.equal(report.extension.state, 'staged');
+  assert.equal(report['windows-backend'].state, 'running');
+  assert.equal(componentInventory(current, selected, { ...localHealth, runtimeCommit: null })['windows-backend'].state, 'restart-required');
+  assert.doesNotMatch(JSON.stringify(report), /PRIVATE|aaaaaaaaaa/);
+  const server = createControlPlane({ deviceId: 'windows', deviceToken, viewToken, vpsCommit: sha, now: () => now });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const post = (payload, token = deviceToken) => fetch(base + '/v1/heartbeat', {
+    method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  assert.equal((await post({ componentReport: report })).status, 400);
+  const calls = [];
+  const beat = (old = false) => sendHeartbeat({
+    controlUrl: 'https://central.example', token: deviceToken, overviewToken: 'local-only', shareCatalog: true,
+    reportComponents: (health) => componentInventory(current, selected, health),
+    fetchImpl: async (url, init) => {
+      if (url.endsWith('/health')) return Response.json(localHealth);
+      if (url.endsWith('/overview')) return Response.json({ counts: { projects: 1, agents: 1, tasks: 1 } });
+      const payload = JSON.parse(init.body);
+      calls.push(payload);
+      if (old) return Response.json({ accepted: true });
+      return post(payload);
+    },
+  });
+  await beat(true);
+  assert.equal(calls.length, 1);
+  await beat();
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[2], { componentReport: report });
+  await beat();
+  assert.equal(calls.length, 4);
+  assert.equal((await post({ componentReport: report }, viewToken)).status, 401);
+  assert.equal((await post({ componentReport: report })).status, 400);
+  const page = () => fetch(base + '/?section=updates', { headers: {
+    authorization: 'Basic ' + Buffer.from('workspace:' + viewToken).toString('base64'),
+  } }).then((r) => r.text());
+  assert.match(await page(), /v0\.3\.8/);
+  assert.match(await page(), /aaaaaaa/);
+  now += 90_001;
+  assert.doesNotMatch(await page(), /v0\.3\.8/);
+  assert.equal((await post({ componentReport: report })).status, 400);
+});
+
+test('authenticated development renders live metadata, never the read token', async (t) => {
+  const secret = 'repo-read-secret';
+  let count = 0;
+  const server = createControlPlane({ deviceId: 'windows', deviceToken: 'd'.repeat(64), viewToken: 'v'.repeat(64),
+    githubReadToken: secret, githubFetch: async (url) => {
+      count++;
+      if (url.includes('/git/ref/')) return Response.json({ object: { sha: 'b'.repeat(40) } });
+      if (url.includes('/actions/')) return Response.json({ workflow_runs: [] });
+      return Response.json({ tag_name: 'v0.3.8', draft: false, prerelease: false, assets: [] });
+    } });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  assert.equal((await fetch(base + '/?section=development')).status, 401);
+  assert.equal(count, 0);
+  const auth = { authorization: 'Basic ' + Buffer.from('workspace:' + 'v'.repeat(64)).toString('base64') };
+  const html = await fetch(base + '/?section=development', { headers: auth }).then((r) => r.text());
+  assert.match(html, /bbbbbbb/);
+  assert.match(html, /v0\.3\.8/);
+  assert.doesNotMatch(html, /repo-read-secret/);
+  assert.equal(count, 3);
+  await fetch(base + '/?section=updates', { headers: auth });
+  assert.equal(count, 3);
 });

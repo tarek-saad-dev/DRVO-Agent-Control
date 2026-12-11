@@ -4,9 +4,9 @@ import { writeFile, rename } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { catalogPage, catalogPath, isCatalogRequest } from '../../central/catalog.mjs';
 import { isTaskAction } from '../../central/task-actions.mjs';
-import { isHeartbeat, isOverview } from '../../central/protocol.mjs';
+import { isHeartbeat, isOverview, isComponentReport } from '../../central/protocol.mjs';
 
-export async function sendHeartbeat({ controlUrl, token, localPort = 47321, overviewToken, shareCatalog = false, allowTaskActions = false, fetchImpl = fetch }) {
+export async function sendHeartbeat({ controlUrl, token, localPort = 47321, overviewToken, shareCatalog = false, allowTaskActions = false, reportComponents, fetchImpl = fetch }) {
   const target = new URL(controlUrl);
   if (target.protocol !== 'https:' || target.username || target.password || target.pathname !== '/' ||
       target.search || target.hash || typeof token !== 'string' || token.length < 48) {
@@ -15,12 +15,14 @@ export async function sendHeartbeat({ controlUrl, token, localPort = 47321, over
   if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535) throw new Error('Invalid local API port.');
   let heartbeat = { protocol: 1, backend: null, schema: null, database: 'unavailable' };
   let supportsTaskActions = false;
+  let localHealth = null;
   try {
     const response = await fetchImpl('http://127.0.0.1:' + localPort + '/health', {
       signal: AbortSignal.timeout(3000), redirect: 'error',
     });
     if (response.ok) {
-      const { ok, version: backend, schemaVersion: schema, taskOperations } = await response.json();
+      localHealth = await response.json();
+      const { ok, version: backend, schemaVersion: schema, taskOperations } = localHealth;
       const candidate = { protocol: 1, backend, schema, database: 'ready' };
       if (ok === true && isHeartbeat(candidate)) {
         heartbeat = candidate;
@@ -51,8 +53,16 @@ export async function sendHeartbeat({ controlUrl, token, localPort = 47321, over
   });
   const sent = await deliver(heartbeat);
   if (!sent.ok) throw new Error('Control plane refused heartbeat (' + sent.status + ').');
-  if (!heartbeat.catalogEnabled || heartbeat.database !== 'ready') return;
-  const { catalogRequest, taskAction } = await sent.json();
+  if (!heartbeat.catalogEnabled) return;
+  const { catalogRequest, taskAction, componentReportRequested } = await sent.json();
+  if (componentReportRequested === true && typeof reportComponents === 'function' && !catalogRequest && !taskAction) {
+    try {
+      const componentReport = await reportComponents(localHealth);
+      if (isComponentReport(componentReport)) await deliver({ componentReport });
+    } catch { /* Optional version telemetry cannot disrupt heartbeat or task handling. */ }
+    return;
+  }
+  if (heartbeat.database !== 'ready') return;
   if (heartbeat.taskActionsEnabled && isTaskAction(taskAction) && taskAction.expiresAt > Date.now()) {
     const local = 'http://127.0.0.1:' + localPort;
     const prepare = taskAction.operation === 'prepare-execution';
@@ -92,14 +102,38 @@ export async function sendHeartbeat({ controlUrl, token, localPort = 47321, over
   if (!accepted.ok) throw new Error('Control plane rejected the catalog response (' + accepted.status + ').');
 }
 
+// Selections are not proof of execution. Chrome is staged, Workspace is selected,
+ // and Backend is running only when the live health identifies the selected commit.
+export function componentInventory(current, activeBridge, health) {
+  const item = (record, state) => {
+    if (!record || typeof record.version !== 'string' || !/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(record.version)) return null;
+    const release = typeof record.tag === 'string' && /^v\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(record.tag) ? record.tag : null;
+    return { version: record.version, release, state };
+  };
+  const backend = current?.['windows-backend'];
+  return {
+    extension: item(current?.extension, 'staged'),
+    'windows-backend': backend ? item(backend, health?.ok === true &&
+      typeof backend.commit === 'string' && /^[a-f0-9]{40}$/.test(backend.commit) &&
+      health.runtimeCommit === backend.commit && health.version === backend.version ? 'running' : 'restart-required')
+      : health?.ok === true ? item({ version: health.version }, 'running') : null,
+    'windows-bridge': item(activeBridge, 'running'),
+    workspace: item(current?.workspace, 'selected'),
+  };
+}
+
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const overviewToken = process.env.DRVO_OVERVIEW_TOKEN_FILE
     ? JSON.parse(readFileSync(process.env.DRVO_OVERVIEW_TOKEN_FILE, 'utf8').replace(/^\uFEFF/, '')).ui : undefined;
   const data = process.env.DRVO_DATA_DIR || (process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'DRVO'));
   const cache = process.env.DRVO_UPDATE_CACHE || (data && path.join(data, 'updates'));
   let active;
+  let current;
   if (cache) {
-    try { active = JSON.parse(readFileSync(path.join(cache, 'current.json'), 'utf8')).current?.['windows-bridge']; }
+    try {
+      current = JSON.parse(readFileSync(path.join(cache, 'current.json'), 'utf8')).current;
+      active = current?.['windows-bridge'];
+    }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
   let runner = sendHeartbeat;
@@ -115,6 +149,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     shareCatalog: process.env.DRVO_REMOTE_CATALOG === '1',
     allowTaskActions: process.env.DRVO_REMOTE_TASK_ACTIONS === '1',
     localPort: Number(process.env.DRVO_LOCAL_PORT ?? 47321),
+    reportComponents: (health) => componentInventory(current, active, health),
   }).then(async () => {
     if (active) {
       const tmp = path.join(cache, 'bridge-health.tmp');
