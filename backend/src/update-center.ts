@@ -118,7 +118,7 @@ export function extensionUpdateJobs(execute: (command: 'install' | 'rollback') =
         !['install','rollback'].includes(body.command) || body.chromeIdle !== true) {
       throw Object.assign(new Error('invalid-extension-update'), { status: 400 });
     }
-    if (job?.id === body.id) {
+    if (job && job.id === body.id) {
       if (job.command !== body.command) throw Object.assign(new Error('update-job-mismatch'), { status: 409 });
       return status();
     }
