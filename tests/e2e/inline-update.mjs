@@ -79,17 +79,22 @@ try{
  assert.equal(await page.locator('#inline-update-install').isDisabled(),true);
  // Explicit restart in the disposable profile. No live Chrome profile is touched.
  await page.locator('#inline-update-reload').click().catch(()=>{});
- let verified=false;
- for(let i=0;i<20;i++){
+ let verified=false,last=null;
+ // Reload may close the old UI and leave the new service worker asleep. Reopen it
+ // exactly as an operator would; do not call chrome.runtime.reload again.
+ const reopened=await context.newPage();
+ for(let i=0;i<30;i++){
   try{
-   for(const sw of context.serviceWorkers()){
-    const v=await sw.evaluate(async()=>({version:chrome.runtime.getManifest().version,stored:(await chrome.storage.local.get('fixturePreservation')).fixturePreservation,health:(await chrome.storage.local.get('deployHealth')).deployHealth})).catch(()=>null);
-    if(v?.version===nextVersion&&v.stored==='keep'&&v.health?.ok===true){verified=true;break;}
+   await reopened.goto('chrome-extension://'+id+'/src/ui/sidepanel.html?view=workspace',{timeout:2000});
+   last=await reopened.evaluate(async()=>({version:chrome.runtime.getManifest().version,stored:(await chrome.storage.local.get('fixturePreservation')).fixturePreservation,health:(await chrome.storage.local.get('deployHealth')).deployHealth}));
+   if(last?.version===nextVersion&&last.stored==='keep'){
+    await reopened.waitForFunction(async()=> (await chrome.storage.local.get('deployHealth')).deployHealth?.ok===true,{},{timeout:5000}).catch(()=>{});
+    last=await reopened.evaluate(async()=>({version:chrome.runtime.getManifest().version,stored:(await chrome.storage.local.get('fixturePreservation')).fixturePreservation,health:(await chrome.storage.local.get('deployHealth')).deployHealth}));
+    if(last.health?.ok===true){verified=true;break;}
    }
-  }catch{}
-  if(verified)break;
+  }catch(e){last={error:String(e.message).slice(0,250)};}
   await new Promise(r=>setTimeout(r,500));
  }
- assert.equal(verified,true,'reloaded fixture version and persisted storage health');
+ assert.equal(verified,true,'reloaded fixture version and persisted storage health: '+JSON.stringify(last));
  console.log('PASS packaged in-window update: offline refusal, fixed job, maintenance hold, verified restart and storage preservation');
 }finally{await context?.close();if(server)await new Promise(r=>server.close(r));await rm(temp,{recursive:true,force:true});}
