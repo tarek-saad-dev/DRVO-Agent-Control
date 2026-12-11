@@ -52,3 +52,14 @@ jobs:
           $errors = $null
           [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'tools/Enroll-ReleasePublisher.ps1'), [ref]$tokens, [ref]$errors)
           if ($errors.Count) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }
+
+      - name: Parse and validate manual release launcher without accessing a key
+        shell: pwsh
+        run: |
+          $script = Join-Path $PWD 'tools/Publish-ApprovedRelease.ps1'
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
+          if ($errors.Count) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }
+          try { & $script -Commit 'invalid' -CheckOnly; throw 'Invalid commit was accepted' }
+          catch { if ($_.Exception.Message -notlike 'An exact lowercase*') { throw } }
