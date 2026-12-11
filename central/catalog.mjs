@@ -1,3 +1,5 @@
+import { isTaskRef } from './task-actions.mjs';
+
 export const CATALOG_VIEWS = Object.freeze({
   projects: { path: '/projects', collection: 'projects', title: 'name', label: 'المشاريع' },
   agents: { path: '/team', collection: 'agents', title: 'name', label: 'الوكلاء' },
@@ -32,7 +34,7 @@ export function catalogPath(request) {
   return spec.paged ? spec.path + '?limit=' + (PAGE_SIZE + 1) + '&offset=' + request.page * PAGE_SIZE : spec.path;
 }
 
-export function catalogPage(data, request) {
+export function catalogPage(data, request, includeTaskRefs = false) {
   const spec = CATALOG_VIEWS[request.view];
   const source = spec.group ? data?.[spec.group] : data;
   const records = source?.[spec.collection];
@@ -43,6 +45,7 @@ export function catalogPage(data, request) {
     return {
       label: [...String(record?.[spec.title] ?? '').replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, ' ')].slice(0, 42).join(''),
       status: typeof status === 'string' && statusPattern.test(status) ? status : 'unknown',
+      ...(includeTaskRefs && request.view === 'tasks' && isTaskRef(record?.taskId) ? { taskId: record.taskId } : {}),
     };
   });
   return { id: request.id, rows, more: request.page < 166 && records.length > offset + PAGE_SIZE };
@@ -51,7 +54,8 @@ export function catalogPage(data, request) {
 function isCatalogReply(value) {
   return exact(value, ['id', 'rows', 'more']) && typeof value.id === 'string' && requestId.test(value.id) &&
     typeof value.more === 'boolean' && Array.isArray(value.rows) && value.rows.length <= PAGE_SIZE &&
-    value.rows.every((row) => exact(row, ['label', 'status']) &&
+    value.rows.every((row) => (exact(row, ['label', 'status']) ||
+      exact(row, ['label', 'status', 'taskId']) && isTaskRef(row.taskId)) &&
       typeof row.label === 'string' && [...row.label].length <= 42 &&
       typeof row.status === 'string' && statusPattern.test(row.status));
 }
@@ -93,6 +97,7 @@ export function createCatalogBroker(now, randomId) {
       const match = [...entries].find(([, entry]) => entry.request.id === value.id && !entry.reply);
       if (!match) return false;
       const [key, entry] = match;
+      if (entry.request.view !== 'tasks' && value.rows.some((row) => row.taskId)) return false;
       entry.reply = value;
       expire(key, entry);
       return true;

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { CATALOG_VIEWS } from './catalog.mjs';
+import { TASK_OPERATIONS, canApplyOperation } from './task-actions.mjs';
 
 const css = readFileSync(new URL('./workspace.css', import.meta.url), 'utf8');
 
@@ -7,7 +8,28 @@ const escape = (text) => text.replace(/[&<>"']/g, (character) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const catalogUrl = (view, page = 0) => '/?view=' + view + '&amp;page=' + page;
 
-function renderCatalog({ selection, available, rows }) {
+const TASK_OUTCOMES = {
+  pending: 'التغيير في انتظار اتصال الجهاز.',
+  dispatched: 'التغيير قيد التحقق على Windows.',
+  applied: 'تم تطبيق الإجراء على Windows. أي إرسال يحتاج تأكيدًا محليًا.',
+  rejected: 'رفض الـBackend المحلي التغيير. حدّث المهمة وراجع حالتها.',
+  expired: 'انتهت مهلة الطلب قبل استلامه على Windows.',
+  unknown: 'نتيجة التغيير غير مؤكدة. تحقّق من الحالة الحالية قبل أي إجراء آخر.',
+};
+
+function renderTaskForm({ choice, status }) {
+  if (!choice) return '';
+  const options = Object.entries(TASK_OPERATIONS)
+    .filter(([operation]) => canApplyOperation(operation, status))
+    .map(([value, label]) => '<option value="' + value + '">' + label + '</option>').join('');
+  if (!options) return '';
+  return '<form method="post" action="/" class="task-action">' +
+    '<input type="hidden" name="choice" value="' + choice + '">' +
+    '<select aria-label="إجراء المهمة" name="operation" required><option value="">اختر إجراءً</option>' +
+    options + '</select><button type="submit" class="button">تطبيق</button></form>';
+}
+
+function renderCatalog({ selection, available, rows, taskOutcome, actionId }) {
   if (!selection) return '';
   const { view, page } = selection;
   const heading = CATALOG_VIEWS[view].label;
@@ -15,11 +37,14 @@ function renderCatalog({ selection, available, rows }) {
     : !rows ? '<p role="status">تم طلب الصفحة من الجهاز. حدّث الحالة بعد نبضة الاتصال التالية.</p>'
       : rows.rows.length === 0 ? '<p>لا توجد سجلات في هذه الصفحة.</p>'
         : '<ul class="directory">' + rows.rows.map((item) =>
-          '<li><bdi>' + escape(item.label) + '</bdi><span class="state">' + escape(item.status) + '</span></li>').join('') + '</ul>';
+          '<li><bdi>' + escape(item.label) + '</bdi><span class="state">' + escape(item.status) + '</span>' + renderTaskForm(item) + '</li>').join('') + '</ul>';
   const back = page > 0 ? '<a class="button" href="' + catalogUrl(view, page - 1) + '">السابق</a>' : '';
   const next = rows?.more ? '<a class="button" href="' + catalogUrl(view, page + 1) + '">التالي</a>' : '';
-  return '<section class="panel directory-panel"><h2>' + heading + '</h2>' + contents +
-    '<div class="directory-actions">' + back + '<a class="button" href="' + catalogUrl(view, page) + '">تحديث الصفحة</a>' + next + '</div></section>';
+  const outcome = TASK_OUTCOMES[taskOutcome];
+  return '<section class="panel directory-panel"><h2>' + heading + '</h2>' +
+    (outcome ? '<p role="status">' + outcome + '</p>' : '') + contents +
+    '<div class="directory-actions">' + back + '<a class="button" href="' +
+    (taskOutcome ? '?view=tasks&amp;action=' + encodeURIComponent(actionId) : catalogUrl(view, page)) + '">تحديث الصفحة</a>' + next + '</div></section>';
 }
 
 export function renderWorkspace({ online, lastSeen, health }, catalog = {}) {
@@ -38,7 +63,7 @@ export function renderWorkspace({ online, lastSeen, health }, catalog = {}) {
   const cards = metrics.map(([label, value]) => `<div class="metric"><dt>${label}</dt><dd>${value}</dd></div>`).join('');
   return `<!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DRVO Workspace</title><style>${css}</style></head>
-<body><header class="top"><a href="/" class="brand">DRVO Workspace</a><a class="button" href="/">تحديث الحالة</a></header>
+<body><header class="top"><a href="/" class="brand">DRVO Workspace</a><div class="directory-actions"><a class="button" href="/">تحديث الحالة</a>${catalog.managerAvailable ? '<a class="button" href="/?view=tasks&amp;operator=1">إدارة المهام</a>' : ''}</div></header>
 <main><nav class="sections" aria-label="أقسام Workspace"><a href="/">التشغيل</a>${nav}</nav><div class="intro"><div><h1>لوحة التشغيل</h1><p>Windows · آخر اتصال <bdi>${last}</bdi></p></div>
 <span class="state ${online ? 'online' : 'offline'}">${online ? 'الجهاز متصل' : 'الجهاز غير متصل'}</span></div>
 <dl class="metrics">${cards}</dl>

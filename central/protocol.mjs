@@ -10,6 +10,7 @@ export function isOverview(value) {
 export function isHeartbeat(value) {
   const keys = ['protocol', 'backend', 'schema', 'database'];
   if (value?.catalogEnabled === true) keys.push('catalogEnabled');
+  if (value?.taskActionsEnabled === true && value.catalogEnabled === true) keys.push('taskActionsEnabled');
   if (value?.overview !== undefined) {
     if (value.database !== 'ready' || !isOverview(value.overview)) return false;
     keys.push('overview');

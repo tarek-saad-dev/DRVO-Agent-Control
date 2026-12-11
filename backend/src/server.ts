@@ -92,7 +92,7 @@ export async function start() {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': String(page.length), 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" });
         return res.end(page);
       }
-      if (req.method === 'GET' && url.pathname === '/health') return send(200, { ...(await health(pool)), version: VERSION });
+      if (req.method === 'GET' && url.pathname === '/health') return send(200, { ...(await health(pool)), version: VERSION, taskOperations: 1 });
       if (isWrite && url.pathname === '/pair') {
         if (origin !== ext) return send(403, { error: 'pairing-only-from-extension' });
         if (!pairing.isOpen()) return send(403, { error: 'pairing-closed' });

@@ -4,16 +4,22 @@ import { pathToFileURL } from 'node:url';
 import { isHeartbeat } from './protocol.mjs';
 import { renderWorkspace } from './workspace.mjs';
 import { catalogSelection, createCatalogBroker } from './catalog.mjs';
+import { createTaskActions } from './task-actions.mjs';
 
 const digest = (text) => createHash('sha256').update(text).digest();
 const validToken = (value) => typeof value === 'string' && /^[!-~]{48,256}$/.test(value);
 
-export function createControlPlane({ deviceId, deviceToken, viewToken, now = Date.now }) {
+export function createControlPlane({ deviceId, deviceToken, viewToken, managerToken, now = Date.now }) {
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(deviceId ?? '') || !validToken(deviceToken) ||
       !validToken(viewToken) || deviceToken === viewToken) throw new Error('Configure a device id and distinct device and read credentials.');
+  if (managerToken !== undefined && (!validToken(managerToken) || managerToken === deviceToken || managerToken === viewToken)) {
+    throw new Error('The remote task manager requires a distinct credential.');
+  }
   const device = digest('Bearer ' + deviceToken);
   const reader = digest('Bearer ' + viewToken);
   const browserReader = digest('Basic ' + Buffer.from('workspace:' + viewToken).toString('base64'));
+  const manager = managerToken && digest('Basic ' + Buffer.from('manager:' + managerToken).toString('base64'));
+  const actions = createTaskActions(now, randomUUID);
   const catalog = createCatalogBroker(now, randomUUID);
   let last = null;
   const state = () => {
@@ -29,14 +35,20 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, now = Dat
     let url;
     try { url = new URL(req.url, 'http://127.0.0.1'); }
     catch { return send(400, { error: 'invalid-url' }); }
+    const auth = digest(req.headers.authorization ?? '');
+    const canManage = !!manager && timingSafeEqual(auth, manager);
+    const actionReady = () => state().online && last.health.taskActionsEnabled === true && last.health.database === 'ready';
     if (req.method === 'GET' && url.pathname === '/') {
-      if (!timingSafeEqual(digest(req.headers.authorization ?? ''), browserReader)) {
-        res.setHeader('WWW-Authenticate', 'Basic realm="DRVO Workspace", charset="UTF-8"');
+      const managerLogin = url.searchParams.get('operator') === '1';
+      if (!canManage && (managerLogin || !timingSafeEqual(auth, browserReader))) {
+        res.setHeader('WWW-Authenticate', managerLogin
+          ? 'Basic realm="DRVO Management", charset="UTF-8"'
+          : 'Basic realm="DRVO Workspace", charset="UTF-8"');
         return send(401, { error: 'unauthorized' });
       }
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
-        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action ${canManage ? "'self'" : "'none'"}`,
         'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
       });
       const status = state();
@@ -44,16 +56,29 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, now = Dat
       const available = status.online && last.health.catalogEnabled === true && last.health.database === 'ready';
       if (!available) catalog.clear();
       const rows = selection && available ? catalog.read(selection) : null;
-      return res.end(renderWorkspace(status, { selection, available, rows }));
+      const canAct = canManage && actionReady();
+      const catalogRows = rows && { ...rows, rows: rows.rows.map(({ label, status: rowStatus, taskId }) => ({
+        label, status: rowStatus, choice: canAct ? actions.offer(taskId, rowStatus) : null,
+      })) };
+      return res.end(renderWorkspace(status, {
+        selection, available, rows: catalogRows, managerAvailable: !!manager && !canManage,
+        taskOutcome: canManage ? actions.status(url.searchParams.get('action')) : null,
+        actionId: url.searchParams.get('action'),
+      }));
     }
     const deviceRead = req.method === 'GET' && req.url === '/v1/device';
     const heartbeat = req.method === 'POST' && req.url === '/v1/heartbeat';
-    if (!deviceRead && !heartbeat) return send(404, { error: 'not-found' });
-    if (!timingSafeEqual(digest(req.headers.authorization ?? ''), deviceRead ? reader : device)) {
+    const taskForm = req.method === 'POST' && url.pathname === '/';
+    if (!deviceRead && !heartbeat && !taskForm) return send(404, { error: 'not-found' });
+    if (taskForm ? !canManage : !timingSafeEqual(auth, deviceRead ? reader : device)) {
       return send(401, { error: 'unauthorized' });
     }
     if (deviceRead) return send(200, state());
-    if (req.headers['content-type'] !== 'application/json') return send(415, { error: 'json-required' });
+    if (taskForm && req.headers.origin !== 'https://agents.drvotech.com') {
+      return send(403, { error: 'same-origin-required' });
+    }
+    const contentType = taskForm ? 'application/x-www-form-urlencoded' : 'application/json';
+    if (req.headers['content-type']?.split(';')[0] !== contentType) return send(415, { error: 'invalid-content-type' });
     try {
       const chunks = [];
       let length = 0;
@@ -66,7 +91,22 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, now = Dat
         }
         chunks.push(chunk);
       }
-      const health = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const raw = Buffer.concat(chunks).toString('utf8');
+      if (taskForm) {
+        if (!actionReady()) return send(409, { error: 'task-management-unavailable' });
+        const form = new URLSearchParams(raw);
+        if (form.size !== 2 || !form.has('choice') || !form.has('operation')) return send(400, { error: 'invalid-action' });
+        const id = actions.enqueue(form.get('choice'), form.get('operation'));
+        if (!id) return send(409, { error: 'action-expired-or-in-progress' });
+        res.writeHead(303, { Location: '/?view=tasks&action=' + id, 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+      const health = JSON.parse(raw);
+      if (Object.keys(health ?? {}).length === 1 && Object.hasOwn(health, 'taskActionReply')) {
+        if (!actions.acknowledge(health.taskActionReply)) return send(400, { error: 'invalid-task-action-reply' });
+        catalog.clear();
+        return send(200, { accepted: true });
+      }
       if (Object.keys(health ?? {}).length === 1 && Object.hasOwn(health, 'catalogReply')) {
         if (!state().online || last.health.catalogEnabled !== true || !catalog.reply(health.catalogReply)) {
           return send(400, { error: 'invalid-catalog-reply' });
@@ -74,8 +114,13 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, now = Dat
         return send(200, { accepted: true });
       }
       if (!isHeartbeat(health)) return send(400, { error: 'invalid-heartbeat' });
-      if (!state().online || health.catalogEnabled !== true || health.database !== 'ready') catalog.clear();
+      if (!state().online || health.catalogEnabled !== true || health.database !== 'ready' ||
+          health.taskActionsEnabled !== last?.health.taskActionsEnabled) catalog.clear();
       last = { at: now(), health };
+      const acceptsActions = manager && actionReady();
+      if (!acceptsActions) actions.cancelPending();
+      const action = acceptsActions ? actions.dispatch() : undefined;
+      if (action) return send(200, { accepted: true, taskAction: action });
       const request = health.catalogEnabled && health.database === 'ready' ? catalog.next() : undefined;
       return send(200, { accepted: true, ...(request ? { catalogRequest: request } : {}) });
     } catch {
@@ -89,6 +134,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     deviceId: process.env.DRVO_DEVICE_ID,
     deviceToken: process.env.DRVO_DEVICE_TOKEN,
     viewToken: process.env.DRVO_VIEW_TOKEN,
+    managerToken: process.env.DRVO_MANAGER_TOKEN || undefined,
   });
   server.listen(Number(process.env.DRVO_CENTRAL_PORT ?? 47421), '127.0.0.1');
 }

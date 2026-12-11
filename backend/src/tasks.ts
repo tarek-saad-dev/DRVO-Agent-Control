@@ -131,9 +131,10 @@ export async function setStatus(pool: Pool, b: any) {
   if (!TASK_STATUSES.includes(to)) throw new Bad('invalid-status');
   if (to === 'approved') throw new Bad('use-review-to-approve');
   return inTx(pool, async (tx) => {
-    const r = await q(tx, 'SELECT ProjectId, Status, AssignedAgentId, StartedAt FROM work.Tasks WHERE TaskId = @t AND Origin = N\'ui\'', { t: [T.str(150), b.taskId] });
+    const r = await q(tx, 'SELECT ProjectId, Status, AssignedAgentId, StartedAt FROM work.Tasks WITH (UPDLOCK, ROWLOCK) WHERE TaskId = @t AND Origin = N\'ui\'', { t: [T.str(150), b.taskId] });
     if (!r.length) throw new Bad('task-not-found');
     const from = r[0].Status as string;
+    if (b.expectedStatus !== undefined && b.expectedStatus !== from) throw new Bad('task-status-changed');
     if (from === to) return { ok: true, unchanged: true };
     if (from === 'completed' && !b.reopen) throw new Bad('task-is-completed');
     if (from === 'cancelled' && to !== 'backlog') throw new Bad('task-is-cancelled');
@@ -276,23 +277,36 @@ export async function contextPackage(pool: Pool, agentId: string, taskId: string
   return { taskId: tid, text: lines.join('\n\n').slice(0, maxChars), task };
 }
 
-export async function prepareExecution(pool: Pool, b: any) {
-  const t = await q(pool, `SELECT Status, AssignedAgentId, Title, ProjectId FROM work.Tasks WHERE TaskId = @t AND Origin = N'ui'`, { t: [T.str(150), b.taskId] });
+async function executionCandidate(db: Pool | Tx, b: any, lock = false) {
+  const params: P = { t: [T.str(150), b.taskId] };
+  const t = await q(db, `SELECT Status, AssignedAgentId FROM work.Tasks ${lock ? 'WITH (UPDLOCK, ROWLOCK)' : ''}
+    WHERE TaskId = @t AND Origin = N'ui'`, params);
   if (!t.length) throw new Bad('task-not-found');
+  if (b.expectedStatus !== undefined && b.expectedStatus !== t[0].Status) throw new Bad('task-status-changed');
   if (!t[0].AssignedAgentId) throw new Bad('no-assignee');
   if (!['assigned', 'ready', 'in-progress', 'changes-requested'].includes(t[0].Status)) throw new Bad('task-status-not-executable');
-  const dep = await q(pool, `SELECT COUNT(*) AS n FROM work.TaskDependencies d JOIN work.Tasks x ON x.TaskId = d.DependsOnTaskId WHERE d.TaskId = @t AND x.Status <> N'completed'`, { t: [T.str(150), b.taskId] });
+  const dep = await q(db, `SELECT COUNT(*) AS n FROM work.TaskDependencies d JOIN work.Tasks x ON x.TaskId = d.DependsOnTaskId WHERE d.TaskId = @t AND x.Status <> N'completed'`, { t: [T.str(150), b.taskId] });
   if (dep[0].n > 0) throw new Bad('dependencies-not-completed');
-  const pend = await q(pool, `SELECT COUNT(*) AS n FROM work.ExecutionRequests WHERE TaskId = @t AND Status = N'prepared'`, { t: [T.str(150), b.taskId] });
+  const pend = await q(db, `SELECT COUNT(*) AS n FROM work.ExecutionRequests WHERE TaskId = @t AND Status = N'prepared'`, { t: [T.str(150), b.taskId] });
   if (pend[0].n > 0) throw new Bad('request-already-prepared');
+  return t[0].AssignedAgentId;
+}
+
+export async function prepareExecution(pool: Pool, b: any) {
+  const agentId = await executionCandidate(pool, b);
   const instr = String(b.instruction || '').trim() || 'ابدأ تنفيذ التاسك دي، وفي آخر ردك اكتب بوضوح: ما تم تنفيذه، الأدلة (ملفات/Commits/نتائج اختبارات)، وما تبقى.';
   const tail = `\n\n## المطلوب الآن\n${instr}`.slice(0, 1200);
   // the extension refuses commands over 4000 chars: context is trimmed (task first, old replies last), never the instruction
-  const ctx = await contextPackage(pool, t[0].AssignedAgentId, b.taskId, 5, 3900 - tail.length);
-  const prompt = `${ctx!.text}${tail}`;
-  const r = await q(pool, `INSERT work.ExecutionRequests (TaskId, AgentId, Prompt) OUTPUT INSERTED.RequestId VALUES (@t, @a, @p)`, { t: [T.str(150), b.taskId], a: [T.id(), t[0].AssignedAgentId], p: [T.text(), prompt] });
-  await logTask(pool, b.taskId, 'execution-prepared', `request ${r[0].RequestId}`);
-  return { requestId: Number(r[0].RequestId), prompt };
+  const ctx = await contextPackage(pool, agentId, b.taskId, 5, 3900 - tail.length);
+  if (!ctx) throw new Bad('task-context-unavailable');
+  const prompt = `${ctx.text}${tail}`;
+  return inTx(pool, async (tx) => {
+    if (await executionCandidate(tx, b, true) !== agentId) throw new Bad('task-assignee-changed');
+    const r = await q(tx, `INSERT work.ExecutionRequests (TaskId, AgentId, Prompt) OUTPUT INSERTED.RequestId VALUES (@t, @a, @p)`,
+      { t: [T.str(150), b.taskId], a: [T.id(), agentId], p: [T.text(), prompt] });
+    await logTask(tx, b.taskId, 'execution-prepared', `request ${r[0].RequestId}`);
+    return { requestId: Number(r[0].RequestId), prompt };
+  });
 }
 
 export async function pendingRequests(pool: Pool, agentId: string) {

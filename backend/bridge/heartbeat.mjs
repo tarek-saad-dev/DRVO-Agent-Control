@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { catalogPage, catalogPath, isCatalogRequest } from '../../central/catalog.mjs';
+import { isTaskAction } from '../../central/task-actions.mjs';
 import { isHeartbeat, isOverview } from '../../central/protocol.mjs';
 
-export async function sendHeartbeat({ controlUrl, token, localPort = 47321, overviewToken, shareCatalog = false, fetchImpl = fetch }) {
+export async function sendHeartbeat({ controlUrl, token, localPort = 47321, overviewToken, shareCatalog = false, allowTaskActions = false, fetchImpl = fetch }) {
   const target = new URL(controlUrl);
   if (target.protocol !== 'https:' || target.username || target.password || target.pathname !== '/' ||
       target.search || target.hash || typeof token !== 'string' || token.length < 48) {
@@ -11,14 +12,18 @@ export async function sendHeartbeat({ controlUrl, token, localPort = 47321, over
   }
   if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535) throw new Error('Invalid local API port.');
   let heartbeat = { protocol: 1, backend: null, schema: null, database: 'unavailable' };
+  let supportsTaskActions = false;
   try {
     const response = await fetchImpl('http://127.0.0.1:' + localPort + '/health', {
       signal: AbortSignal.timeout(3000), redirect: 'error',
     });
     if (response.ok) {
-      const { ok, version: backend, schemaVersion: schema } = await response.json();
+      const { ok, version: backend, schemaVersion: schema, taskOperations } = await response.json();
       const candidate = { protocol: 1, backend, schema, database: 'ready' };
-      if (ok === true && isHeartbeat(candidate)) heartbeat = candidate;
+      if (ok === true && isHeartbeat(candidate)) {
+        heartbeat = candidate;
+        supportsTaskActions = taskOperations === 1;
+      }
     }
   } catch { /* The node is reachable but its local database health is unavailable. */ }
   if (overviewToken && heartbeat.database === 'ready') {
@@ -33,7 +38,10 @@ export async function sendHeartbeat({ controlUrl, token, localPort = 47321, over
       }
     } catch { /* The optional counts are not available. */ }
   }
-  if (shareCatalog && overviewToken) heartbeat.catalogEnabled = true;
+  if (shareCatalog && overviewToken) {
+    heartbeat.catalogEnabled = true;
+    if (allowTaskActions && supportsTaskActions) heartbeat.taskActionsEnabled = true;
+  }
   const deliver = (payload) => fetchImpl(new URL('/v1/heartbeat', target).href, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
     headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
@@ -42,13 +50,37 @@ export async function sendHeartbeat({ controlUrl, token, localPort = 47321, over
   const sent = await deliver(heartbeat);
   if (!sent.ok) throw new Error('Control plane refused heartbeat (' + sent.status + ').');
   if (!heartbeat.catalogEnabled || heartbeat.database !== 'ready') return;
-  const { catalogRequest } = await sent.json();
+  const { catalogRequest, taskAction } = await sent.json();
+  if (heartbeat.taskActionsEnabled && isTaskAction(taskAction) && taskAction.expiresAt > Date.now()) {
+    const local = 'http://127.0.0.1:' + localPort;
+    const prepare = taskAction.operation === 'prepare-execution';
+    const path = prepare ? '/manage/task/execute' : '/manage/task/status';
+    const details = prepare ? {} : { status: taskAction.operation, note: 'Changed from hosted Workspace' };
+    let outcome = 'unknown';
+    try {
+      const result = await fetchImpl(local + path, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+        headers: { 'content-type': 'application/json', origin: local, 'X-DRVO-Token': overviewToken },
+        body: JSON.stringify({
+          taskId: taskAction.taskId, expectedStatus: taskAction.expectedStatus, ...details,
+        }),
+      });
+      if (result.ok) {
+        const receipt = await result.json();
+        if (prepare ? Number.isSafeInteger(receipt.requestId) : receipt.ok === true) outcome = 'applied';
+      }
+      else if (result.status >= 400 && result.status < 500) outcome = 'rejected';
+    } catch { /* The mutation may have committed. Do not retry. */ }
+    const receipt = await deliver({ taskActionReply: { id: taskAction.id, outcome } });
+    if (!receipt.ok) throw new Error('Control plane rejected task outcome (' + receipt.status + ').');
+    return;
+  }
   if (!isCatalogRequest(catalogRequest)) return;
   const response = await fetchImpl('http://127.0.0.1:' + localPort + catalogPath(catalogRequest), {
     signal: AbortSignal.timeout(3000), redirect: 'error', headers: { 'X-DRVO-Token': overviewToken },
   });
   if (!response.ok) throw new Error('Local catalog read failed (' + response.status + ').');
-  const payload = { catalogReply: catalogPage(await response.json(), catalogRequest) };
+  const payload = { catalogReply: catalogPage(await response.json(), catalogRequest, heartbeat.taskActionsEnabled) };
   if (Buffer.byteLength(JSON.stringify(payload)) > 1024) throw new Error('Catalog page exceeds transport limit.');
   const accepted = await deliver(payload);
   if (!accepted.ok) throw new Error('Control plane rejected the catalog response (' + accepted.status + ').');
@@ -62,6 +94,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     token: process.env.DRVO_DEVICE_TOKEN,
     overviewToken,
     shareCatalog: process.env.DRVO_REMOTE_CATALOG === '1',
+    allowTaskActions: process.env.DRVO_REMOTE_TASK_ACTIONS === '1',
     localPort: Number(process.env.DRVO_LOCAL_PORT ?? 47321),
   }).catch((error) => {
     console.error(error.message);
