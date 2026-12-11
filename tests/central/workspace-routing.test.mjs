@@ -63,3 +63,20 @@ test('agent directory filters by stable project id, role, archive and observed s
   assert.deepEqual(ids({ archive: 'all', role: 'developer' }), ['A']);
   assert.equal(ctx.mergeTeamAgents(team, null)[0].live, null);
 });
+
+test('office room grouping is project scoped, scales beyond a fixed desk grid and filters attention honestly', () => {
+  const html = readFileSync(new URL('../../backend/ui/index.html', import.meta.url), 'utf8');
+  const helpers = html.slice(html.indexOf('function teamAgentState('), html.indexOf('function teamView(){'));
+  const office = html.slice(html.indexOf('function officeRooms('), html.indexOf('function officeView(){'));
+  const ctx = {};
+  runInNewContext(helpers + '\n' + office, ctx);
+  const projects = [{ projectId: 'A', name: 'Same' }, { projectId: 'B', name: 'Same' }, { projectId: 'C', name: 'Empty' }];
+  const agents = Array.from({length: 15}, (_, i) => ({ agentId: String(i), projectId: 'a', name: 'Agent '+i, connection: 'connected', readiness: 'ready' }));
+  agents.push({ agentId: 'x', projectId: 'B', name: 'Blocked', connection: 'connected', blocked: 1, currentTask: 'Repair' },
+    { agentId: 'y', projectId: 'missing', name: 'Orphan' }, { agentId: 'z', projectId: 'B', name: 'Archived', archivedAt: '2026-01-01' });
+  const rooms = ctx.officeRooms({projects, agents}, {});
+  assert.deepEqual(Array.from(rooms, r => [r.project.projectId,r.agents.length]), [['A',15],['B',1],['C',0]]);
+  assert.deepEqual(Array.from(ctx.officeRooms({projects,agents},{attention:true}), r => r.project.projectId), ['B']);
+  assert.deepEqual(Array.from(ctx.officeRooms({projects,agents},{query:'repair'}), r => r.project.projectId), ['B']);
+  assert.deepEqual(Array.from(ctx.officeRooms({projects,agents},{project:'C'}), r => r.project.projectId), ['C']);
+});
