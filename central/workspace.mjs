@@ -61,6 +61,7 @@ const LOCAL_ROUTES = Object.freeze({
 const WORKFLOWS = [
   ['المكتب الافتراضي', 'Virtual Office', 'office', 'متابعة الفريق وتوزيع العمل.'],
   ['مركز التنفيذ', 'Execution Center', 'execution', 'التخطيط والمراجعات والموافقات المحلية.'],
+  ['المدير والمشرف', 'Management', 'management', 'تخطيط المشروع والمراجعة المستقلة.'],
   ['صندوق الرسائل', 'Inbox', 'inbox', 'المراسلات والتنسيق الداخلي.'],
   ['الاجتماعات', 'Meetings', 'meetings', 'جلسات التنسيق والمتابعة.'],
   ['الذاكرة', 'Memory Center', 'memory', 'البحث في الذاكرة المحلية.'],

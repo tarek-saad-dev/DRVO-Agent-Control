@@ -56,7 +56,7 @@ h2{font-size:17px;margin:22px 0 10px}h3{font-size:15px;margin:0 0 6px}
 </style>
 </head>
 <body>
-<header><a class="logo" href="#/">DRVO Workspace</a><a class="cloud" href="https://agents.drvotech.com/" rel="noreferrer">Workspace المستضافة</a><nav class="workspace-nav" aria-label="أقسام Workspace"><span class="nav-group"><span class="nav-label">مساحة العمل</span><a href="#/projects">المشاريع</a><a href="#/team">الوكلاء</a><a href="#/tasks">المهام</a><a href="#/office">المكتب</a><a href="#/execution">مركز التنفيذ</a></span><span class="nav-group"><span class="nav-label">التنسيق والسياق</span><a href="#/inbox">الرسائل<span id="inb"></span></a><a href="#/meetings">الاجتماعات</a><a href="#/memory">الذاكرة</a><a href="#/conversations">المحادثات</a><a href="#/knowledge">المعرفة</a><a href="#/notifications">الانتباه</a></span><span class="nav-group"><span class="nav-label">التطوير والنظام</span><a href="https://agents.drvotech.com/?section=development" rel="noreferrer">التطوير</a><a href="#/updates">التحديثات</a><a href="#/system">النظام</a><a href="#/import">استيراد</a></span></nav><input id="q" placeholder="ابحث في ذاكرة كل المشاريع والـ Agents..." autocomplete="off"><span class="mute" id="st"></span><button id="theme" aria-label="theme" title="داكن / فاتح">◐</button></header>
+<header><a class="logo" href="#/">DRVO Workspace</a><a class="cloud" href="https://agents.drvotech.com/" rel="noreferrer">Workspace المستضافة</a><nav class="workspace-nav" aria-label="أقسام Workspace"><span class="nav-group"><span class="nav-label">مساحة العمل</span><a href="#/projects">المشاريع</a><a href="#/team">الوكلاء</a><a href="#/tasks">المهام</a><a href="#/office">المكتب</a><a href="#/execution">مركز التنفيذ</a><a href="#/management">المدير والمشرف</a></span><span class="nav-group"><span class="nav-label">التنسيق والسياق</span><a href="#/inbox">الرسائل<span id="inb"></span></a><a href="#/meetings">الاجتماعات</a><a href="#/memory">الذاكرة</a><a href="#/conversations">المحادثات</a><a href="#/knowledge">المعرفة</a><a href="#/notifications">الانتباه</a></span><span class="nav-group"><span class="nav-label">التطوير والنظام</span><a href="https://agents.drvotech.com/?section=development" rel="noreferrer">التطوير</a><a href="#/updates">التحديثات</a><a href="#/system">النظام</a><a href="#/import">استيراد</a></span></nav><input id="q" placeholder="ابحث في ذاكرة كل المشاريع والـ Agents..." autocomplete="off"><span class="mute" id="st"></span><button id="theme" aria-label="theme" title="داكن / فاتح">◐</button></header>
 <main id="app"></main>
 <script>
 (function(){
@@ -874,7 +874,7 @@ function executionView(){
     // connectivity strip
     var ago=sys.lastSyncAt?Math.round((Date.now()-new Date(sys.lastSyncAt).getTime())/60000):null;
     var okc=ago!=null&&ago<10;
-    app.appendChild(h('div',{class:'panel'},h('span',{class:okc?'':'bad',text:'الإضافة: '+(ago==null?'لم تتزامن أبدًا — لازم الاقتران':ago<1?'متزامنة الآن':'آخر مزامنة منذ '+ago+' دقيقة'+(okc?'':' — تحقق من تحميل 0.3.3 والاقتران'))}),' · Backend '+sys.backendVersion+' · Schema '+sys.schemaVersion+' · ',h('a',{href:'#/system',text:'النظام والاقتران'})));
+    app.appendChild(h('div',{class:'panel'},h('span',{class:okc?'':'bad',text:'الإضافة: '+(ago==null?'لم تتزامن أبدًا — لازم الاقتران':ago<1?'متزامنة الآن':'آخر مزامنة منذ '+ago+' دقيقة'+(okc?'':' — تحقق من تشغيل الإضافة والاقتران'))}),' · Backend '+sys.backendVersion+' · Schema '+sys.schemaVersion+' · ',h('a',{href:'#/system',text:'النظام والاقتران'})));
     app.appendChild(setupWizard(stp,reload));
     var ts=teamSetupPanel(d,reload);if(ts)app.appendChild(ts);
     // everything that needs the human
@@ -915,11 +915,74 @@ function executionView(){
     tb.addEventListener('click',function(){run(tb,tm,function(){return post('/manage/project',{name:tn.value,isTest:true,objective:'تجربة الفريق قبل تشغيله على الأعمال الفعلية'});},reload);});
     app.appendChild(sect('بيئة تجربة معزولة (لا تظهر في اللوحة ولا المكتب)',h('div',{},tn,tb,' ',tm)));
   }).catch(function(e){app.appendChild(h('p',{class:'bad',text:e.message}));});
-  var iv=setInterval(function(){if(location.hash.split('?')[0]!=='#/execution'){clearInterval(iv);return;}},30000);
 }
+function managementCandidates(agents, projectId, roles, excluded){
+  var p=String(projectId||'').toLowerCase(), x=String(excluded||'').toLowerCase();
+  return agents.filter(function(a){return String(a.projectId||'').toLowerCase()===p&&!a.archivedAt&&roles.includes(a.role)&&(!x||String(a.agentId).toLowerCase()!==x);});
+}
+function managementView(){
+  clear();app.appendChild(h('h2',{text:'مدير المشروع والمشرف'}));
+  var holder=h('div',{},empty('جارِ تحميل المشاريع…'));app.appendChild(holder);
+  var selected=qparam('project');
+  Promise.all([api('/projects'),api('/team')]).then(function(r){
+    if(!document.body.contains(holder))return;
+    var projects=r[0].projects.filter(function(p){return p.status!=='archived'&&p.status!=='completed';}),agents=r[1].agents;
+    if(!projects.length){holder.replaceChildren(empty('لا توجد مشاريع مفتوحة.'));return;}
+    var p=projects.find(function(p){return p.projectId===selected;})||projects[0];
+    var project=sel(projects.map(function(p){return [p.projectId,p.name+(p.isTest?' (تجربة)':'')];}),p.projectId);
+    var info=h('div',{class:'panel'},field('المشروع',project),' ',h('a',{href:'#/project/'+encodeURIComponent(p.projectId),text:'فتح المشروع'}),' · ',h('a',{href:'#/execution',text:'طابور التنفيذ والموافقات'}));
+    project.addEventListener('change',function(){nav('#/management?project='+encodeURIComponent(project.value));});
+    holder.replaceChildren(info,empty('جارِ تحميل دورة العمل…'));
+    var query='?project='+encodeURIComponent(p.projectId);
+    return Promise.all([api('/ai/plans'+query),api('/ai/analyses'+query),api('/tasks'+query+'&status=needs-review')]).then(function(data){
+      if(!document.body.contains(holder))return;
+      holder.replaceChildren(info);
+      var managers=managementCandidates(agents,p.projectId,['project-manager','coordinator','owner'],null);
+      var manager=sel([['','اختيار المدير']].concat(managers.map(function(a){return [a.agentId,a.name+' — '+(ROLE_AR[a.role]||a.role)];})),managers.some(function(a){return a.agentId===p.managerAgentId;})?p.managerAgentId:(managers[0]&&managers[0].agentId)||'');
+      var goal=ta('',3),planButton=h('button',{text:'تجهيز خطة',class:'primary'}),adviceButton=h('button',{text:'تجهيز مراجعة التقدم'}),pm=msgBox(),planPreview=h('pre',{class:'mute',style:'white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto'});
+      function planBody(){return {projectId:p.projectId,agentId:manager.value,goal:goal.value};}
+      function planEnabled(){planButton.disabled=!manager.value||goal.value.trim().length<10;adviceButton.disabled=!manager.value;}
+      manager.addEventListener('change',planEnabled);goal.addEventListener('input',planEnabled);planEnabled();
+      function reload(){if(document.body.contains(holder))managementView();}
+      planButton.addEventListener('click',function(){run(planButton,pm,function(){return post('/manage/ai/plan',planBody());},reload);});
+      adviceButton.addEventListener('click',function(){run(adviceButton,pm,function(){return post('/manage/ai/advice',{projectId:p.projectId,agentId:manager.value});},reload);});
+      var pmBody=h('div',{},h('p',{class:'mute',text:'جهّز خطة أو مراجعة تقدم لمحادثة المدير. إرسال البرومبت وموافقة الخطة وتطبيقها خطوات مستقلة.'}),field('مدير المشروع',manager),h('label',{},'الهدف',goal),h('div',{class:'agent-actions'},planButton,previewBtn('/manage/ai/plan',planBody,planPreview),adviceButton),pm,planPreview);
+      if(!managers.length)pmBody.appendChild(h('p',{class:'warn',text:'لا يوجد مدير مؤهل؛ عيّن الدور من صفحة الوكلاء.'}));
+      var plans=data[0].plans.filter(function(x){return ['draft','approved','awaiting-reply'].includes(x.status);});
+      var advice=data[1].analyses.filter(function(x){return x.kind==='advice'&&['proposed','awaiting-reply'].includes(x.status);});
+      var reviews=data[1].analyses.filter(function(x){return x.kind==='review'&&['proposed','awaiting-reply'].includes(x.status);});
+      var reviewTasks=data[2].tasks.filter(function(t){return t.status==='needs-review'&&String(t.projectId).toLowerCase()===String(p.projectId).toLowerCase();});
+      var reviewTaskSelect=sel([['','اختر مهمة']].concat(reviewTasks.map(function(t){return [t.taskId,t.title];})),'');
+      var supervisor=sel([['','اختر مشرفًا مستقلًا']],'');
+      var reviewInfo=h('p',{class:'mute'}),reviewButton=h('button',{text:'تجهيز طلب المراجعة',class:'primary'}),rm=msgBox(),reviewPreview=h('pre',{class:'mute',style:'white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto'});
+      function currentTask(){return reviewTasks.find(function(t){return t.taskId===reviewTaskSelect.value;});}
+      function reviewBody(){return {taskId:reviewTaskSelect.value,agentId:supervisor.value};}
+      function updateReview(){
+        var t=currentTask(),eligible=t?managementCandidates(agents,p.projectId,['supervisor','reviewer','project-manager'],t.agentId):[];
+        supervisor.replaceChildren(h('option',{value:'',text:'اختر مشرفًا مستقلًا'}));
+        eligible.forEach(function(a){supervisor.appendChild(h('option',{value:a.agentId,text:a.name+' — '+(ROLE_AR[a.role]||a.role)}));});
+        if(t&&eligible.some(function(a){return a.agentId===t.supervisorId;}))supervisor.value=t.supervisorId;
+        reviewInfo.replaceChildren();
+        if(t){reviewInfo.appendChild(h('a',{href:'#/task/'+encodeURIComponent(t.taskId),text:'فتح الأدلة وشروط القبول'}));reviewInfo.appendChild(document.createTextNode(' · '+(t.criteriaVerified||0)+' / '+(t.criteriaTotal||0)+' شرط مثبت'+(!eligible.length?' · لا يوجد مشرف مستقل مؤهل':'')));}
+        else reviewInfo.textContent='اختر مهمة تنتظر المراجعة.';
+        reviewButton.disabled=!t||!supervisor.value;reviewPreview.textContent='';
+      }
+      reviewTaskSelect.addEventListener('change',updateReview);supervisor.addEventListener('change',function(){reviewButton.disabled=!currentTask()||!supervisor.value;});updateReview();
+      reviewButton.addEventListener('click',function(){run(reviewButton,rm,function(){return post('/manage/ai/review',reviewBody());},reload);});
+      holder.appendChild(h('div',{class:'cards management-summary'},[['خطط تحتاج إجراء',plans.length],['اقتراحات المدير',advice.length],['مهام تنتظر المراجعة',reviewTasks.length],['مراجعات المشرف',reviews.length]].map(function(x){return h('div',{class:'card'},h('div',{class:'num',text:String(x[1])}),h('div',{class:'lbl',text:x[0]}));})));
+      holder.appendChild(sect('Project Manager — التخطيط',pmBody));
+      holder.appendChild(todoSection('الخطط',plans,function(x){return planCard(x,reload);},'لا خطط تحتاج إجراء.'));
+      holder.appendChild(todoSection('اقتراحات تقدم المشروع',advice,function(x){return analysisCard(x,reload);},'لا اقتراحات تحتاج إجراء.'));
+      holder.appendChild(sect('Supervisor — مراجعة مستقلة',h('div',{},field('المهمة',reviewTaskSelect),field('المشرف',supervisor),reviewInfo,h('div',{class:'agent-actions'},reviewButton,previewBtn('/manage/ai/review',reviewBody,reviewPreview)),rm,reviewPreview)));
+      holder.appendChild(todoSection('مراجعات المشرف',reviews,function(x){return h('div',{},x.taskId?h('a',{href:'#/task/'+encodeURIComponent(x.taskId),text:'فتح المهمة والأدلة'}):null,analysisCard(x,reload));},'لا مراجعات تحتاج إجراء.'));
+      holder.appendChild(empty('هذه القوائم تعرض السجلات المتاحة من الواجهات المحلية؛ قد تكون النتائج محدودة بعدد السجلات في API. لا إرسال تلقائي ولا اعتماد بدون قرار المالك.'));
+    });
+  }).catch(function(e){if(document.body.contains(holder))holder.replaceChildren(h('p',{class:'bad',text:'تعذّر تحميل مركز الإدارة: '+e.message}),h('button',{text:'إعادة المحاولة',on:{click:managementView}}));});
+}
+
 function route(){
   var path=location.hash.slice(1).split('?')[0]||'/';
-  var pages={'/':dashboardView,'/execution':executionView,'/system':systemView,'/notifications':notificationsView,
+  var pages={'/':dashboardView,'/execution':executionView,'/management':managementView,'/system':systemView,'/notifications':notificationsView,
     '/updates':updatesView,'/memory':home,'/projects':projectsView,'/tasks':tasksView,'/team':teamView,'/office':officeView,
     '/inbox':inboxView,'/meetings':meetingsView,'/knowledge':knowledgeView,'/conversations':conversations,'/import':importer};
   if(Object.hasOwn(pages,path))return pages[path]();

@@ -102,18 +102,21 @@ function fit(system: string, data: any, trims: Array<(d: any) => boolean>) {
 const popLast = (get: (d: any) => any[]) => (d: any) => { const a = get(d); if (!a || !a.length) return false; a.pop(); return true; };
 const clip = (get: (d: any) => string | undefined, set: (d: any, v: string) => void) => (d: any) => { const v = get(d); if (!v || v.length <= 200) return false; set(d, v.slice(0, Math.floor(v.length * 0.7))); return true; };
 
-async function pickAgent(pool: Pool, projectId: string, explicit: string | null, roles: string[], what: string) {
+async function pickAgent(pool: Pool, projectId: string, explicit: string | null, roles: string[], what: string, excluded: string | null = null) {
+  if (explicit && excluded && explicit.toLowerCase() === excluded.toLowerCase()) throw new Bad('reviewer-not-independent');
+  const roleParams = Object.fromEntries(roles.map((x, i) => ['r' + i, [T.str(40), x] as [any, any]]));
+  const roleList = roles.map((_, i) => '@r' + i).join(',');
   if (explicit) {
-    const r = await q(pool, `SELECT AgentId FROM core.Agents WHERE AgentId = @a AND ProjectId = @p AND IsDeleted = 0 AND ArchivedAt IS NULL`, { a: [T.id(), explicit], p: [T.str(100), projectId] });
+    const r = await q(pool, `SELECT AgentId FROM core.Agents WHERE AgentId = @a AND ProjectId = @p AND IsDeleted = 0 AND ArchivedAt IS NULL AND (@x IS NULL OR AgentId <> @x) AND Role IN (${roleList})`, { a: [T.id(), explicit], p: [T.str(100), projectId], x: [T.id(), excluded], ...roleParams });
     if (!r.length) throw new Bad('agent-not-in-project');
     return r[0].AgentId as string;
   }
   if (roles[0] === 'project-manager') {
-    const m = await q(pool, `SELECT a.AgentId FROM core.Projects p JOIN core.Agents a ON a.AgentId = p.ManagerAgentId WHERE p.ProjectId = @p AND a.IsDeleted = 0 AND a.ArchivedAt IS NULL`, { p: [T.str(100), projectId] });
+    const m = await q(pool, `SELECT a.AgentId FROM core.Projects p JOIN core.Agents a ON a.AgentId = p.ManagerAgentId WHERE p.ProjectId = @p AND a.ProjectId = p.ProjectId AND a.IsDeleted = 0 AND a.ArchivedAt IS NULL AND a.Role IN (${roleList})`, { p: [T.str(100), projectId], ...roleParams });
     if (m.length) return m[0].AgentId as string;
   }
-  const r = await q(pool, `SELECT TOP 1 AgentId FROM core.Agents WHERE ProjectId = @p AND IsDeleted = 0 AND ArchivedAt IS NULL AND Role IN (${roles.map((_, i) => '@r' + i).join(',')})
-    ORDER BY CASE Role ${roles.map((_, i) => `WHEN @r${i} THEN ${i}`).join(' ')} ELSE 9 END, CreatedAt`, { p: [T.str(100), projectId], ...Object.fromEntries(roles.map((x, i) => ['r' + i, [T.str(40), x]])) });
+  const r = await q(pool, `SELECT TOP 1 AgentId FROM core.Agents WHERE ProjectId = @p AND IsDeleted = 0 AND ArchivedAt IS NULL AND (@x IS NULL OR AgentId <> @x) AND Role IN (${roleList})
+    ORDER BY CASE Role ${roles.map((_, i) => `WHEN @r${i} THEN ${i}`).join(' ')} ELSE 9 END, CreatedAt`, { p: [T.str(100), projectId], x: [T.id(), excluded], ...roleParams });
   if (!r.length) throw new Bad(`${what}-agent-required`);
   return r[0].AgentId as string;
 }
@@ -278,7 +281,7 @@ export async function supervisorAnalyze(pool: Pool, b: any) {
     criteria: ev.d.criteria.map((c: any) => ({ text: c.text, state: c.state, evidence: c.evidence })), links: ev.d.links.map((l: any) => ({ type: l.type, ref: l.ref, confirmed: !!l.confirmed, note: l.note })),
     reportedResults: ev.results.map((r: any) => r.result), files: ev.files.map((f: any) => f.name), reviews: ev.d.reviews.map((r: any) => ({ decision: r.decision, notes: r.notes })) };
   if (!b.useProvider) {
-    const agentId = await pickAgent(pool, ev.d.task.projectId, b.agentId || null, ['supervisor', 'reviewer', 'project-manager'], 'supervisor');
+    const agentId = await pickAgent(pool, ev.d.task.projectId, b.agentId || null, ['supervisor', 'reviewer', 'project-manager'], 'supervisor', ev.d.task.agentId || null);
     const prompt = fit(SUP_SYSTEM, JSON.parse(JSON.stringify(ud)), [(d) => { const r = d.reportedResults; if (!r?.length) return false; const l = r.length - 1; if (String(r[l]).length > 400) { r[l] = String(r[l]).slice(0, Math.floor(String(r[l]).length * 0.6)); return true; } r.pop(); return true; }, popLast((d) => d.reviews), popLast((d) => d.files), popLast((d) => d.links), clip((d) => d.task.description, (d, v) => (d.task.description = v))]);
     if (b.dryRun) return chatDry(prompt, agentId);
     const r = await q(pool, `INSERT ai.Analyses (Kind, ProjectId, TaskId, ResultJson, Status, Model, AgentId, Prompt) OUTPUT INSERTED.AnalysisId VALUES (N'review', @p, @t, N'{}', N'awaiting-reply', @m, @a, @pr)`,

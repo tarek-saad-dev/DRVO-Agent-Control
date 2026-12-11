@@ -7,7 +7,7 @@ test('local Workspace separates route ids from query parameters', () => {
   const html = readFileSync(new URL('../../backend/ui/index.html', import.meta.url), 'utf8');
   const route = html.match(/function route\(\)\{[\s\S]*?\n\}/)[0];
   const qparam = html.match(/function qparam\(k\)\{[^\n]+\}/)[0];
-  const names = ['dashboardView','executionView','systemView','updatesView','notificationsView','home','projectsView','tasksView',
+  const names = ['dashboardView','executionView','managementView','systemView','updatesView','notificationsView','home','projectsView','tasksView',
     'teamView','officeView','inboxView','meetingsView','knowledgeView','conversations','importer','projectView',
     'taskView','meetingView','agent','conv','results'];
   const context = {
@@ -17,6 +17,7 @@ test('local Workspace separates route ids from query parameters', () => {
   runInNewContext(route + '\n' + qparam, context);
   for (const [hash, name, id] of [
     ['#/system?panel=updates', 'systemView', undefined],
+    ['#/management?project=p1', 'managementView', undefined],
     ['#/updates?component=workspace', 'updatesView', undefined],
     ['#/task/task%2Fone?from=inbox', 'taskView', 'task/one'],
     ['#/agent/a%3Fb?tab=messages', 'agent', 'a?b'],
@@ -79,4 +80,23 @@ test('office room grouping is project scoped, scales beyond a fixed desk grid an
   assert.deepEqual(Array.from(ctx.officeRooms({projects,agents},{attention:true}), r => r.project.projectId), ['B']);
   assert.deepEqual(Array.from(ctx.officeRooms({projects,agents},{query:'repair'}), r => r.project.projectId), ['B']);
   assert.deepEqual(Array.from(ctx.officeRooms({projects,agents},{project:'C'}), r => r.project.projectId), ['C']);
+});
+
+test('management candidates are scoped to the project, role, active status and independent reviewer', () => {
+  const html = readFileSync(new URL('../../backend/ui/index.html', import.meta.url), 'utf8');
+  const code = html.slice(html.indexOf('function managementCandidates('), html.indexOf('function managementView(){'));
+  const ctx = {};
+  runInNewContext(code, ctx);
+  const agents = [
+    {agentId:'A',projectId:'p1',role:'supervisor'},
+    {agentId:'B',projectId:'P1',role:'reviewer'},
+    {agentId:'C',projectId:'p2',role:'supervisor'},
+    {agentId:'D',projectId:'p1',role:'executor'},
+    {agentId:'E',projectId:'p1',role:'supervisor',archivedAt:'2026-01-01'},
+    {agentId:'F',projectId:'p1',role:'project-manager'},
+  ];
+  const ids = (roles, excluded) => Array.from(ctx.managementCandidates(agents,'p1',roles,excluded), a=>a.agentId);
+  assert.deepEqual(ids(['supervisor','reviewer'],'a'),['B']);
+  assert.deepEqual(ids(['project-manager'],null),['F']);
+  assert.deepEqual(ids(['supervisor'],'a'),[]);
 });
