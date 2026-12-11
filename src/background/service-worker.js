@@ -6,7 +6,7 @@
 // results / reviews are entered by the operator. ChatGPT output is never read.
 import { autoContinueSendPolicy } from '../lib/auto-continue-policy.js';
 import { classifyUrl, sameConversation, LIMITS } from '../lib/policy.js';
-import { getAgents, getAgent, addAgent, removeAgent, updateAgent, replaceConversation as replaceRegistryConversation } from '../lib/registry.js';
+import { getAgents, getAgent, addAgent, removeAgent, updateAgent, setAgentWorkspaceGroup, replaceConversation as replaceRegistryConversation } from '../lib/registry.js';
 import { Orchestrator, ChromeStorageStore, RoutingTransport } from '../orchestrator/orchestrator.js';
 import { MockPageTransport } from '../orchestrator/mock-page-transport.js';
 import { SimulatedTransport } from '../orchestrator/sim-transport.js';
@@ -567,6 +567,9 @@ const handlers = {
     const s = await getSettings();
     if (s.selectedAgentId === agentId) await patchSettings({ selectedAgentId: null });
     await log('agent.removed', 'Agent removed', { agentId });
+  },
+  async editAgentGroup({ agentId, group }) {
+    return setAgentWorkspaceGroup(agentId, group);
   },
   async selectAgent({ agentId }) {
     await patchSettings({ selectedAgentId: agentId });

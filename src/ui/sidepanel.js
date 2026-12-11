@@ -4,6 +4,7 @@ import { AC_DEFAULTS, AC_LIMITS, STOP_TEXT } from '../lib/auto-continue.js';
 import { supports, adapterForTarget } from '../adapters/capabilities.js';
 
 import { initWorkspaceUI } from './workspace-ui.js';
+import { workspaceAgentGroups, workspaceGroupOptions, workspaceGroupLabel } from '../lib/workspace-groups.js';
 
 const $ = (id) => document.getElementById(id);
 $('version').textContent = `v${chrome.runtime.getManifest().version}`; // shown at once; deploy details follow
@@ -58,7 +59,7 @@ function renderAgents() {
   // Rebuild only when something shown in the list changed (log writes and other updates do not
   // re-create the buttons under the operator's pointer), and never under the operator's cursor.
   const sig = JSON.stringify([state.agents, [...readiness], state.ac, state.settings.selectedAgentId,
-    state.orch ? Object.entries(state.orch.agents || {}).map(([id, x]) => [id, x.role, x.session, state.orch.agentStates?.[id]]) : null]);
+    state.orch ? Object.entries(state.orch.agents || {}).map(([id, x]) => [id, x.role, x.session, state.orch.agentStates?.[id]]) : null, projectLabels()]);
   if (sig === agentsSig && list.childElementCount) return;
   if (list.contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]), textarea')) { agentsDeferred = true; return; }
   agentsDeferred = false;
@@ -95,11 +96,10 @@ function morphChildren(a, b) {
 
 function renderAgentItems(list) {
   $('agents-empty').hidden = state.agents.length > 0;
-  // Grouped by project, then by name.
-  const sorted = state.agents.slice().sort((x, y) => (x.project || '').localeCompare(y.project || '') || x.name.localeCompare(y.name));
-  let group = null;
-  for (const a of sorted) {
-    if (a.project !== group) { group = a.project; list.append(el('li', { class: 'group-h', 'data-testid': 'project-group' }, group || 'Default')); }
+  // Presentation groups only; case-insensitive names, Default last.
+  for (const group of workspaceAgentGroups(state.agents, projectLabels())) {
+    list.append(el('li', { class: 'group-h', 'data-testid': 'project-group', dataset: { groupKey: group.key } }, group.name));
+    for (const a of group.agents) {
     const [label, cls] = a.review ? ['Needs review', 'warn'] : (CONN[a.connection] || CONN.unknown);
     const isSel = a.id === state.settings.selectedAgentId;
     const [promptLabel, promptClass] = READINESS[readiness.get(a.id)] || READINESS.UNKNOWN;
@@ -117,14 +117,16 @@ function renderAgentItems(list) {
         title: promptClass === 'unknown' ? 'Inspect the bound conversation directly. Status updates automatically when the page UI changes.' : 'Automatic read-only check. Never authorizes a send.',
       }, promptLabel) : null,
       a.review ? el('div', { class: 'review small', 'data-testid': 'agent-review' }, a.review.reason) : null,
-      el('div', { class: 'meta' }, `${a.project} · ${a.targetId === 'chatgpt' ? 'ChatGPT' : 'Local mock'}${state.orch?.agents[a.id] && state.orch.agents[a.id].session !== 'retired' ? ` · ${state.orch.agents[a.id].role} · ${state.orch.agentStates?.[a.id] || ''}` : ''} · ${a.conversationUrl}`),
+      el('div', { class: 'meta' }, `${workspaceGroupLabel(a)} · ${a.targetId === 'chatgpt' ? 'ChatGPT' : 'Local mock'}${state.orch?.agents[a.id] && state.orch.agents[a.id].session !== 'retired' ? ` · ${state.orch.agents[a.id].role} · ${state.orch.agentStates?.[a.id] || ''}` : ''} · ${a.conversationUrl}`),
       reason ? el('div', { class: 'block-reason', 'data-testid': 'block-reason' }, reason) : null,
       last ? el('div', { class: 'last-action', 'data-testid': 'last-action' }, `Last action: ${last}`) : null,
       autoContinueBox(a),
       el('div', { class: 'row', style: 'margin:0' },
         el('button', { class: 'ghost', 'data-testid': 'select', disabled: isSel, onclick: () => call('selectAgent', { agentId: a.id }).catch(showErr) }, isSel ? 'Selected' : 'Select'),
         el('button', { class: 'ghost', 'data-testid': 'show-conversation', title: 'Focus the bound tab. If the conversation is open in another tab, the agent rebinds to it.', onclick: () => call('focusAgentTab', { agentId: a.id }).catch(showErr) }, 'Show conversation'),
+        el('button', { class: 'ghost', 'data-testid': 'edit-agent-group', onclick: () => editAgentGroup(a.id) }, 'Edit'),
         el('button', { class: 'ghost', 'data-testid': 'remove', onclick: () => removeAgent(a) }, 'Remove'))));
+    }
   }
 }
 
@@ -217,6 +219,39 @@ async function loadContinuation(agentId) {
   renderAll();
   $('cmd').scrollIntoView({ block: 'center' });
 }
+
+const projectLabels = () => Object.values(state.orch?.projects || {}).filter(p => !p.mock).map(p => p.name);
+let editingAgentId = null;
+function editAgentGroup(agentId) {
+  const agent = state.agents.find(a => a.id === agentId);
+  if (!agent) return;
+  const dlg = $('agent-group-dialog');
+  if (dlg.open) return;
+  editingAgentId = agentId;
+  $('agent-group-title').textContent = 'Edit project group — ' + agent.name;
+  $('agent-group-input').value = workspaceGroupLabel(agent);
+  $('agent-group-options').replaceChildren(...workspaceGroupOptions(state.agents, projectLabels()).map(name => el('option', { value: name })));
+  $('agent-group-error').textContent = '';
+  dlg.showModal();
+  $('agent-group-input').focus();
+  $('agent-group-input').select();
+}
+$('agent-group-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!editingAgentId || $('agent-group-save').disabled) return;
+  const id = editingAgentId;
+  $('agent-group-save').disabled = true;
+  $('agent-group-cancel').disabled = true;
+  try {
+    await call('editAgentGroup', { agentId: id, group: $('agent-group-input').value });
+    $('agent-group-dialog').close();
+    setStatus('Project group updated.', 'ok');
+  } catch (err) { $('agent-group-error').textContent = ERRORS[err.message] || err.message; }
+  finally { $('agent-group-save').disabled = false; $('agent-group-cancel').disabled = false; }
+});
+$('agent-group-cancel').addEventListener('click', () => $('agent-group-dialog').close());
+$('agent-group-dialog').addEventListener('cancel', e => { if ($('agent-group-save').disabled) e.preventDefault(); });
+$('agent-group-dialog').addEventListener('close', () => { editingAgentId = null; });
 
 async function removeAgent(a) {
   const btn = document.querySelector(`[data-agent-id="${a.id}"] [data-testid=remove]`);

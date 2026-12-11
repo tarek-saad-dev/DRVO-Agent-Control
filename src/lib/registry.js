@@ -1,6 +1,7 @@
 // Agent Registry — persistent agent identities, independent of tab IDs.
 import { classifyUrl, sameConversation } from './policy.js';
 import { get, set, serialize, getProfileInstanceId } from './store.js';
+import { normalizeWorkspaceGroup } from './workspace-groups.js';
 
 /*
 Agent shape:
@@ -93,6 +94,20 @@ export async function replaceConversation(id, { url, tabId = null, reason = 'rep
     if (agents.some((x) => sameConversation(x.conversationUrl, c))) throw new Error('conversation-already-registered');
     a.previousConversations = [...(a.previousConversations || []), { conversationUrl: a.conversationUrl, conversationId: a.conversationId, until: Date.now(), reason }].slice(-20);
     Object.assign(a, { conversationUrl: c.canonicalUrl, conversationId: c.conversationId, tabId, connection: tabId == null ? 'unknown' : 'connected', review: null, lastAction: { type: 'conversation-replaced', at: Date.now() } });
+    await set('agents', agents);
+    return a;
+  });
+}
+
+/** Edit only the card's display group; never move tasks, change a binding or change the SQL project. */
+export function setAgentWorkspaceGroup(id, group) {
+  const label = normalizeWorkspaceGroup(group);
+  return serialize(async () => {
+    const agents = await getAgents();
+    const a = agents.find(x => x.id === id);
+    if (!a) throw new Error('agent-not-found');
+    if (a.workspaceProject === label) return a;
+    a.workspaceProject = label;
     await set('agents', agents);
     return a;
   });

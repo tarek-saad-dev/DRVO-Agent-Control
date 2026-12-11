@@ -24,6 +24,8 @@ jobs:
         run: npx --no-install playwright install --with-deps --no-shell chromium
       - name: Verify built workspace layout without extension execution
         run: node tests/e2e/workspace-layout.mjs
+      - name: Verify project card editing in the built extension (no sends)
+        run: node tests/e2e/workspace-groups.mjs
 
   windows-node:
     runs-on: windows-latest
