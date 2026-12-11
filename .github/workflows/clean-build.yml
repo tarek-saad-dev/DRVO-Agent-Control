@@ -20,6 +20,10 @@ jobs:
       - run: npm run test:unit
       - run: node --test tests/central/*.test.mjs tests/updates/*.test.mjs
       - run: npm run build:release
+      - name: Install browser for presentation-only layout checks
+        run: npx --no-install playwright install --with-deps --no-shell chromium
+      - name: Verify built workspace layout without extension execution
+        run: node tests/e2e/workspace-layout.mjs
 
   windows-node:
     runs-on: windows-latest
