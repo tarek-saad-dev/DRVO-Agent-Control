@@ -6,7 +6,7 @@ import { supports } from '../../src/adapters/capabilities.js';
 const flush = async (n = 12) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
 
 /** Deterministic world: fake clock + timers, in-memory stores, a scripted conversation page. */
-function world({ agents: agentList, mode = 'continue', submitImpl, sendGate, rolloverImpl, session = {}, local = {} } = {}) {
+function world({ agents: agentList, mode = 'continue', submitImpl, sendGate, rolloverImpl, session = {}, local = {}, runtimeVersion = 'dev' } = {}) {
   let t = 1000;
   const timers = [];
   const agents = new Map((agentList || [{ id: 'a1' }]).map((a) => [a.id, { tabId: 10, conversationId: `c-${a.id}`, connection: 'connected', targetId: 'mock', review: null, ...a }]));
@@ -22,7 +22,7 @@ function world({ agents: agentList, mode = 'continue', submitImpl, sendGate, rol
   const ac = createAutoContinue({
     getAgent: async (id) => (agents.has(id) ? structuredClone(agents.get(id)) : null),
     modeFor: (a) => (typeof mode === 'function' ? mode(a) : mode),
-    sendGate,
+    sendGate, runtimeVersion,
     submit: async (id, prompt) => {
       submits.push({ id, prompt, at: t });
       return submitImpl ? submitImpl(id, prompt) : { status: 'verified' };
@@ -374,6 +374,44 @@ test('browser restart: an active run is never resumed', async () => {
   await w.respond('a1');
   assert.equal(w.submits.length, 0);
   assert.deepEqual(w.store.marker, []);
+});
+
+test('upgrade stops legacy prepared runs and paused runs without erasing configuration', async () => {
+  const old = await started({ mode: 'prepare', runtimeVersion: '0.3.8' });
+  await flush();
+  const saved = structuredClone(old.store.runs);
+  assert.equal(saved.a1.phase, 'awaiting-approval');
+  for (const status of ['running', 'paused']) {
+    const restored = structuredClone(saved);
+    restored.a1.status = status;
+    delete restored.a1.runtimeVersion; // legacy releases did not record it
+    const next = world({ mode: 'prepare', runtimeVersion: '0.4.1',
+      local: { cfg: old.store.cfg, marker: ['a1'] }, session: { runs: restored } });
+    await next.ac.ready();
+    assert.equal(next.run().status, 'stopped');
+    assert.equal(next.run().stopReason, 'extension-updated');
+    assert.equal(next.run().staged, null);
+    assert.deepEqual(next.store.cfg, old.store.cfg);
+    assert.deepEqual(next.store.marker, []);
+    await next.respond('a1');
+    assert.equal(next.submits.length, 0);
+    await next.ac.start('a1');
+    await flush();
+    assert.equal(next.run().runtimeVersion, '0.4.1');
+    assert.equal(next.run().phase, 'awaiting-approval');
+    assert.equal(next.submits.length, 0);
+  }
+});
+
+test('local simulation: five total verified cycles including the initial operator instruction', async () => {
+  const w = await started({}, { enabled: true, maxCycles: 5 });
+  await w.operatorSend('a1', 'كمل تنفيذ');
+  for (let i = 0; i < 5; i++) await w.respond('a1');
+  assert.equal(w.run().cycles, 5);
+  assert.equal(w.run().status, 'completed');
+  assert.deepEqual(w.submits.map(x => x.prompt), Array(4).fill('كمل تنفيذ'));
+  await w.respond('a1');
+  assert.equal(w.submits.length, 4);
 });
 
 test('service-worker restart keeps the run (same browser session); an interrupted submission becomes uncertain', async () => {

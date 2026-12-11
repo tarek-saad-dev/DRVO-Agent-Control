@@ -20,6 +20,8 @@ jobs:
       - run: npm run test:unit
       - run: node --test tests/central/*.test.mjs tests/updates/*.test.mjs
       - run: npm run build:release
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: node tests/e2e/auto-continue.mjs --release
 
   windows-node:
     runs-on: windows-latest

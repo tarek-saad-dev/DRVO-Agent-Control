@@ -18,7 +18,10 @@ jobs:
         with:
           node-version-file: .node-version
       - run: node --test tests/central/*.test.mjs tests/updates/*.test.mjs
+      - run: npm ci
       - run: npm run build:release
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: node tests/e2e/auto-continue.mjs --release
       - run: |
           node tools/update-build.mjs pack windows-bridge . runtime-artifacts
           node tools/update-build.mjs pack workspace . runtime-artifacts
