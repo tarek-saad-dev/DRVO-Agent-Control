@@ -167,6 +167,10 @@ export async function start() {
         if (url.pathname === '/files') return send(200, { files: await filesList(pool, { projectId: sp.get('project'), taskId: sp.get('task'), agentId: sp.get('agent') }) });
         if (url.pathname === '/meta') return send(200, { roles: M.AGENT_ROLES, statuses: K.TASK_STATUSES });
       }
+      // A paired extension may discover signed updates, but never install through this route.
+      if (role === 'ext' && req.method === 'GET' && url.pathname === '/updates/extension') {
+        return send(200, await updates.extensionNotice(), { 'Cache-Control': 'no-store' });
+      }
       if (role === 'ui' && req.method === 'GET' && url.pathname === '/updates') {
         return send(200, await updates.check(url.searchParams.get('refresh') === '1'));
       }

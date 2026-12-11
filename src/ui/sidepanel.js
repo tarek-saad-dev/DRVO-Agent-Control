@@ -4,6 +4,7 @@ import { AC_DEFAULTS, AC_LIMITS, STOP_TEXT } from '../lib/auto-continue.js';
 import { supports, adapterForTarget } from '../adapters/capabilities.js';
 
 import { initWorkspaceUI } from './workspace-ui.js';
+import { getUpdateNotice, updateNoticeLabel, UPDATE_CENTER_URL } from '../lib/update-notice.js';
 import { workspaceAgentGroups, workspaceGroupOptions, workspaceGroupLabel } from '../lib/workspace-groups.js';
 
 const $ = (id) => document.getElementById(id);
@@ -392,6 +393,26 @@ function renderLog() {
 }
 
 // ---------- installation / update status ----------
+let updateNoticeChecking = false, updateNoticeCheckedAt = 0;
+async function refreshApprovedUpdateNotice() {
+  if (document.hidden || updateNoticeChecking || Date.now() - updateNoticeCheckedAt < 60_000) return;
+  updateNoticeChecking = true; updateNoticeCheckedAt = Date.now();
+  const button = $('approved-update-button');
+  try {
+    const notice = await getUpdateNotice();
+    const result = updateNoticeLabel(notice, chrome.runtime.getManifest().version);
+    button.textContent = result.label;
+    button.title = result.title;
+    button.classList.toggle('update-available', result.available);
+  } finally { updateNoticeChecking = false; }
+}
+$('approved-update-button').addEventListener('click', () => {
+  chrome.tabs.create({url: UPDATE_CENTER_URL}).catch(showErr);
+});
+document.addEventListener('visibilitychange', refreshApprovedUpdateNotice);
+setInterval(refreshApprovedUpdateNotice, 5 * 60_000);
+refreshApprovedUpdateNotice();
+
 async function renderDeploy() {
   $('version').textContent = `v${chrome.runtime.getManifest().version}`;
   try {

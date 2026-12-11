@@ -26,6 +26,8 @@ jobs:
         run: node tests/e2e/workspace-layout.mjs
       - name: Verify project card editing in the built extension (no sends)
         run: node tests/e2e/workspace-groups.mjs
+      - name: Verify local update center UI using isolated fixture
+        run: node tests/e2e/local-update-notice.mjs
 
   windows-node:
     runs-on: windows-latest
@@ -39,4 +41,4 @@ jobs:
       - run: npm ci --prefix backend
       - run: npm run build --prefix backend
       - run: node --check backend/dist/server.js
-      - run: node --test tests/backend/plan-transaction.test.mjs tests/backend/context-package.test.mjs tests/backend/workflow-atomicity.test.mjs
+      - run: node --test tests/backend/plan-transaction.test.mjs tests/backend/context-package.test.mjs tests/backend/workflow-atomicity.test.mjs tests/backend/update-notice.test.mjs

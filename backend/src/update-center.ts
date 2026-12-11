@@ -15,6 +15,8 @@ export function localUpdateCenter(dataDir: string, port: number) {
   let status: unknown = null;
   let checkedAt = 0;
   let running: Promise<unknown> | null = null;
+  let checking: Promise<any> | null = null;
+  let lastFailureAt = 0;
 
   async function invoke(args: string[]) {
     if (running) throw Object.assign(new Error('update-busy'), { status: 409 });
@@ -33,12 +35,23 @@ export function localUpdateCenter(dataDir: string, port: number) {
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
   };
 
-  async function check(force = false) {
+  async function check(force = false): Promise<any> {
+    if (checking) return checking;
     if (!force && status && Date.now() - checkedAt < 15 * 60_000) return status;
-    const summary = await invoke(['check']);
-    checkedAt = Date.now();
-    status = { ...(summary as object), checkedAt, automatic: await settings() };
-    return status;
+    if (!force && Date.now() - lastFailureAt < 60_000) throw Object.assign(new Error('update-check-unavailable'), { status: 503 });
+    checking = (async () => {
+      try {
+        const summary = await invoke(['check']);
+        const automatic = await settings();
+        checkedAt = Date.now();
+        status = { ...(summary as object), checkedAt, automatic };
+        return status;
+      } catch (error) {
+        lastFailureAt = Date.now();
+        throw error;
+      }
+    })().finally(() => { checking = null; });
+    return checking;
   }
 
   const automatic = async () => {
@@ -54,6 +67,13 @@ export function localUpdateCenter(dataDir: string, port: number) {
 
   return {
     check,
+    async extensionNotice() {
+      const state = await check();
+      const item = state.components?.find((c: any) => c.id === 'extension');
+      return { latest: state.latest ?? null, checkedAt: state.checkedAt, extension: item ? {
+        installed: item.installed ?? null, available: item.available ?? null, update: item.update === true,
+      } : null };
+    },
     async apply(body: { command?: unknown; component?: unknown; chromeIdle?: unknown }) {
       const { command, component } = body;
       if (command !== 'install' && command !== 'rollback' || typeof component !== 'string' ||
