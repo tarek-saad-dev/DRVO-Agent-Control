@@ -6,7 +6,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 const OWNER_ID = 241674641;
 const OWNER_LOGIN = 'tarek-saad-dev';
-const BUILD = '/actions/workflows/build-runtime-artifacts.yml/runs?branch=main&event=push&per_page=50';
+const BUILD = '/actions/workflows/build-runtime-artifacts.yml/runs?branch=main&event=push&per_page=1';
 const api = async (request, suffix) => JSON.parse(await request(['api','repos/'+REPO+suffix]));
 const assert = (ok,msg) => { if (!ok) throw Error(msg); };
 const digest = /^sha256:[a-f0-9]{64}$/;

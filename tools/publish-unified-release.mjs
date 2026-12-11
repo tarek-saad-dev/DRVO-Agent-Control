@@ -57,7 +57,7 @@ async function inspect(request, approvedCommit) {
   // Automatic release selection requires protected main. An exact, independently approved
   // commit is an explicit alternative for repositories without enforceable protection.
   if (!approvedCommit) await requireProtectedMain(request, main);
-  const runs = (await api(request, '/actions/workflows/' + BUILD + '/runs?branch=main&event=push&per_page=50')).workflow_runs;
+  const runs = (await api(request, '/actions/workflows/' + BUILD + '/runs?branch=main&event=push&per_page=10' + (approvedCommit ? '&head_sha=' + approvedCommit : ''))).workflow_runs;
   assert(Array.isArray(runs), 'Cannot resolve build runs.');
   const commit = approvedCommit || runs[0]?.head_sha;
   assert(COMMIT.test(commit ?? ''), 'No approved candidate commit.');
@@ -81,7 +81,7 @@ async function inspect(request, approvedCommit) {
     return { commit, version, tag, state: 'already-published' };
   }
   const buildId = selectRun(runs, commit);
-  const checks = (await api(request, '/actions/workflows/' + CHECK + '/runs?head_sha=' + commit + '&event=push&per_page=50')).workflow_runs;
+  const checks = (await api(request, '/actions/workflows/' + CHECK + '/runs?head_sha=' + commit + '&event=push&per_page=10')).workflow_runs;
   selectRun(checks, commit);
   const migrations = await api(request, '/contents/backend/migrations?ref=' + commit);
   const schema = Math.max(...migrations.filter(f => /^\d{3}_.*\.sql$/.test(f.name)).map(f => Number(f.name.slice(0, 3))));

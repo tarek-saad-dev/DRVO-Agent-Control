@@ -38,9 +38,9 @@ test('automatic mode fails closed before downloading artifacts or reading keys o
 test('explicit exact-commit preflight is read-only and checks both CI runs and artifacts', async () => {
   const responses = new Map([
     ['/branches/main', { protected: false, commit: { sha: commit } }],
-    ['/actions/workflows/build-runtime-artifacts.yml/runs?branch=main&event=push&per_page=50', { workflow_runs: [run] }],
+    ['/actions/workflows/build-runtime-artifacts.yml/runs?branch=main&event=push&per_page=10&head_sha=' + commit, { workflow_runs: [run] }],
     ['/contents/manifest.json?ref=' + commit, { content: Buffer.from('{"version":"0.4.5"}').toString('base64') }],
-    ['/actions/workflows/clean-build.yml/runs?head_sha=' + commit + '&event=push&per_page=50', { workflow_runs: [run] }],
+    ['/actions/workflows/clean-build.yml/runs?head_sha=' + commit + '&event=push&per_page=10', { workflow_runs: [run] }],
     ['/contents/backend/migrations?ref=' + commit, [{ name: '006_test.sql' }]],
     ['/git/matching-refs/tags/v0.4.5', []],
     ['/actions/runs/10/artifacts?per_page=100', { total_count: 2, artifacts: ['drvo-platform-neutral', 'drvo-windows-backend'].map(name => ({
@@ -58,7 +58,7 @@ test('explicit exact-commit preflight is read-only and checks both CI runs and a
   assert.equal(result.state, 'ready-to-sign');
   assert.equal(result.schema, 6);
   assert.equal(result.buildId, 10);
-  responses.set('/actions/workflows/clean-build.yml/runs?head_sha=' + commit + '&event=push&per_page=50',
+  responses.set('/actions/workflows/clean-build.yml/runs?head_sha=' + commit + '&event=push&per_page=10',
     { workflow_runs: [{ ...run, conclusion: 'failure' }] });
   await assert.rejects(publishUnified({ approvedCommit: commit, request }), /not succeeded/);
 });

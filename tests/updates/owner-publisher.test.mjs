@@ -12,7 +12,7 @@ function fixture(comments=[receipt]){
  ['/commits/'+commit+'/pulls?per_page=100',[{number:18,merge_commit_sha:commit,merged_at:at,base:{ref:'main',repo:{full_name:REPO}}}]],
  ['/actions/runs/42',run],['/actions/runs/42/artifacts?per_page=100',{total_count:2,artifacts}],
  ['/issues/18/comments?per_page=100',comments],
- ['/actions/workflows/build-runtime-artifacts.yml/runs?branch=main&event=push&per_page=50',{workflow_runs:[run]}]]);
+ ['/actions/workflows/build-runtime-artifacts.yml/runs?branch=main&event=push&per_page=1',{workflow_runs:[run]}]]);
  const request=async args=>{assert.equal(args[0],'api');const value=data.get(args[1].slice(('repos/'+REPO).length));assert.notEqual(value,undefined);return JSON.stringify(value);};
  return {data,request};
 }
