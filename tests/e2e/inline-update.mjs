@@ -85,6 +85,7 @@ try{
  await page.locator('#inline-update-dialog[open]').waitFor();
  await page.waitForFunction(()=>!document.querySelector('#inline-update-install').disabled);
  assert.equal(context.pages().length,initial);
+ assert.equal(await page.locator('#approved-update-button').textContent(),'Update v'+nextVersion,'dialog refresh immediately synchronizes Agents header');
  await page.locator('#inline-update-install').click();
  await page.waitForFunction(()=>document.querySelector('#inline-update-status').textContent.includes('Downloading and verifying'));
  assert.equal(requests,1);

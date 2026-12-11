@@ -393,17 +393,21 @@ function renderLog() {
 }
 
 // ---------- installation / update status ----------
-let updateNoticeChecking = false, updateNoticeCheckedAt = 0;
+let updateNoticeChecking = false, updateNoticeCheckedAt = 0, updateNoticeGeneration = 0;
+function renderApprovedUpdateNotice(notice) {
+  const button = $('approved-update-button');
+  const result = updateNoticeLabel(notice, chrome.runtime.getManifest().version);
+  button.textContent = result.label;
+  button.title = result.title;
+  button.classList.toggle('update-available', result.available);
+}
 async function refreshApprovedUpdateNotice() {
   if (document.hidden || updateNoticeChecking || Date.now() - updateNoticeCheckedAt < 60_000) return;
   updateNoticeChecking = true; updateNoticeCheckedAt = Date.now();
-  const button = $('approved-update-button');
+  const generation = ++updateNoticeGeneration;
   try {
     const notice = await getUpdateNotice();
-    const result = updateNoticeLabel(notice, chrome.runtime.getManifest().version);
-    button.textContent = result.label;
-    button.title = result.title;
-    button.classList.toggle('update-available', result.available);
+    if (generation === updateNoticeGeneration) renderApprovedUpdateNotice(notice);
   } finally { updateNoticeChecking = false; }
 }
 const updateDialog = $('inline-update-dialog');
@@ -421,7 +425,12 @@ async function renderInlineUpdate(force = false) {
   disableInlineActions();
   try {
     const local = await call('inlineUpdateStatus');
+    const generation = ++updateNoticeGeneration;
     const notice = local.hold && !local.deployment ? null : await getUpdateNotice({refresh: force === true && !local.hold});
+    if (generation === updateNoticeGeneration && !(local.hold && !local.deployment)) {
+      renderApprovedUpdateNotice(notice);
+      updateNoticeCheckedAt = Date.now();
+    }
     if (!updateDialog.open) return;
     const running = chrome.runtime.getManifest().version;
     $('inline-update-running').textContent = 'v'+running;
