@@ -56,7 +56,7 @@ h2{font-size:17px;margin:22px 0 10px}h3{font-size:15px;margin:0 0 6px}
 </style>
 </head>
 <body>
-<header><a class="logo" href="#/">DRVO Workspace</a><a class="cloud" href="https://agents.drvotech.com/" rel="noreferrer">Workspace المستضافة</a><nav class="workspace-nav" aria-label="أقسام Workspace"><span class="nav-group"><span class="nav-label">مساحة العمل</span><a href="#/projects">المشاريع</a><a href="#/team">الوكلاء</a><a href="#/tasks">المهام</a><a href="#/office">المكتب</a><a href="#/execution">مركز التنفيذ</a><a href="#/management">المدير والمشرف</a></span><span class="nav-group"><span class="nav-label">التنسيق والسياق</span><a href="#/inbox">الرسائل<span id="inb"></span></a><a href="#/meetings">الاجتماعات</a><a href="#/memory">الذاكرة</a><a href="#/conversations">المحادثات</a><a href="#/knowledge">المعرفة</a><a href="#/notifications">الانتباه</a></span><span class="nav-group"><span class="nav-label">التطوير والنظام</span><a href="https://agents.drvotech.com/?section=development" rel="noreferrer">التطوير</a><a href="#/updates">التحديثات</a><a href="#/system">النظام</a><a href="#/import">استيراد</a></span></nav><input id="q" placeholder="ابحث في ذاكرة كل المشاريع والـ Agents..." autocomplete="off"><span class="mute" id="st"></span><button id="theme" aria-label="theme" title="داكن / فاتح">◐</button></header>
+<header><a class="logo" href="#/">DRVO Workspace</a><a class="cloud" href="https://agents.drvotech.com/" rel="noreferrer">Workspace المستضافة</a><nav class="workspace-nav" aria-label="أقسام Workspace"><span class="nav-group"><span class="nav-label">مساحة العمل</span><a href="#/projects">المشاريع</a><a href="#/team">الوكلاء</a><a href="#/tasks">المهام</a><a href="#/office">المكتب</a><a href="#/execution">مركز التنفيذ</a><a href="#/management">المدير والمشرف</a></span><span class="nav-group"><span class="nav-label">التنسيق والسياق</span><a href="#/inbox">الرسائل<span id="inb"></span></a><a href="#/meetings">الاجتماعات</a><a href="#/memory">الذاكرة</a><a href="#/conversations">المحادثات</a><a href="#/knowledge">المعرفة</a><a href="#/notifications">الانتباه</a></span><span class="nav-group"><span class="nav-label">التطوير والنظام</span><a href="https://agents.drvotech.com/?section=development" rel="noreferrer">التطوير</a><a href="#/updates">التحديثات<span id="update-notice-count" aria-live="polite"></span></a><a href="#/system">النظام</a><a href="#/import">استيراد</a></span></nav><input id="q" placeholder="ابحث في ذاكرة كل المشاريع والـ Agents..." autocomplete="off"><span class="mute" id="st"></span><button id="theme" aria-label="theme" title="داكن / فاتح">◐</button></header>
 <main id="app"></main>
 <script>
 (function(){
@@ -700,7 +700,24 @@ function updatesView(refresh){
   app.appendChild(h('p',{},refreshButton,' ',output));
   output.textContent='جارٍ التحقق…';
   api('/updates'+(refresh?'?refresh=1':'')).then(function(state){
+    if(!output.isConnected)return;
     output.textContent=state.latest?'أحدث إصدار موحّد: '+state.latest:'لا يوجد إصدار موحّد معتمد بعد.';
+    renderUpdateBadge(state);
+    var extension=state.components.find(function(item){return item.id==='extension';});
+    var primaryStatus=msgBox();
+    var primary=h('button',{class:'primary',id:'install-extension-update',text:extension&&extension.available?'تثبيت تحديث الإضافة v'+extension.available:'تثبيت تحديث الإضافة',on:{click:function(){
+      run(primary,primaryStatus,function(){
+        // This explicit action confirms the displayed idle requirement. The existing updater verifies the signed catalog and rollback package.
+        return post('/manage/update/apply',{command:'install',component:'extension',chromeIdle:true});
+      },function(result){
+        primary.disabled=true;
+        primaryStatus.textContent=(result.updated||[]).some(function(x){return x.id==='extension';})?'تم تجهيز الإصدار المعتمد '+result.release+' — اضغط Reload في Chrome Extensions بعد انتهاء أي عمل.':'الحزمة موجودة بالفعل؛ افحص الإصدار العامل في Chrome وأعد التحميل عند الحاجة.';
+        refreshUpdateBadge();
+      });
+    }}});
+    primary.disabled=!(state.latest&&extension&&extension.here&&extension.update&&extension.available);
+    app.appendChild(h('div',{class:'panel'},h('h3',{text:primary.disabled?'استقبال التحديثات':'تحديث الإضافة متاح'}),h('p',{class:'mute',text:'أوقف تشغيل الوكلاء والإرسال أولًا واحفظ أي مسودة. الضغط على زر التثبيت يؤكد أن Chrome خامل؛ ثم نفّذ Reload مرة واحدة. يتم تنزيل أحدث حزمة موقعة تراكميًا، بدون تغيير بياناتك.'}),primary,' ',primaryStatus));
+    app.appendChild(h('h3',{text:'خيارات المكونات المتقدمة'}));
     var labels={extension:'إضافة Chrome','windows-backend':'Windows Backend','windows-bridge':'Local Node / Bridge',workspace:'Workspace','vps-backend':'VPS Backend'};
     var idle=h('input',{type:'checkbox'}), status=msgBox();
     app.appendChild(h('p',{},h('label',{},idle,' تأكيد أن Chrome لا يُجري إرسالًا أو تشغيلًا قبل تجهيز تحديث الإضافة.')));
@@ -717,13 +734,13 @@ function updatesView(refresh){
       var install=h('button',{text:'تحديث',on:{click:function(){apply(install,'install',item.id);}}});
       var back=h('button',{text:'رجوع',on:{click:function(){apply(back,'rollback',item.id);}}});
       install.disabled=!item.here||!item.update;back.disabled=!item.here||!item.rollback;
-      app.appendChild(h('div',{class:'row'},h('strong',{text:labels[item.id]}),' · مثبت: '+(item.installed||'غير مؤكد')+
+      app.appendChild(h('div',{class:'row'},h('strong',{text:labels[item.id]}),' · مثبت/مجهز على القرص: '+(item.installed||'غير مؤكد')+
         ' · معتمد: '+(item.available||'—')+' ',install,' ',back,!item.here?' · يُدار على VPS':''));
     });
     var all=h('button',{class:'primary',text:'تحديث جميع مكونات Windows',on:{click:function(){apply(all,'install','all');}}});
-    all.disabled=!state.latest;app.appendChild(h('p',{},all,' ',status));
+    all.disabled=!state.latest||!state.components.some(function(item){return item.here&&item.update;});app.appendChild(h('p',{},all,' ',status));
     var bridge=h('input',{type:'checkbox'}), workspace=h('input',{type:'checkbox'}), saved=msgBox();
-    bridge.checked=state.automatic.includes('windows-bridge');workspace.checked=state.automatic.includes('workspace');
+    bridge.checked=(state.automatic||[]).includes('windows-bridge');workspace.checked=(state.automatic||[]).includes('workspace');
     var save=h('button',{text:'حفظ',on:{click:function(){
       run(save,saved,function(){return post('/manage/update/automatic',{components:[
         ...(bridge.checked?['windows-bridge']:[]),...(workspace.checked?['workspace']:[])
@@ -1057,6 +1074,26 @@ function activeWorkspaceRoute(hash){
 function cur(){var current=activeWorkspaceRoute(location.hash);document.querySelectorAll('header a').forEach(function(a){var active=a.getAttribute('href')===current;a.classList.toggle('cur',active);if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});}
 function badge(){api('/messages?owner=1&status=open').then(function(r){var e=document.getElementById('inb');e.textContent='';if(r.messages.length)e.appendChild(h('span',{class:'badge',text:String(r.messages.length)}));}).catch(function(){});}
 window.addEventListener('hashchange',function(){cur();badge();});cur();badge();
+function renderUpdateBadge(state){
+  var e=document.getElementById('update-notice-count');
+  if(!e)return;
+  var count=(state.components||[]).filter(function(c){return c.here&&c.update;}).length;
+  e.replaceChildren();
+  if(state.latest&&count)e.appendChild(h('span',{class:'badge',text:String(count)}));
+  e.title=count?'تحديثات موقعة متاحة للمكونات المحلية':'آخر فحص للإصدارات المعتمدة';
+}
+var updateBadgeInFlight=false, lastUpdateBadgeAt=0;
+function refreshUpdateBadge(){
+  if(document.hidden||updateBadgeInFlight||Date.now()-lastUpdateBadgeAt<60000)return;
+  updateBadgeInFlight=true;lastUpdateBadgeAt=Date.now();
+  api('/updates').then(renderUpdateBadge).catch(function(){
+    var e=document.getElementById('update-notice-count');
+    if(e){e.replaceChildren();e.title='تعذر فحص الإصدارات الآن';}
+  }).finally(function(){updateBadgeInFlight=false;});
+}
+document.addEventListener('visibilitychange',refreshUpdateBadge);
+setInterval(refreshUpdateBadge,5*60*1000);
+refreshUpdateBadge();
 window.addEventListener('hashchange',route);route();
 api('/health').then(function(x){document.getElementById('st').textContent='DB schema '+x.schemaVersion;}).catch(function(){});
 })();

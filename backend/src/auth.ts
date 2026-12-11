@@ -37,6 +37,7 @@ export function allowed(role: Role, method: string, pathname: string): boolean {
   const parts = pathname.split('/').filter(Boolean);
   if (role === 'ext') {
     if (method === 'POST') return pathname === '/sync' || pathname === '/files';
+    if (method === 'GET' && pathname === '/updates/extension') return true;
     if (parts[0] === 'files' && parts[1]) return true;
     return parts[0] === 'agents' && !!parts[1] && ['context', 'queue', 'hub'].includes(parts[2]) && method === 'GET';
   }

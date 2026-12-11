@@ -198,3 +198,5 @@ body.workspace :target { outline-offset: 4px; }
 #agent-group-dialog { max-width: min(440px, calc(100vw - 24px)); padding: 18px; }
 #agent-group-title { color: var(--text); font-size: 15px; text-transform: none; letter-spacing: 0; overflow-wrap: anywhere; }
 #agent-group-dialog p { overflow-wrap: anywhere; }
+
+#approved-update-button.update-available { color: var(--accent); border-color: var(--accent); background: rgba(123,243,106,.07); font-weight: 600; }
