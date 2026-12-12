@@ -1,5 +1,10 @@
 # Architecture — DRVO Agent Control 0.2.5 (Phase 02 + readiness and Auto Continue)
 
+## Structured mission send integrity and queue recovery
+
+Structured work/review sends require the current prepared instruction and actual command to match exactly before the send claim. The controller locks the prepared text; detach clears it and permits an independent command. Operator manual-send acknowledgement remains an operator statement, not independent verification. An overflowing queue item is held without consuming an attempt; the next eligible item is prepared in FIFO order, and the final prepared states are checkpointed once per pump. No new transport, timers, runtime dependencies, automated conversation reads or automatic live sends.
+
+
 ## Bounded mission instruction protection
 
 Structured work and supervisor review instructions preserve the entire owner mission, requirements, relevant acceptance criteria and packet identity. Technical contracts, targeted rework, unresolved reported failures, the latest worker summary and independent commit/CI observation are mandatory where present. Secondary context is included only as whole sections and omitted with an explicit notice when necessary. If mandatory sections do not fit the existing 4000-character transport limit, the step is blocked before preparation or dispatch and its evidence is retained. Unsent persisted work/review drafts are rebuilt on restoration; already armed or submitted instructions are not rewritten. The existing Agents next-action card explains the hold; no new transport, timers, runtime dependencies, automatic ChatGPT output reads or automatic live sends.
