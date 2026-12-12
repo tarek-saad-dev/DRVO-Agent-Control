@@ -377,7 +377,13 @@ test('exact commit evidence belongs to the active round and does not approve cri
   const receipt={status:'commit-exists',source:'github-api',repo:'owner/repo',sha:'a'.repeat(40),checkedAt:'2026-12-12T00:00:00.000Z'};
   assert.throws(()=>o.recordCommitEvidence(target,{...receipt,sha:'b'.repeat(40)}),/mission-unverified-commit/);
   assert.throws(()=>o.recordCommitEvidence({...target,unitId:'stale'},receipt),/mission-stale-evidence/);
+  const preparedReview=pending(o,'review');
+  const before=preparedReview.prepared;
   assert.equal(o.recordCommitEvidence(target,receipt).sha,receipt.sha);
+  assert.notEqual(preparedReview.prepared,before);
+  assert.match(preparedReview.prepared,/Independent GitHub commit existence check/);
+  assert.match(preparedReview.prepared,new RegExp(receipt.sha));
+  assert.equal(preparedReview.evidenceRefreshRequired,true);
   assert.equal(o.commitEvidenceTarget('t').existing.source,'github-api');
   assert.equal(o.state.tasks.t.criteria[0].state,'under-review');
   assert.notEqual(o.rootStatus('t'),'accepted');
@@ -394,4 +400,18 @@ test('ambiguous or abbreviated commit references cannot initiate independent loo
     o.operatorPacket('t',packet(o,'t',result));
     assert.throws(()=>o.commitEvidenceTarget('t'),/mission-exact-commit-required/);
   }
+});
+
+test('a commit check after a review was sent never rewrites that instruction',()=>{
+  const {o}=setup();markSent(o,'t');
+  const result=workerResult(['t:c1']);
+  result.refs.repos=['owner/repo'];result.refs.commits=['a'.repeat(40)];
+  o.operatorPacket('t',packet(o,'t',result));
+  const review=pending(o,'review');const before=review.prepared;
+  markSent(o,review.id);
+  const target=o.commitEvidenceTarget('t');
+  o.recordCommitEvidence(target,{status:'commit-exists',source:'github-api',repo:target.repo,sha:target.sha,checkedAt:'2026-12-12T00:00:00.000Z'});
+  assert.equal(review.status,'awaiting-response');
+  assert.equal(review.prepared,before);
+  assert.notEqual(review.evidenceRefreshRequired,true);
 });
