@@ -126,9 +126,11 @@
             <div id="orch-projects" data-testid="orch-projects"></div>
             <details id="task-form-box" data-testid="task-form-box">
               <summary>Create task</summary>
+              <p id="task-form-project" class="small muted"></p>
+              <p id="task-form-feedback" role="status" class="small"></p>
               <form id="task-form" class="grid2" data-testid="task-form">
                 <label class="span2">Title <input id="tf-title" maxlength="120" required data-testid="tf-title" /></label>
-                <label class="span2">Original requirements <textarea id="tf-req" rows="3" maxlength="8000" data-testid="tf-req"></textarea></label>
+                <label class="span2">What should the agent do? <textarea id="tf-req" rows="3" maxlength="8000" data-testid="tf-req"></textarea></label>
                 <details class="span2"><summary>Supervisor mission (optional)</summary>
                   <p class="small muted">Fixed owner scope for this task. Requires a separate supervisor. Maximum 1,400 characters across these fields.</p>
                   <label>Objective <textarea id="tf-objective" rows="2" maxlength="500" data-testid="tf-objective"></textarea></label>
@@ -137,10 +139,11 @@
                   <label>Owner instructions <textarea id="tf-instructions" rows="2" maxlength="500" data-testid="tf-instructions"></textarea></label>
                   <label>Supervisor authority <textarea id="tf-authority" rows="2" maxlength="500" data-testid="tf-authority"></textarea></label>
                 </details>
-                <label>Executor <select id="tf-exec" required data-testid="tf-exec"></select></label>
+                <label>Worker <select id="tf-exec" required data-testid="tf-exec"></select></label>
                 <label>Supervisor <select id="tf-sup" data-testid="tf-sup"></select></label>
                 <label class="span2">Acceptance criteria (one per line) <textarea id="tf-crit" rows="3" data-testid="tf-crit"></textarea></label>
-                <label class="span2">Subtasks — optional, one per line: <code>key: Title | criterion; criterion | after: key | writes: db:x | needs: contract</code><textarea id="tf-sub" rows="3" data-testid="tf-sub"></textarea></label>
+                <details class="span2 task-advanced"><summary>Advanced options — dependencies, resources &amp; approvals</summary>
+                <label>Subtasks — optional, one per line: <code>key: Title | criterion; criterion | after: key | writes: db:x | needs: contract</code><textarea id="tf-sub" rows="3" data-testid="tf-sub"></textarea></label>
                 <label>Depends on <select id="tf-deps" multiple size="3" data-testid="tf-deps"></select></label>
                 <div>
                   <label>Changes shared resources (comma separated) <input id="tf-writes" placeholder="db:customers, api:points" data-testid="tf-writes" /></label>
@@ -148,7 +151,8 @@
                 </div>
                 <label class="check"><input type="checkbox" id="tf-plan" data-testid="tf-plan" /> Ask the planner (supervisor, else executor) to produce the subtasks</label>
                 <label class="check"><input type="checkbox" id="tf-approval" data-testid="tf-approval" /> Requires my approval before it starts</label>
-                <div class="row span2"><button type="submit" class="primary" id="tf-create" data-testid="tf-create">Create task</button></div>
+                </details>
+                <div class="row span2"><button type="submit" class="primary" id="tf-create" data-testid="tf-create">Create task</button><button type="button" class="ghost" id="tf-discard" disabled>Discard draft</button></div>
               </form>
             </details>
           </div>

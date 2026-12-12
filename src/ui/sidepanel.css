@@ -235,3 +235,6 @@ body.workspace #cockpit-projects {scroll-margin-top:84px;}
 .cockpit-branches {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;border-top:1px solid var(--line);padding-top:10px;}
 .cockpit-member {display:grid;gap:5px;background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:9px;min-width:0;}
 .cockpit-supervisor.unassigned {border-left:3px solid var(--warn);}
+
+.task-advanced {border:1px solid var(--line);border-radius:7px;padding:8px;margin-top:8px;}
+.task-advanced summary {margin:0;}

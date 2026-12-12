@@ -16,12 +16,14 @@ const STATUS_LABEL = {
 };
 const CRIT_LABEL = { open: 'open', claimed: 'claimed (unverified)', 'under-review': 'under review', verified: 'verified', rework: 'rework' };
 
-export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction, importSupervisionPacket, openSupervisorInbox }) {
+export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction, importSupervisionPacket, openSupervisorInbox, createMissionDialog }) {
   const $ = (id) => document.getElementById(id);
   let selProject = null;
   let view = 'tasks';
   let boardMode = false;
   let setupBusy = false;
+  let taskDraftProject = null;
+  let taskPending = false;
   const hist = { cursor: null, items: [], generation: 0, loading: false };
   const open = new Set(); // expanded task cards
   const snap = () => state.orch;
@@ -80,13 +82,27 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
   }
 
   // ---------- project cockpit ----------
+  function selectProject(id) {
+    if(id!==selProject && (taskDraftProject || taskPending)){
+      const note='Save or discard the task draft in '+(snap()?.projects[taskDraftProject]?.name||'the current project')+' before switching projects.';
+      $('cockpit-feedback').textContent=note;
+      $('task-form-feedback').textContent=note;
+      $('advanced-workspace').open=true;
+      if(view!=='tasks')document.querySelector('[data-view="tasks"]').click();
+      $('task-form-box').open=true;
+      $('task-form-box').scrollIntoView({block:'center'});
+      return false;
+    }
+    if(id!==selProject){selProject=id;hist.cursor=null;open.clear();}
+    return true;
+  }
   function openProject(id, target = 'h-orch') {
-    selProject = id;
-    hist.cursor = null;
+    if(!snap()?.projects[id] || !selectProject(id))return false;
     $('advanced-workspace').open = true;
-    document.querySelector('[data-view="tasks"]').click();
-    render();
+    if(view!=='tasks')document.querySelector('[data-view="tasks"]').click();
+    else render();
     $(target).scrollIntoView({block:'start'});
+    return true;
   }
   function newProject() {
     $('advanced-workspace').open = true;
@@ -181,7 +197,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
         el('h3',null,p.name),el('div',{class:'small muted'},team.filter(a=>a.role==='executor').length+' workers · '+team.filter(a=>a.role==='supervisor').length+' supervisors'),
         el('div',{class:'small'},tasks.filter(t=>!['accepted','cancelled'].includes(s.rootStatus[t.id])).length+' open tasks · '+tasks.filter(t=>lane(t)==='review').length+' awaiting review'),
         el('div',{class:'bar'},el('span',{style:'width:'+progress.percent+'%'})),el('div',{class:'small muted'},progress.verified+'/'+progress.items+' verified criteria'),
-        el('div',{class:'row'},el('button',{class:'primary',onclick:()=>openProject(p.id)},'Open project'),el('button',{class:'ghost',onclick:()=>openProject(p.id,'h-team')},'Team'),el('button',{class:'ghost',onclick:()=>{openProject(p.id);$('task-form-box').open=true;$('tf-title').focus();}},'New task')));
+        el('div',{class:'row'},el('button',{class:'primary',onclick:()=>openProject(p.id)},'Open project'),el('button',{class:'ghost',onclick:()=>openProject(p.id,'h-team')},'Team'),el('button',{class:'ghost',onclick:()=>{if(openProject(p.id)){$('task-form-box').open=true;$('tf-title').focus();}}},'New task')));
     });
     $('cockpit-projects').replaceChildren(...(cards.length?cards:[el('p',{class:'muted small'},'No managed projects yet. Set up an existing ChatGPT team below, or create a project manually.')]));
     const suggestions=discoverProjectTeams(state.agents,s).filter(g=>g.chats.some(a=>!a.assigned || a.role==='executor'&&!a.defaultSupervisorId));
@@ -205,6 +221,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     }):[el('p',{class:'muted small'},'Choose a supervisor chat during team setup. Its review inbox will appear here.')]));
   }
   function openTask(t) {
+    if(!selectProject(t.projectId))return;
     boardMode=false;
     open.add(t.id);
     openProject(t.projectId);
@@ -215,7 +232,8 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     const registry=new Map(state.agents.map(a=>[a.id,a]));
     const worker=(a)=>el('div',{class:'cockpit-member','data-testid':'cockpit-team-worker','data-worker-id':a.id},
       el('strong',null,a.name),el('div',{class:'small muted'},s.agentStates[a.id]||'Unknown'),
-      registry.has(a.id)?el('button',{class:'ghost',onclick:()=>act(call('focusAgentTab',{agentId:a.id}))},'Open chat'):null);
+      el('div',{class:'row'},registry.has(a.id)?el('button',{class:'ghost',onclick:()=>act(call('focusAgentTab',{agentId:a.id}))},'Open chat'):null,
+      registry.has(a.id)&&map.supervisors.some(g=>g.supervisor.id===a.defaultSupervisorId&&registry.has(g.supervisor.id))?el('button',{class:'primary','data-testid':'cockpit-new-mission',onclick:()=>createMissionDialog(a.id)},'New mission'):null));
     $('cockpit-team-add').disabled=!selProject;
     const groups=map.supervisors.map(({supervisor:a,workers})=>el('section',{class:'cockpit-supervisor','data-testid':'cockpit-team-supervisor','data-supervisor-id':a.id},
       el('div',{class:'cockpit-supervisor-head'},el('div',{class:'small muted'},'SUPERVISOR · '+workers.length+' linked workers'),el('strong',null,a.name),
@@ -241,10 +259,13 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
   // ---------- projects ----------
   function renderProjects(s) {
     const projects = Object.values(s?.projects || {}).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-    if (!projects.some((p) => p.id === selProject)) selProject = projects[0]?.id || null;
+    if (!projects.some((p) => p.id === selProject)) {
+      if(taskDraftProject){$('task-form-feedback').textContent='The draft project is unavailable. Discard the draft before creating work elsewhere.';}
+      selProject = projects[0]?.id || null;
+    }
     $('project-list').replaceChildren(...(projects.length ? projects.map((p) => {
       const pr = s.progress.projects[p.id] || { verified: 0, items: 0, percent: 0, claimed: 0, underReview: 0 };
-      return el('li', { class: `project${p.id === selProject ? ' sel' : ''}`, 'data-testid': 'orch-project', 'data-project-id': p.id, onclick: (e) => { if (e.target.tagName !== 'BUTTON') { selProject = p.id; hist.cursor = null; render(); } } },
+      return el('li', { class: `project${p.id === selProject ? ' sel' : ''}`, 'data-testid': 'orch-project', 'data-project-id': p.id, onclick: (e) => { if (e.target.tagName !== 'BUTTON') { if(selectProject(p.id))render(); } } },
         el('div', { class: 'project-h' },
           el('strong', null, p.name, ' ', p.mock ? el('span', { class: 'mock-badge' }, 'MOCK') : null, p.paused ? el('span', { class: 'mock-badge' }, 'PAUSED') : null),
           el('button', { class: 'ghost', 'data-testid': 'orch-project-toggle', onclick: () => act(call(p.paused ? 'orchResumeProject' : 'orchPauseProject', { projectId: p.id })) }, p.paused ? 'Resume' : 'Pause')),
@@ -498,11 +519,21 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     else $('orch-projects').replaceChildren(...(list.length ? list.map((r) => taskCard(s, r)) : [el('p', { class: 'muted' }, selProject ? 'No tasks yet.' : 'Select or create a project.')]));
     // task form selects
     const team = Object.values(s?.agents || {}).filter((a) => a.projectId === selProject && a.session !== 'retired');
-    const fill = (sel, opts) => { const keep = [...sel.selectedOptions].map((o) => o.value); sel.replaceChildren(...opts.map(([v, l]) => el('option', { value: v }, l))); for (const o of sel.options) o.selected = keep.includes(o.value); };
-    fill($('tf-exec'), team.map((a) => [a.id, `${a.name} (${a.role})`]));
-    fill($('tf-sup'), [['@default', '— worker default —'], ['', '— none (you verify) —'], ...team.map((a) => [a.id, `${a.name} (${a.role})`])]);
+    const fill = (sel, opts) => {
+      if(JSON.stringify([...sel.options].map(o=>[o.value,o.textContent]))===JSON.stringify(opts))return;
+      const keep = [...sel.selectedOptions].map(o=>o.value);
+      sel.replaceChildren(...opts.map(([v,l])=>el('option',{value:v},l)));
+      if(sel.multiple){for(const o of sel.options)o.selected=keep.includes(o.value);}
+      else if(opts.some(([v])=>keep.includes(v)))sel.value=keep[0];
+      else sel.selectedIndex=0;
+    };
+    const workers=team.filter(a=>a.role==='executor');
+    fill($('tf-exec'), [['','Choose worker'],...workers.map(a=>[a.id,a.name])]);
+    fill($('tf-sup'), [['@default','Use worker’s default supervisor'],['','No supervisor (you verify)'],...team.filter(a=>a.role==='supervisor').map(a=>[a.id,a.name])]);
     fill($('tf-deps'), Object.values(s?.tasks || {}).filter((t) => t.projectId === selProject && t.id === t.rootId && (t.kind === 'work' || t.kind === 'group')).map((t) => [t.id, t.title]));
-    $('tf-create').disabled = !selProject || !team.length;
+    $('tf-create').disabled = taskPending || !selProject || !workers.length || !!(taskDraftProject&&taskDraftProject!==selProject);
+    $('tf-discard').disabled=taskPending||!taskDraftProject;
+    $('task-form-project').textContent=taskDraftProject?'Draft: '+(s.projects[taskDraftProject]?.name||'Unavailable project'):'Project: '+(s.projects[selProject]?.name||'Choose a project');
   }
 
   // ---------- communication ----------
@@ -741,22 +772,49 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
   $('orch-pause').addEventListener('click', () => act(call('orchPause', {})));
   $('orch-resume').addEventListener('click', () => act(call('orchResume', {})));
   $('orch-stop').addEventListener('click', () => act(call('orchStop')));
-  $('orch-load-demo').addEventListener('click', () => act(call('orchLoadDemo').then(() => { selProject = 'demo-cut-salon'; }), 'MOCK demo projects loaded.'));
+  $('orch-load-demo').addEventListener('click', () => act(call('orchLoadDemo').then(() => { selectProject('demo-cut-salon'); }), 'MOCK demo projects loaded.'));
   $('orch-delete-demo').addEventListener('click', () => act(call('orchDeleteDemo'), 'MOCK demo projects deleted.'));
   $('project-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    act(call('createProject', { name: $('project-name').value }).then((r) => { selProject = r.id; $('project-name').value = ''; }), 'Project created.');
+    act(call('createProject', { name: $('project-name').value }).then((r) => { selectProject(r.id); $('project-name').value = ''; }), 'Project created.');
   });
   $('assign-submit').addEventListener('click', () => act(call('assignAgent', { agentId: $('assign-agent').value, projectId: selProject, role: $('assign-role').value }), 'Agent assigned.'));
-  $('task-form').addEventListener('submit', (e) => {
+  function markTaskDraft(){
+    if(!taskDraftProject&&selProject)taskDraftProject=selProject;
+    $('tf-discard').disabled=taskPending||!taskDraftProject;
+    $('task-form-project').textContent='Draft: '+(snap()?.projects[taskDraftProject]?.name||'Unavailable project');
+  }
+  $('task-form').addEventListener('input',markTaskDraft);
+  $('task-form').addEventListener('change',markTaskDraft);
+  $('tf-discard').addEventListener('click',()=>{
+    if(taskPending)return;
+    $('task-form').reset();taskDraftProject=null;
+    $('task-form-feedback').textContent='Draft discarded.';
+    $('cockpit-feedback').textContent='';
+    render();
+  });
+  $('task-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if(taskPending||!selProject||(taskDraftProject&&taskDraftProject!==selProject))return;
     const spec = {
       projectId: selProject, title: $('tf-title').value, requirements: $('tf-req').value, executorId: $('tf-exec').value, supervisorId: $('tf-sup').value === '@default' ? undefined : ($('tf-sup').value || null),
       mission: { objective: $('tf-objective').value, scope: $('tf-scope').value, outOfScope: $('tf-out-scope').value, instructions: $('tf-instructions').value, authority: $('tf-authority').value },
       criteria: lines($('tf-crit').value), subtasks: parseSubtasks($('tf-sub').value), plan: $('tf-plan').checked,
       dependsOn: [...$('tf-deps').selectedOptions].map((o) => o.value), writes: csv($('tf-writes').value), needsContracts: csv($('tf-needs').value), requiresApproval: $('tf-approval').checked,
     };
-    act(call('createTask', spec).then(() => { $('task-form').reset(); }), 'Task created.');
+    taskPending=true;
+    taskDraftProject=selProject;
+    $('tf-create').disabled=true;
+    $('tf-discard').disabled=true;
+    $('task-form-feedback').textContent='Creating task…';
+    try{
+      await call('createTask',spec);
+      $('task-form').reset();taskDraftProject=null;
+      $('task-form-feedback').textContent='Task created. No message sent.';
+      $('cockpit-feedback').textContent='';
+      setStatus('Task created.','ok');
+    }catch(e){$('task-form-feedback').textContent=e.message;showErr(e);}
+    finally{taskPending=false;render();}
   });
   $('pf-kind').addEventListener('change', () => renderComms(snap()));
   $('post-form').addEventListener('submit', (e) => {

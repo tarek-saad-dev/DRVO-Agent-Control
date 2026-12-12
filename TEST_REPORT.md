@@ -580,3 +580,5 @@ Added project cockpit model tests (exact project isolation, distinct conversatio
 Cockpit follow-up adds resumable existing-team setup, no silent role reassignment, a guarded existing assignment route, live inline feedback and packaged regression for setup/completion, board and inbox. The first candidate's two GitHub Actions attempts failed before recording runner steps; no test result was obtained. Follow-up checks pending.
 
 Added visual project-scoped supervisor/worker grouping, actionable dashboard warnings, paused/group-review board classification and bounded presentation checks. Full browser regression remains pending due to Actions jobs failing before runner allocation.
+
+Simplified task form: collapsed technical options, role-specific choices, stable selects, project-bound unsaved draft guard and direct reuse of supervised mission dialog from the team map. Packaged tests added for draft preservation, navigation and mission shortcut. Actual browser execution still pending.

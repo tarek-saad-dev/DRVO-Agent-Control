@@ -422,6 +422,20 @@ try {
   const rejected=await request('assignAgent',{agentId:'cockpit-23',projectId,role:'executor',expectedUnassigned:true,expectedChatProject:'g-p-'+'c'.repeat(32)});
   assert.equal(rejected.ok,false);
   assert.equal((await request('orchStatus')).data.agents['cockpit-23'].projectId,cockpitProject);
+  // A task draft is scoped to its original project; the project shortcut must not move it.
+  await page.locator('[data-testid=cockpit-project]').filter({hasText:'Cockpit fixture'}).getByRole('button',{name:'New task',exact:true}).click();
+  await page.locator('#tf-title').fill('Unsaved cockpit task');
+  await page.locator('[data-testid=cockpit-project]').filter({hasText:'Supervisor fixture'}).getByRole('button',{name:'Open project',exact:true}).click();
+  assert.equal(await page.locator('#project-title').textContent(),'Cockpit fixture');
+  assert.equal(await page.locator('#tf-title').inputValue(),'Unsaved cockpit task');
+  assert.match(await page.locator('#task-form-feedback').textContent(),/Save or discard/);
+  await page.locator('#tf-discard').click();
+  await page.locator('[data-testid=cockpit-project]').filter({hasText:'Supervisor fixture'}).getByRole('button',{name:'Open project',exact:true}).click();
+  assert.equal(await page.locator('#project-title').textContent(),'Supervisor fixture');
+  await page.locator('[data-testid=cockpit-project]').filter({hasText:'Cockpit fixture'}).getByRole('button',{name:'Team',exact:true}).click();
+  await page.locator('[data-worker-id=cockpit-22] [data-testid=cockpit-new-mission]').click();
+  assert.match(await page.locator('#dlg-body').textContent(),/New supervised mission/);
+  await page.click('[data-testid=dlg-cancel]');
   const cockpitTask=await request('createTask',{projectId:cockpitProject,title:'Cockpit task',executorId:'cockpit-22',criteria:['evidence']});
   assert.equal(cockpitTask.ok,true,JSON.stringify(cockpitTask));
   await page.locator('[data-testid=cockpit-project]').filter({hasText:'Cockpit fixture'}).getByRole('button',{name:'Open project',exact:true}).click();
