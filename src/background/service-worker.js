@@ -779,7 +779,7 @@ const handlers = {
   },
   async executionQueue({ agentId }) { return (await fetchQueue(agentId)) || []; },
   async agentHub({ agentId }) { return await fetchHub(agentId); },
-  async send({ agentId, command, liveConfirmed, unitId = null, executionRequestId = null }) {
+  async send({ agentId, command, liveConfirmed, unitId = null, executionRequestId = null, preparedText = null }) {
     await storageGuard();
     const o = await getOrch();
     if (!unitId) {
@@ -801,6 +801,7 @@ const handlers = {
     if (!u) throw new Error('unknown-task');
     if (u.agentId !== agentId) { await log('command.rejected', `Instruction ${unitId} belongs to another agent`, { agentId, level: 'warn' }); throw new Error('wrong-task-association'); }
     if (u.status !== 'awaiting-operator') throw new Error('not-awaiting-send');
+    if (u.evidenceRefreshRequired && preparedText!==u.prepared) throw new Error('mission-reload-updated-instruction');
     await o.beginOperatorSend(unitId, agentId); // throws orchestration-paused when global/project/agent is paused
     let r;
     try {
