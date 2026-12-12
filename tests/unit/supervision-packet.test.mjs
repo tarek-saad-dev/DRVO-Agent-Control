@@ -301,3 +301,41 @@ test('shared supervisor serializes worker reviews in FIFO order and rejects cros
   assert.equal(restored.supervisorQueues().s.current.rootId,'task-w2');
   assert.equal(transport.sent.length,0);
 });
+
+
+test('reported failure in the tenth test cannot be approved or silently dropped',()=>{
+  const {o}=setup();markSent(o,'t');
+  const result=workerResult(['t:c1','t:c2']);
+  result.tests=Array.from({length:10},(_,i)=>({name:'Check '+i,result:i===9?'FAIL':'PASS',note:'Worker reported'}));
+  o.operatorPacket('t',packet(o,'t',result));
+  const review=pending(o,'review');markSent(o,review.id);
+  assert.equal(o.state.tasks.t.workerReport.tests.length,10);
+  for(const decision of [{...reviewResult(),action:'COMPLETE'},reviewResult()]){
+    assert.throws(()=>o.operatorPacket(review.id,packet(o,review.id,decision)),/mission-reported-tests-failed/);
+  }
+  assert.equal(o.state.tasks[review.id].status,'awaiting-response');
+  assert.ok(o.state.tasks.t.criteria.every(c=>c.state==='under-review'));
+  o.operatorPacket(review.id,packet(o,review.id,{...reviewResult('rework'),action:'VERIFY'}));
+  const next=pending(o,'work');assert.ok(next);
+  assert.equal(o.state.tasks.t.lastSupervisorDecision.evidenceAssessment.independentlyVerified,false);
+  assert.deepEqual(o.state.tasks.t.lastSupervisorDecision.evidenceAssessment.failed,['Check 9']);
+  markSent(o,next.id);
+  o.operatorPacket(next.id,packet(o,next.id,workerResult(['t:c1','t:c2'])));
+  const final=pending(o,'review');markSent(o,final.id);
+  o.operatorPacket(final.id,packet(o,final.id,{...reviewResult(),action:'COMPLETE'}));
+  assert.equal(o.rootStatus('t'),'accepted');
+  assert.equal(o.state.tasks.t.lastSupervisorDecision.evidenceAssessment.status,'reported-only');
+  assert.equal(o.state.tasks.t.lastSupervisorDecision.evidenceAssessment.independentlyVerified,false);
+});
+test('absence of structured evidence is distinguished from worker-reported passing tests',()=>{
+  const {o}=setup();markSent(o,'t');
+  const result=workerResult(['t:c1']);
+  result.refs={repos:[],files:[],branches:[],commits:[],prs:[]};result.tests=[];
+  o.operatorPacket('t',packet(o,'t',result));
+  const review=pending(o,'review');
+  assert.match(review.prepared,/no-structured-evidence/);
+  markSent(o,review.id);
+  o.operatorPacket(review.id,packet(o,review.id,{...reviewResult('rework'),action:'VERIFY'}));
+  assert.equal(o.state.tasks.t.lastSupervisorDecision.evidenceAssessment.status,'no-structured-evidence');
+  assert.equal(o.state.tasks.t.lastSupervisorDecision.evidenceAssessment.independentlyVerified,false);
+});
