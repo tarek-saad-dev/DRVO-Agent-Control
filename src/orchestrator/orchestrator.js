@@ -245,6 +245,11 @@ export class Orchestrator {
     if (mission) {
       if (!supervisorId) throw new Error('mission-supervisor-required');
       this.#validateAgentSupervisor(ex, supervisorId);
+      const ensureDistinct = (values) => {
+        if (new Set(values).size !== values.length) throw new Error('mission-duplicate-criteria');
+      };
+      ensureDistinct(criteria);
+      for (const sub of subtasks) ensureDistinct(sub.criteria || []);
     }
     for (const d of dependsOn) if (!this.state.tasks[d]) throw new Error(`unknown dependency ${d}`);
     for (const d of dependsOn) if (this.state.tasks[d].projectId !== p.id) throw new Error('cross-project-dependency');
@@ -724,6 +729,7 @@ export class Orchestrator {
     if (!u) throw new Error('unknown-task');
     if (u.status !== 'awaiting-response') throw new Error('not-awaiting-result');
     const root = this.state.tasks[u.rootId];
+    if (this.#autonomous(this.#agent(u.agentId))) throw new Error('packet-operator-only');
     const packet = parseSupervisionPacket(raw, u, root);
     return this.operatorResult(unitId, packet.result);
   }
