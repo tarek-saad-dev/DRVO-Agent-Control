@@ -319,6 +319,27 @@ async function isIdleForUpdate() {
   return !o.inflight.size && updateIsIdle({ engineBusy: engine.anyBusy(), orch: o.state, runs, inflight });
 }
 
+// Serialize only the commands that can acquire a mission/Auto Continue agent.
+let missionModeTail = Promise.resolve();
+const missionModeCommands = new Set(['createTask','updateTask','acStart','acResume']);
+function withMissionMode(fn) {
+  const next = missionModeTail.then(fn);
+  missionModeTail = next.catch(()=>{});
+  return next;
+}
+function hasActiveMission(o, agentId) {
+  return Object.values(o.state.tasks).some(r=>r.id===r.rootId && r.mission &&
+    (r.agentId===agentId || r.supervisorId===agentId) && !['accepted','cancelled'].includes(o.rootStatus(r.id)));
+}
+async function requireIdleAutoContinue(ids) {
+  const {runs}=await autoContinue.snapshot();
+  for(const id of new Set(ids.filter(Boolean))) {
+    if(['running','paused'].includes(runs[id]?.status) || engine.isBusy(id)) throw new Error('Stop Auto Continue and finish any in-flight command before using this agent in a supervised mission.');
+  }
+}
+async function requireNoMission(agentId) {
+  if(hasActiveMission(await getOrch(),agentId)) throw new Error('This agent has an active supervised mission. Complete or cancel it before starting Auto Continue.');
+}
 let inlineUpdateAction = false, pendingMutations = 0;
 const updateReads = new Set(['inlineUpdateStatus','inlineUpdateStart','inlineUpdateReload','deployStatus','checkUpdate','orchStatus','acStatus','isReadyForNextPrompt','refreshReadiness','executionQueue','agentHub','storageStats','historyStats','historyQuery']);
 const runningVersion = () => chrome.runtime.getManifest().version;
@@ -532,6 +553,10 @@ const orchHandlers = {
   // ----- tasks -----
   async createTask(spec) {
     const o = await getOrch();
+    if (spec.mission && Object.values(spec.mission).some(v=>typeof v==='string'&&v.trim())) {
+      const supervisorId = spec.supervisorId === undefined ? o.state.agents[spec.executorId]?.defaultSupervisorId : spec.supervisorId;
+      await requireIdleAutoContinue([spec.executorId,supervisorId]);
+    }
     const id = newId('t');
     const r = o.createTask({
       id, projectId: spec.projectId, title: String(spec.title || '').trim().slice(0, 120) || 'Untitled task',
@@ -551,7 +576,11 @@ const orchHandlers = {
     await o.flush();
     return revised;
   },
-  async updateTask({ taskId, patch }) { (await getOrch()).updateTask(taskId, patch); },
+  async updateTask({ taskId, patch }) {
+    const o=await getOrch(), r=o.state.tasks[taskId];
+    if(r?.mission && (patch.executorId || patch.supervisorId !== undefined)) await requireIdleAutoContinue([patch.executorId || r.agentId,patch.supervisorId === undefined ? r.supervisorId : patch.supervisorId]);
+    o.updateTask(taskId,patch);
+  },
   async addBlocker({ taskId, text }) { return (await getOrch()).addBlocker(taskId, text); },
   async resolveBlocker({ taskId, blockerId, resolution }) { return (await getOrch()).resolveBlocker(taskId, blockerId, resolution); },
   async addRefs({ taskId, refs, tests }) { (await getOrch()).addRefs(taskId, refs, tests); },
@@ -783,6 +812,7 @@ const handlers = {
     return autoContinue.setConfig(agentId, patch || {});
   },
   async acStart({ agentId }) {
+    await requireNoMission(agentId);
     const a = await getAgent(agentId);
     if (!a) throw Error('agent-not-found');
     if (a.review) throw Error('needs-review');
@@ -799,7 +829,7 @@ const handlers = {
     return autoContinue.start(agentId);
   },
   async acPause({ agentId }) { return autoContinue.pause(agentId); },
-  async acResume({ agentId }) { return autoContinue.resume(agentId); },
+  async acResume({ agentId }) { await requireNoMission(agentId); return autoContinue.resume(agentId); },
   async acStop({ agentId }) {
     engine.stop(agentId); // also cancels a continuation still in its armed window
     return autoContinue.stop(agentId, 'operator');
@@ -829,7 +859,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   Promise.resolve()
     .then(async () => {
       if (mutating && (inlineUpdateAction || await currentUpdateHold())) throw Error('Update pending. Finish the update before starting another action.');
-      return h(msg);
+      return missionModeCommands.has(msg.type) ? withMissionMode(()=>h(msg)) : h(msg);
     })
     .then((data) => sendResponse({ ok: true, data }), (e) => sendResponse({ ok: false, error: String(e?.message || e) }))
     .finally(() => { if (mutating) pendingMutations--; });
