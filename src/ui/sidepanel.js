@@ -17,7 +17,7 @@ function navigateWorkspace(screen){
   if(!isWorkspace)return;
   document.body.dataset.workspaceScreen=screen;
   for(const a of document.querySelectorAll('.workspace-nav a[data-screen]')){
-    if(a.dataset.screen===screen&&(screen!=='advanced'||a.id==='workspace-advanced'))a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');
+    if((a.dataset.screen===screen||(screen==='project'&&a.dataset.screen==='projects'))&&(screen!=='advanced'||a.id==='workspace-advanced'))a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');
   }
   window.scrollTo(0,0);
 }

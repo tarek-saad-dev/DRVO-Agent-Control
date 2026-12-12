@@ -491,6 +491,12 @@ try {
   await page.keyboard.press('Escape');
   await page.locator('.workspace-nav a[data-screen="projects"]').click();
   assert.equal(await page.locator('#advanced-workspace').isHidden(),true);
+  await page.locator('.workspace-nav a[data-screen="agents"]').click();
+  assert.equal(await page.locator('#agent-list').isVisible(),true);
+  assert.equal(await page.locator('#h-cmd').isVisible(),true);
+  await page.locator('.workspace-nav a[data-screen="attention"]').click();
+  assert.equal(await page.locator('#h-queues').isVisible(),true);
+  await page.locator('.workspace-nav a[data-screen="projects"]').click();
   await page.locator('#cockpit-new').click();
   await page.locator('[data-testid=onboarding-name]').fill('Scratch fixture');
   await page.locator('[data-testid=onboarding-goal]').fill('Start with a supervisor only');

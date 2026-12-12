@@ -233,7 +233,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
         el('div',{class:'bar'},el('span',{style:'width:'+progress.percent+'%'})),el('div',{class:'small muted'},progress.verified+'/'+progress.items+' verified criteria'),
         el('div',{class:'row'},el('button',{class:'primary',onclick:()=>openProject(p.id)},'Open project'),el('button',{class:'ghost',onclick:()=>openProject(p.id,'h-team')},'Team'),el('button',{class:'ghost',onclick:()=>onboarding.open(p.id)},team.some(a=>a.role==='supervisor')?'Add chat':'Continue setup'),el('button',{class:'ghost',onclick:()=>{if(openProject(p.id)){$('task-form-box').open=true;$('tf-title').focus();}}},'New task')));
     });
-    $('cockpit-projects').replaceChildren(...(cards.length?cards:[el('p',{class:'muted small'},'No managed projects yet. Set up an existing ChatGPT team below, or create a project manually.')]));
+    $('cockpit-projects').replaceChildren(...(cards.length?cards:[el('p',{class:'muted small'},'No projects yet. Select + New project to start from scratch, or connect an existing team below.')]));
     const suggestions=discoverProjectTeams(state.agents,s).filter(g=>g.chats.some(a=>!a.assigned || a.role==='executor'&&!a.defaultSupervisorId));
     $('cockpit-discovery').replaceChildren(...(suggestions.length?suggestions.map(g=>el('article',{class:'cockpit-item','data-testid':'cockpit-discovered'},
       el('h3',null,g.name==='Default'?'ChatGPT project · '+g.key.slice(-6):g.name),el('div',{class:'small muted'},g.chats.length+' registered chats · '+g.chats.filter(a=>!a.assigned).length+' not assigned'),
@@ -274,6 +274,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
         el('div',{class:'row'},registry.has(a.id)?el('button',{class:'primary',onclick:()=>openSupervisorInbox(a.id)},'Inbox'):null,registry.has(a.id)?el('button',{class:'ghost',onclick:()=>act(call('focusAgentTab',{agentId:a.id}))},'Open chat'):null)),
       el('div',{class:'cockpit-branches'},...(workers.length?workers.map(worker):[el('p',{class:'small muted'},'No linked workers yet.')]))));
     if(map.unassigned.length)groups.push(el('section',{class:'cockpit-supervisor unassigned','data-testid':'cockpit-team-unassigned'},el('div',{class:'small muted'},'WORKERS WITHOUT A LINKED SUPERVISOR'),el('div',{class:'cockpit-branches'},...map.unassigned.map(worker))));
+    if(!groups.length&&selProject)groups.push(el('div',{class:'cockpit-item'},el('strong',null,'Start with a supervisor'),el('p',{class:'small muted'},'Connect a real ChatGPT conversation. You can add workers later.'),el('button',{class:'primary',onclick:()=>onboarding.open(selProject)},'Set up supervisor')));
     $('cockpit-team-map').replaceChildren(...groups);
   }
   function renderBoard(s,list) {

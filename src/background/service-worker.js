@@ -783,6 +783,13 @@ const handlers = {
     await verify();
     const o=await getOrch(),registry=await getAgents();
     const spec=validateProjectChatBinding({registry,projects:o.state.projects,agents:o.state.agents,projectId,role,url:expectedUrl});
+    // Recheck the visible path of an open supervisor before adding a worker. A saved path
+    // alone cannot authorize a conflicting currently-open conversation.
+    if(spec.supervisorId){
+      const sv=registry.find(a=>a.id===spec.supervisorId);
+      const binding=await resolveBinding(sv,chromeAdapter);
+      if(binding.ok&&visibleChatProject(binding.canonicalUrl)!==visibleChatProject(expectedUrl))throw Error('Supervisor chat project changed. Reopen the saved chat and refresh.');
+    }
     let reg=registry.find(a=>a.id===spec.registeredId);
     if(reg){
       const runs=(await autoContinue.snapshot()).runs;
