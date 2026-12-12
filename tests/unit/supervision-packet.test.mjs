@@ -6,13 +6,13 @@ import { fitMissionInstruction } from '../../src/orchestrator/work-model.js';
 import { packetIdentity, parseSupervisionPacket } from '../../src/orchestrator/supervision-packet.js';
 
 const mission = { objective: 'Fix booking', scope: 'Pricing and capacity', outOfScope: 'Unrelated infrastructure', instructions: 'Verify before completion' };
-const setup = (store = null) => {
+const setup = (store = null, requirements = '') => {
   const transport = new SimulatedTransport();
   const o = new Orchestrator({ transport, store });
   o.addProject({ id:'p' });
   for (const [id,role] of [['w','executor'],['s','supervisor']]) o.addAgent({ id, role, projectId:'p', adapterId:'chrome-chatgpt' });
   o.setAgentSupervisor('w','s');
-  o.createTask({ id:'t', projectId:'p', title:'Booking', executorId:'w', criteria:['Price verified','Capacity verified'], mission });
+  o.createTask({ id:'t', projectId:'p', title:'Booking', executorId:'w', criteria:['Price verified','Capacity verified'], mission, requirements });
   return { o, transport };
 };
 const workerResult = (claimed=[]) => ({
@@ -480,5 +480,27 @@ test('oversized owner requirements hold work without preparing or dispatching, i
   const restored=await Orchestrator.restore({store,transport});
   assert.equal(restored.state.tasks.oversized.status,'blocked');
   assert.equal(restored.state.tasks.oversized.prepared,null);
+  assert.equal(transport.sent.length,0);
+});
+
+test('oversized latest worker report cannot disappear from a supervisor review',async()=>{
+  const store=new MemoryStore();
+  const {o,transport}=setup(store,'r'.repeat(2000));
+  markSent(o,'t');
+  const report={...workerResult(['t:c1','t:c2']),summary:'s'.repeat(600),remaining:'r'.repeat(300),proposedNext:'n'.repeat(300)};
+  o.operatorPacket('t',packet(o,'t',report));
+  const review=Object.values(o.state.tasks).find(u=>u.kind==='review');
+  assert.ok(review);
+  assert.equal(review.status,'blocked');
+  assert.equal(review.blockedReason,'mission-instruction-too-long');
+  assert.equal(review.prepared,null);
+  assert.equal(review.attempts,0);
+  assert.equal(o.state.tasks.t.workerReport.summary,report.summary);
+  assert.notEqual(o.rootStatus('t'),'accepted');
+  await assert.rejects(async()=>o.beginOperatorSend(review.id,'s'),/not-awaiting-send/);
+  await o.flush();
+  const restored=await Orchestrator.restore({store,transport});
+  assert.equal(restored.state.tasks[review.id].status,'blocked');
+  assert.equal(restored.state.tasks.t.workerReport.summary,report.summary);
   assert.equal(transport.sent.length,0);
 });
