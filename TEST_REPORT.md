@@ -1,5 +1,9 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## v0.5.5 targeted correction candidate
+
+PR #31 baseline Clean build 48923181446 passed: 184 unit tests passed, one skipped, zero failed; 29 central/update tests passed; packaged supervised lifecycle passed. Named rework preserves unaffected claims pending review across restoration. v0.5.4 full regression 48922309045 failed one obsolete Auto Continue label assertion; isolated rollback 48922814589 failed three scenarios relying on production seed agents no longer shipped. Updated test-only fixtures and assertions; no production seed change. Final v0.5.5 CI and prior-version rollback/full-suite re-run pending. No real conversation sends or installed device verification.
+
 ## Exact-commit Actions evidence and freshness checkpoint
 
 Baseline v0.5.4 CI 48921275529 passed. Subsequent CI 48921535869 failed the static live-isolation scan due to the added preparedText argument. Updated the assertion to require the new signature, actual task-associated submit location and freshness guard; retained the four-call-site and live authorization assertions. Added tests for bounded exact-SHA Actions results, mismatched repository/commit, unavailable Actions results, and supervisor evidence refresh. Latest combined candidate CI pending. No real repository, production deployment, or local install verification.

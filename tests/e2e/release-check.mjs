@@ -156,10 +156,16 @@ await t('Extension from the extracted zip loads with the fixed id used by the la
   return { extensionId: id, launcherArgs: `--app=${appArg}` };
 });
 
-let firstState;
+// Production ships an empty seed registry. Populate only disposable test profiles.
+const fixtureAgents = [
+  {id:'release-fixture-one',name:'DRVO Test Agent',project:'Default',targetId:'chatgpt',environment:'Test',conversationId:'00000000-0000-4000-8000-000000000001',conversationUrl:'https://chatgpt.com/c/00000000-0000-4000-8000-000000000001',tabId:null,connection:'unknown',review:null},
+  {id:'release-fixture-two',name:'DRVO Project Test Agent',project:'Default',targetId:'chatgpt',environment:'Test',conversationId:'00000000-0000-4000-8000-000000000002',conversationUrl:'https://chatgpt.com/c/00000000-0000-4000-8000-000000000002',tabId:null,connection:'unknown',review:null},
+];
+const seedFixture = `chrome.storage.local.get('profileInstanceId').then(s=>chrome.storage.local.set({agents:${JSON.stringify(fixtureAgents)}.map(a=>({...a,profileInstanceId:s.profileInstanceId,createdAt:Date.now(),lastLiveSubmitAt:null,source:'test-fixture'})),seedApplied:${JSON.stringify(fixtureAgents.map(a=>a.conversationUrl))}}))`;
 await t('Launcher URL opens the workspace window; state set there persists across a restart', async () => {
   let ws = await launchApp();
   await ws.waitFor(`!!document.querySelector('[data-testid=orchestration]') && document.body.classList.contains('workspace')`);
+  await ws.evaluate(seedFixture);
   await ws.waitFor(`[...document.querySelectorAll('[data-testid=agent]')].some((e) => e.textContent.includes('DRVO Test Agent'))`);
   // The workspace wires its controls during initWorkspaceUI, after the first agent render:
   // wait for the run-state pill (set by the first workspace render) before clicking anything.
@@ -176,7 +182,7 @@ await t('Launcher URL opens the workspace window; state set there persists acros
   await ws.waitFor(`document.querySelectorAll('[data-testid=orch-project][data-project-id^="demo-"]').length === 2`);
   const s = await ws.evaluate(`chrome.storage.local.get(null)`);
   assert(s.settings.liveEnabled === true, 'settings persisted');
-  assert(s.agents.length === first.agents.length && s.agents.filter((a) => a.name === 'DRVO Test Agent').length === 1, 'seeded agent persisted exactly once');
+  assert(s.agents.length === first.agents.length && s.agents.filter((a) => a.name === 'DRVO Test Agent').length === 1, 'synthetic agent persisted exactly once');
   assert(Object.keys(s['orchestrator.v2'].projects).filter((p) => p.startsWith('demo-')).length === 2, 'orchestration checkpoint persisted');
   assert(['idle', 'paused', 'stopped'].includes(s['orchestrator.v2'].run), 'no run auto-resumed');
   await ws.send('HeapProfiler.collectGarbage');
@@ -190,7 +196,7 @@ await t('Launcher URL opens the workspace window; state set there persists acros
   await ws.evaluate(`document.querySelector('[data-testid=orch-delete-demo]').click()`);
   await ws.waitFor(`document.querySelectorAll('[data-testid=orch-project][data-project-id^="demo-"]').length === 0`);
   await ws.close();
-  return { launcherArg: `--app=${appArg}`, launcherHandoffExit: ws.launcherExit, persisted: ['settings.liveEnabled', 'agents (seed applied once)', 'orchestrator.v2'], workspaceHeapMB: +(metrics.JSHeapUsedSize / 1048576).toFixed(2), workspaceDomNodes: metrics.Nodes, storageBytes: bytes };
+  return { launcherArg: `--app=${appArg}`, launcherHandoffExit: ws.launcherExit, persisted: ['settings.liveEnabled', 'synthetic agent registry', 'orchestrator.v2'], workspaceHeapMB: +(metrics.JSHeapUsedSize / 1048576).toFixed(2), workspaceDomNodes: metrics.Nodes, storageBytes: bytes };
 });
 for (const close of openBrowsers) await close();
 
@@ -235,17 +241,19 @@ await t('Upgrade from the installed 0.1.0 folder and rollback: same id, data kep
       await sleep(1500);
       const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, at.result.sessionId);
       await send('Target.closeTarget', { targetId: tg.result.targetId });
+      if(r.error||r.result?.exceptionDetails) throw new Error('Fixture evaluation failed: '+JSON.stringify(r.error||r.result.exceptionDetails));
       return r.result?.result?.value;
     };
     const load = async (dir) => { const r = await send('Extensions.loadUnpacked', { path: dir }); assert(r.result?.id, JSON.stringify(r)); await sleep(1500); return r.result.id; };
     const id = await load(prev);
     assert(id === extIdFromLauncher, 'same id');
     assert(await evalExt(id, 'chrome.runtime.getManifest().version') === '0.1.0', 'old version running');
+    await evalExt(id, seedFixture);
     await evalExt(id, `chrome.storage.local.get('settings').then((s) => chrome.storage.local.set({ upgradeProbe: 'from-0.1.0', settings: { ...(s.settings || {}), liveEnabled: true } }))`);
     assert(await load(extDir) === id, 'upgrade keeps the id');
     const up = await evalExt(id, `chrome.runtime.sendMessage({ type: 'createProject', name: 'Upgrade test' }).then(() => new Promise((r) => setTimeout(r, 500))).then(() => chrome.storage.local.get(null)).then((s) => ({ v: chrome.runtime.getManifest().version, probe: s.upgradeProbe, live: s.settings.liveEnabled, agents: s.agents.map((a) => a.name), projects: Object.keys(s['orchestrator.v2'].projects).length }))`);
     assert(up.live === false, 'live submissions switched OFF by the upgrade (were ON in 0.1.0)');
-    assert(up.v === rel.name.split('-').pop() && up.probe === 'from-0.1.0' && up.agents.filter((n) => n === 'DRVO Test Agent').length === 1 && up.agents.includes('DRVO Project Test Agent') && up.projects === 1, `upgrade: existing agent kept once, new seed applied: ${JSON.stringify(up)}`);
+    assert(up.v === rel.name.split('-').pop() && up.probe === 'from-0.1.0' && up.agents.filter((n) => n === 'DRVO Test Agent').length === 1 && up.agents.includes('DRVO Project Test Agent') && up.projects === 1, `upgrade: existing agent kept once, test registry preserved: ${JSON.stringify(up)}`);
     assert(await load(prev) === id, 'rollback keeps the id');
     const back = await evalExt(id, `chrome.storage.local.get(null).then((s) => ({ v: chrome.runtime.getManifest().version, probe: s.upgradeProbe, agentsShown: document.querySelectorAll('[data-testid=agent]').length }))`);
     assert(back.v === '0.1.0' && back.probe === 'from-0.1.0' && back.agentsShown >= 1, `rollback ${JSON.stringify(back)}`);
@@ -282,11 +290,13 @@ await t('Upgrade from the previous release and rollback: same id; agents, settin
       await sleep(1500);
       const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, at.result.sessionId);
       await send('Target.closeTarget', { targetId: tg.result.targetId });
+      if(r.error||r.result?.exceptionDetails) throw new Error('Fixture evaluation failed: '+JSON.stringify(r.error||r.result.exceptionDetails));
       return r.result?.result?.value;
     };
     const load = async (dir) => { const r = await send('Extensions.loadUnpacked', { path: dir }); assert(r.result?.id, JSON.stringify(r)); await sleep(1500); return r.result.id; };
     const id = await load(prev);
     assert(id === extIdFromLauncher, 'same id');
+    await evalExt(id, seedFixture);
     const before = await evalExt(id, `chrome.storage.local.get('settings').then((s) => chrome.storage.local.set({ upgradeProbe: 'from-${prevVer}', settings: { ...(s.settings || {}), liveEnabled: true } })).then(() => chrome.storage.local.get(null)).then((s) => ({ v: chrome.runtime.getManifest().version, agents: s.agents.map((a) => a.id) }))`);
     assert(before.v === prevVer && before.agents.length === 2, JSON.stringify(before));
     assert(await load(extDir) === id, 'upgrade keeps the id');

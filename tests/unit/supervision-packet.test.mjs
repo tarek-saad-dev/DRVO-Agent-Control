@@ -417,3 +417,34 @@ test('a commit check after a review was sent never rewrites that instruction',()
   assert.equal(review.prepared,before);
   assert.notEqual(review.evidenceRefreshRequired,true);
 });
+
+
+test('named mission rework repeats only affected criteria and reviews all remaining claims after restoration',async()=>{
+  const store=new MemoryStore();
+  const {o,transport}=setup(store);
+  markSent(o,'t');
+  o.operatorPacket('t',packet(o,'t',workerResult(['t:c1','t:c2'])));
+  const review=pending(o,'review');
+  markSent(o,review.id);
+  o.operatorPacket(review.id,packet(o,review.id,{...reviewResult('rework',['t:c2']),action:'REWORK'}));
+  const criteria=o.state.tasks.t.criteria;
+  assert.equal(criteria[0].state,'claimed');
+  assert.equal(criteria[1].state,'rework');
+  assert.ok(criteria[0].evidence.some(e=>e.kind==='executor-claim'));
+  assert.ok(!criteria[0].evidence.some(e=>e.kind==='supervisor-review'));
+  assert.deepEqual(pending(o,'work').checklist.map(i=>i.text),['Capacity verified']);
+  await o.flush();
+  const restored=await Orchestrator.restore({store,transport});
+  const correction=pending(restored,'work');
+  assert.deepEqual(correction.checklist.map(i=>i.text),['Capacity verified']);
+  markSent(restored,correction.id);
+  restored.operatorPacket(correction.id,packet(restored,correction.id,workerResult(['t:c2'])));
+  const finalReview=pending(restored,'review');
+  assert.deepEqual(finalReview.reviewCriteria,['t:c1','t:c2']);
+  assert.notEqual(restored.rootStatus('t'),'accepted');
+  markSent(restored,finalReview.id);
+  restored.operatorPacket(finalReview.id,packet(restored,finalReview.id,{...reviewResult(),action:'COMPLETE'}));
+  assert.equal(restored.rootStatus('t'),'accepted');
+  assert.ok(restored.state.tasks.t.criteria.every(c=>c.state==='verified'));
+  assert.equal(transport.sent.length,0);
+});

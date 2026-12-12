@@ -1605,7 +1605,9 @@ export class Orchestrator {
       const affected = named.length ? named : reviewed;
       const ok = reviewed.filter((c) => !affected.includes(c));
       for (const c of affected) this.#setCriterion(c, 'rework', { kind: 'supervisor-rework', by: reviewTask.agentId, source, note: notes, ref: reviewTask.id });
-      for (const c of ok) this.#setCriterion(c, root.mission ? 'rework' : 'verified', { kind: root.mission ? 'supervisor-rework' : 'supervisor-review', by: reviewTask.agentId, source, note: root.mission ? 'Not verified during correction: ' + notes : `accepted in partial review: ${notes}`, ref: reviewTask.id });
+      // A named correction must not redo the other claims or grant them unearned credit.
+      // They remain claimed and join the next review alongside the corrected criteria.
+      for (const c of ok) this.#setCriterion(c, root.mission ? 'claimed' : 'verified', { kind: root.mission ? 'review-deferred' : 'supervisor-review', by: reviewTask.agentId, source, note: root.mission ? 'Review deferred until the targeted correction is returned: ' + notes : `accepted in partial review: ${notes}`, ref: reviewTask.id });
       this.#emit('supervisor.rework', { taskId: parent.id, rootId: root.id, notes, criteria: affected.length, audit: true });
       if ((root.reworkRounds || 0) + 1 > this.limits.maxReworkRounds) { this.#emit('supervisor.rework-limit', { taskId: parent.id, audit: true }); if (root.mission) this.addBlocker(root.id, 'Supervisor correction limit reached. Owner decision required.'); return; }
       root.reworkRounds = (root.reworkRounds || 0) + 1;

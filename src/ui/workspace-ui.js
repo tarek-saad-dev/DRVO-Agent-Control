@@ -19,7 +19,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
   const $ = (id) => document.getElementById(id);
   let selProject = null;
   let view = 'tasks';
-  const hist = { cursor: null, items: [] };
+  const hist = { cursor: null, items: [], generation: 0, loading: false };
   const open = new Set(); // expanded task cards
   const snap = () => state.orch;
   const act = (p, okMsg) => p.then((r) => { if (okMsg) setStatus(okMsg, 'ok'); return r; }).catch(showErr);
@@ -439,11 +439,22 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
 
   // ---------- history ----------
   async function loadHistory(reset = true) {
-    if (reset) { hist.cursor = null; hist.items = []; }
+    if (!reset && hist.loading) return;
+    if (reset) {
+      hist.cursor=null;
+      hist.items=[];
+      // Remove old results synchronously; a late response must never enter a newer query.
+      $('hist').replaceChildren(el('li',{class:'muted'},'Loading history…'));
+      $('hist-more').hidden=true;
+    }
+    const generation=++hist.generation;
+    hist.loading=true;
+    $('hist-more').disabled=true;
     const filter = { text: $('hist-text').value || null, cls: $('hist-cls').value || null, limit: 40, before: hist.cursor };
     if ($('hist-scope').value === 'project' && selProject) filter.projectId = selProject;
     try {
       const r = await call('historyQuery', filter);
+      if(generation!==hist.generation) return;
       hist.items.push(...r.items);
       hist.cursor = r.nextCursor;
       $('hist').replaceChildren(...hist.items.map((e) => el('li', { class: e.level, 'data-testid': 'hist-item', 'data-cls': e.cls },
@@ -452,8 +463,19 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
       if (!hist.items.length) $('hist').append(el('li', { class: 'muted' }, 'No matching records.'));
       $('hist-more').hidden = !hist.cursor;
       const st = await call('historyStats');
+      if(generation!==hist.generation) return;
       $('hist-stats').textContent = `${st.audit} audit · ${st.diag} diagnostic · ${(st.bytes / 1024).toFixed(1)} KB`;
-    } catch (e) { showErr(e); }
+    } catch (e) {
+      if(generation===hist.generation) {
+        if(reset) $('hist').replaceChildren(el('li',{class:'muted'},'History search failed.'));
+        showErr(e);
+      }
+    } finally {
+      if(generation===hist.generation) {
+        hist.loading=false;
+        $('hist-more').disabled=false;
+      }
+    }
   }
 
   async function exportAudit() {

@@ -1,7 +1,7 @@
 // End-to-end tests: load the unpacked extension in Chromium and drive it against the local mock page.
 // Usage: npm run test:e2e   (needs the `playwright` package and its Chromium)
 import { chromium } from 'playwright';
-import { mkdtemp, mkdir, writeFile, rm, stat, readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, stat, readdir, readFile, cp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +15,7 @@ const M = (id, q = '') => `http://127.0.0.1:${PORT}/mock/c/${id}${q ? `?${q}` : 
 const CMD = 'Respond with DRVO_CONTROL_TEST_OK only.';
 
 const results = [];
-let context, extId, panel, userDataDir;
+let context, extId, panel, userDataDir, fixtureDir;
 let LE = null, LS = null, LIVE_PROJECT = null; // Phase 02 live-path agents (checked again after the restart)
 
 async function launch() {
@@ -23,7 +23,7 @@ async function launch() {
     channel: 'chromium',
     headless: true,
     viewport: { width: 1200, height: 900 },
-    args: [`--disable-extensions-except=${root}`, `--load-extension=${root}`],
+    args: [`--disable-extensions-except=${fixtureDir}`, `--load-extension=${fixtureDir}`],
   });
   let [sw] = context.serviceWorkers();
   if (!sw) sw = await context.waitForEvent('serviceworker');
@@ -60,12 +60,16 @@ async function register(canonicalUrl, name, project = 'Phase01') {
   await panel.fill('[data-testid=add-name]', name);
   await panel.fill('[data-testid=add-project]', project);
   await panel.click('[data-testid=add-submit]');
-  await panel.locator('[data-testid=agent]', { hasText: name }).waitFor();
-  return agentByName(name);
+  await panel.waitForFunction(async n => (await chrome.storage.local.get('agents')).agents?.some(a=>a.name===n),name);
+  const agent=await agentByName(name);
+  await panel.locator(`[data-testid=agent][data-agent-id="${agent.id}"]`).waitFor();
+  return agent;
 }
 
 async function selectAgent(name) {
-  const card = panel.locator('[data-testid=agent]', { hasText: name });
+  const agent=await agentByName(name);
+  assert(agent, 'agent registered: '+name);
+  const card = panel.locator(`[data-testid=agent][data-agent-id="${agent.id}"]`);
   const btn = card.locator('[data-testid=select]');
   if (await btn.isEnabled()) await btn.click();
   await panel.waitForFunction((n) => document.querySelector('[data-testid=workspace] strong')?.textContent === n, name);
@@ -111,7 +115,15 @@ async function main() {
   await mkdir(evidenceDir, { recursive: true });
   const server = await startMockServer(PORT);
   userDataDir = await mkdtemp(path.join(tmpdir(), 'drvo-e2e-'));
+  // Exercise the real seeding path using only a disposable copy of the extension.
+  // Never mutate the production seed configuration or the working tree.
+  fixtureDir = await mkdtemp(path.join(tmpdir(), 'drvo-e2e-extension-'));
+  for (const entry of ['manifest.json','src','icons','config']) await cp(path.join(root,entry),path.join(fixtureDir,entry),{recursive:true});
+  await writeFile(path.join(fixtureDir,'config','agents.seed.json'),JSON.stringify({agents:[{
+    name:'DRVO Test Agent',project:'Fixture',environment:'Test',conversationUrl:'https://chatgpt.com/c/00000000-0000-4000-8000-000000000001'
+  }]}));
   await launch();
+  await panel.waitForFunction(async ()=>(await chrome.storage.local.get('agents')).agents?.some(a=>a.name==='DRVO Test Agent'&&a.source==='seed'));
   await msg('setSettings', { patch: { armDelayMs: 500 } });
 
   const alpha = await openMock('alpha');
@@ -639,8 +651,16 @@ async function main() {
     await ws.click('[data-testid=tab-delivery]');
     await ws.waitForFunction(() => document.querySelector('[data-testid=delivery-state]')?.dataset.ready === 'true');
     await ws.click('[data-testid=tab-history]');
-    await ws.fill('[data-testid=hist-text]', 'rewards-ledger-api');
-    await ws.click('[data-testid=hist-search]');
+    // Two overlapping requests: an empty search and the intended filtered search.
+    // A response for the first must not repopulate or mix into the second.
+    await ws.evaluate(() => {
+      const field=document.querySelector('[data-testid=hist-text]');
+      const form=document.querySelector('[data-testid=hist-form]');
+      field.value='';
+      form.requestSubmit();
+      field.value='rewards-ledger-api';
+      form.requestSubmit();
+    });
     await ws.waitForSelector('[data-testid=hist-item]');
     const hits = await ws.$$eval('[data-testid=hist-item]', (els) => els.map((e) => e.dataset.cls + ' ' + e.textContent));
     assert(hits.length >= 1 && hits.every((h) => /rewards-ledger-api/i.test(h)), `history search: ${hits.length}`);
@@ -724,6 +744,7 @@ async function main() {
   await context.close();
   server.close();
   await rm(userDataDir, { recursive: true, force: true });
+  await rm(fixtureDir, { recursive: true, force: true });
 
   const browserVersion = (await chromium.executablePath());
   const summary = { ranAt: new Date().toISOString(), browser: browserVersion, passed: results.filter((r) => r.pass).length, failed: results.filter((r) => !r.pass).length, results, resources };
@@ -742,4 +763,4 @@ async function dirSize(d) {
   return total;
 }
 
-main().catch(async (e) => { console.error(e); await context?.close().catch(() => {}); process.exit(2); });
+main().catch(async (e) => { console.error(e); await context?.close().catch(() => {}); for(const dir of [userDataDir,fixtureDir])if(dir)await rm(dir,{recursive:true,force:true}).catch(()=>{}); process.exit(2); });
