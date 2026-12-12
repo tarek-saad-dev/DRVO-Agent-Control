@@ -1405,6 +1405,40 @@ export class Orchestrator {
     }
   }
 
+  // Derive shared context from the existing checkpoint, not a duplicate memory store.
+  // Only completed supervised missions in the exact same project qualify.
+  #projectMemory(root) {
+    if (!root?.mission || !root.projectId) return [];
+    const entries = [], seen = new Set([root.id]);
+    const shorten = (value, max) => {
+      const s = String(value || '');
+      return s.length > max ? s.slice(0, max - 1) + '…' : s;
+    };
+    const add = (id, relation) => {
+      if (entries.length >= 3 || seen.has(id)) return;
+      seen.add(id);
+      const t = this.state.tasks[id];
+      if (!t || t.id !== t.rootId || t.kind !== 'work' || t.projectId !== root.projectId ||
+        !t.mission || t.cancelled || t.lastSupervisorDecision?.action !== 'COMPLETE' || !this.#rootAccepted(id)) return;
+      const verified = t.criteria.filter(c => c.state === 'verified');
+      entries.push({ rootId: t.id, relation, title: shorten(t.title, 100), scope: shorten(t.mission.scope, 140),
+        verifiedCount: verified.length, criteria: verified.slice(0, 3).map(c => shorten(c.text, 120)),
+        source: 'supervisor-reviewed', independentlyVerified: false });
+    };
+    // Explicit dependencies come first. Then consider up to eight recent completed
+    // same-project mission candidates, stopping after three entries.
+    for (const id of root.dependsOn || []) add(id, 'dependency');
+    let candidates = 0;
+    for (let i = this.state.order.length - 1; i >= 0 && entries.length < 3 && candidates < 8; i--) {
+      const t = this.state.tasks[this.state.order[i]];
+      if (!t || seen.has(t.id) || t.id !== t.rootId || t.projectId !== root.projectId ||
+        !t.mission || t.lastSupervisorDecision?.action !== 'COMPLETE') continue;
+      candidates++;
+      add(t.id, 'recent-project-mission');
+    }
+    return entries;
+  }
+
   #instructionFor(u) {
     const root = this.state.tasks[u.rootId];
     const p = u.projectId ? this.state.projects[u.projectId] : null;
@@ -1417,6 +1451,7 @@ export class Orchestrator {
       decisions: (p?.decisions || []).slice(-8), requester: u.commId ? this.#name(this.state.comms.find((m) => m.id === u.commId)?.from) : null,
       planOwner: u.kind === 'plan',
       workerReport: u.kind === 'review' ? parent?.workerReport || null : null,
+      projectMemory: ['work','review'].includes(u.kind) ? this.#projectMemory(root) : [],
     };
     return buildInstruction(u, ctx);
   }
