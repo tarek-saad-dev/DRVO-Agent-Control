@@ -587,6 +587,12 @@ const orchHandlers = {
   async verifyCriteria({ taskId, ids, note, ref }) { return (await getOrch()).verifyCriteria(taskId, ids, { note, ref }); },
   async reopenCriteria({ taskId, ids, note }) { return (await getOrch()).reopenCriteria(taskId, ids, { note }); },
   async requestReview({ taskId }) { return (await getOrch()).requestReview(taskId); },
+  async setMissionPaused({ taskId, paused }) {
+    const o=await getOrch();
+    const changed=o.setMissionPaused(taskId,paused);
+    await o.flush();
+    return changed;
+  },
   async cancelTask({ taskId }) { return (await getOrch()).cancelTask(taskId); },
   async orchApprove({ taskId }) {
     const ok = (await getOrch()).approve(taskId);
