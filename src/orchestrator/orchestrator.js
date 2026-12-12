@@ -425,6 +425,7 @@ export class Orchestrator {
     if (!note || !String(note).trim()) throw new Error('evidence-required');
     if (!Array.isArray(ids)) throw new Error('ids must be an array');
     const r = this.#rootTask(rootId);
+    if (r.mission && r.criteria.some(c=>ids.includes(c.id) && !['claimed','under-review','verified'].includes(c.state))) throw new Error('mission-criterion-not-claimed');
     let n = 0;
     for (const c of r.criteria) {
       if (!ids.includes(c.id) || c.state === 'verified') continue;
@@ -459,7 +460,7 @@ export class Orchestrator {
     if (r.mission && (r.cancelled || r.blockers.some(b=>!b.resolvedAt))) return false;
     const pending = Object.values(this.state.tasks).some((t) => t.kind === 'review' && t.rootId === rootId && !TERMINAL.has(t.status));
     if (pending) return false;
-    const ids = r.criteria.filter((c) => c.state !== 'verified' && c.state !== 'open').map((c) => c.id);
+    const ids = r.criteria.filter((c) => r.mission ? ['claimed','under-review'].includes(c.state) : c.state !== 'verified' && c.state !== 'open').map((c) => c.id);
     if (!ids.length && !r.mission) return false;
     this.#requestReview(latest, ids, `#rereview${this.now().toString(36)}`);
     return true;
@@ -759,6 +760,9 @@ export class Orchestrator {
     if (u.kind === 'review' && !['approved', 'rework'].includes(result.verdict)) throw new Error('verdict-required');
     if (u.kind === 'review' && !String(result.evidence || result.notes || '').trim()) throw new Error('evidence-required');
     const root = this.state.tasks[u.rootId];
+    if (u.kind === 'review' && root?.mission) {
+      if (u.parentId !== this.#latestWork(root.id)?.id || u.agentId !== root.supervisorId) throw new Error('mission-stale-review');
+    }
     if (u.kind === 'review' && root?.mission && result.action != null) {
       validateSupervisorAction(result.action, result.verdict);
       if (result.action === 'COMPLETE' || result.action === 'CONTINUE') {
@@ -1338,6 +1342,9 @@ export class Orchestrator {
           unitId: task.id, round: task.round, agentId: agent.id, missionVersion: root.mission.version,
           source, summary: String(r.summary || task.response?.text || r.evidence || 'No summary supplied').slice(0,600),
           remaining: String(r.remaining || '').slice(0,300), proposedNext: String(r.proposedNext || '').slice(0,300),
+          // Keep current-round evidence separate from the accumulated task evidence.
+          refs: Object.fromEntries(Object.keys(emptyRefs()).map(k=>[k, (r.refs?.[k] || []).slice(0,4).map(v=>String(v).slice(0,150))])),
+          tests: (r.tests || []).slice(0,8).map(t=>({name:String(t.name || '').slice(0,120),result:String(t.result || '').slice(0,12),note:String(t.note || '').slice(0,150)})),
         };
       }
       for (const c of root.criteria) {
