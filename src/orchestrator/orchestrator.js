@@ -788,8 +788,7 @@ export class Orchestrator {
     // Only refresh unsent reviews. A sent or armed command is immutable.
     for (const u of Object.values(this.state.tasks)) {
       if (u.kind==='review' && u.parentId===current.unitId && u.status==='awaiting-operator') {
-        u.prepared=this.#instructionFor(u);
-        u.evidenceRefreshRequired=true;
+        if(this.#prepareInstruction(u)) u.evidenceRefreshRequired=true;
       }
     }
     this.#emit('supervisor.commit-checked',{taskId:current.unitId,rootId:current.rootId,projectId:current.projectId,repo:evidence.repo,sha:evidence.sha,audit:true});
@@ -1157,6 +1156,15 @@ export class Orchestrator {
         if (a) { a.session = 'paused'; a.pausedReason = 'needs-review'; }
       }
     }
+    // Existing persisted drafts may have been clipped by an earlier release. Rebuild
+    // only unsent structured instructions, never an already armed or submitted step.
+    for(const t of Object.values(o.state.tasks)) {
+      const root=o.state.tasks[t.rootId];
+      if(t.status!=='awaiting-operator'||!root?.mission||!['work','review'].includes(t.kind)) continue;
+      const before=t.prepared;
+      if(!o.#prepareInstruction(t)) { changed=true; continue; }
+      if(t.prepared!==before) { t.evidenceRefreshRequired=true; changed=true; }
+    }
     // A service worker wakes often; only record a restore that actually changed state.
     if (changed) { o.#emit('run.restored', { run: o.state.run, migratedFrom: raw.schema || 1 }); await o.#checkpoint(); }
     return o;
@@ -1234,6 +1242,10 @@ export class Orchestrator {
       if (task.status === 'awaiting-operator') task.prepared = null;
       if (task.status !== 'blocked' || task.blockedReason !== problems[0]) { task.blockedReason = problems[0]; this.#set(task, 'blocked', { reason: problems[0] }); }
       return;
+    }
+    if(task.status==='blocked' && task.blockedReason==='mission-instruction-too-long') {
+      try { this.#instructionFor(task); }
+      catch(e) { if(e?.message==='mission-instruction-too-long') return; throw e; }
     }
     const waiting = task.dependsOn.filter((d) => !this.#rootAccepted(d));
     if (task.kind === 'work' && root?.needsContracts) {
@@ -1342,8 +1354,25 @@ export class Orchestrator {
       if (mine.some((t) => t.status === 'awaiting-operator' || t.status === 'awaiting-response' || t.status === 'sending' || (t.status==='needs-review' && this.state.tasks[t.rootId]?.mission))) continue;
       const next = mine.find((t) => this.#runnable(t, now));
       if (!next) continue;
-      next.prepared = this.#instructionFor(next);
+      if(!this.#prepareInstruction(next)) continue;
       this.#set(next, 'awaiting-operator', { preparedHash: textHash(next.prepared) });
+    }
+  }
+
+  // Overflow is an explicit, recoverable hold, not a partial command or a failed send.
+  #prepareInstruction(u) {
+    try {
+      u.prepared=this.#instructionFor(u);
+      return true;
+    } catch(e) {
+      if(e?.message!=='mission-instruction-too-long') throw e;
+      u.prepared=null;
+      if(u.status!=='blocked'||u.blockedReason!==e.message) {
+        u.blockedReason=e.message;
+        this.#set(u,'blocked',{reason:e.message,audit:true});
+        this.#checkpoint();
+      }
+      return false;
     }
   }
 
@@ -1375,11 +1404,11 @@ export class Orchestrator {
 
   async #runTask(agent, task) {
     if (!this.#autonomous(agent)) throw new Error('autonomous dispatch refused for a non-autonomous adapter');
+    // Refuse oversized mission instructions before consuming a dispatch or attempt.
+    if(!this.#prepareInstruction(task)) return;
     task.attempts += 1;
     this.state.dispatches += 1;
-    // `instruction` is the full prepared text (shown in the UI and used for live agents);
-    // `command` is the compact form the local mock transports understand.
-    task.prepared = task.kind === 'context' ? task.command : this.#instructionFor(task);
+    // `instruction` is the full prepared text; `command` is the compact local mock form.
     this.#set(task, 'dispatching', { attempt: task.attempts });
     await this.#checkpoint(); // BEFORE the dispatch: from here on a crash is an unknown outcome
     const key = agent.conversation.key;
