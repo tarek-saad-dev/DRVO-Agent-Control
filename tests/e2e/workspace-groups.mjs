@@ -265,8 +265,12 @@ try {
   const approve={action:'COMPLETE',verdict:'approved',notes:'Fixture approval',reworkCriteria:[],evidence:'Fixture evidence'};
   await paste(await raw(u,approve));await expectError('mission-reported-tests-failed');
   await paste(await raw(u,{action:'VERIFY',verdict:'rework',notes:'Rerun Regression',reworkCriteria:[rootId+':c1'],evidence:'Reported failure'}));await doneImport();
-  u=await step('work');assert.match(u.prepared,/Regression/);await acknowledge(u);await startImport();
+  u=await step('work');assert.match(u.prepared,/Regression/);await acknowledge(u);
+  // Enter the draft BEFORE opening the modal: the native dialog makes background controls inert.
   await page.locator('[data-testid=cmd]').fill('Preserve unrelated draft');
+  assert.equal(await page.locator('[data-testid=cmd]').inputValue(),'Preserve unrelated draft');
+  await startImport();
+  assert.equal(await page.locator('[data-testid=cmd]').inputValue(),'Preserve unrelated draft');
   await paste(await raw(u,workerResult('PASS')),true);await doneImport();
   await page.waitForFunction(()=>document.querySelector('[data-testid=status]').textContent.includes('draft was preserved'));
   assert.equal(await page.locator('[data-testid=cmd]').inputValue(),'Preserve unrelated draft');
