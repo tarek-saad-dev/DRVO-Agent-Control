@@ -62,7 +62,7 @@ function renderAgents() {
   // Rebuild only when something shown in the list changed (log writes and other updates do not
   // re-create the buttons under the operator's pointer), and never under the operator's cursor.
   const sig = JSON.stringify([state.agents, [...readiness], state.ac, state.settings.selectedAgentId,
-    state.orch ? Object.entries(state.orch.agents || {}).map(([id, x]) => [id, x.name, x.role, x.projectId, x.session, x.defaultSupervisorId, state.orch.agentStates?.[id]]) : null, projectLabels(), supervisionCards(state.orch), state.orch?.supervisorQueues]);
+    state.orch ? Object.entries(state.orch.agents || {}).map(([id, x]) => [id, x.name, x.role, x.projectId, x.session, x.defaultSupervisorId, x.missionDefaults?.version, state.orch.agentStates?.[id]]) : null, projectLabels(), supervisionCards(state.orch), state.orch?.supervisorQueues]);
   if (sig === agentsSig && list.childElementCount) return;
   if (list.contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]), textarea')) { agentsDeferred = true; return; }
   agentsDeferred = false;
@@ -152,6 +152,7 @@ function supervisorSummary(agentId) {
     const workers = Object.values(state.orch.agents).filter(w=>w.defaultSupervisorId===agentId&&w.session!=='retired');
     return el('div', {class:'meta','data-testid':'supervisor-summary'},
       'Supervisor · ' + workers.length + ' linked worker(s)',
+      el('div',{class:'row'},el('button',{class:'ghost','data-testid':'supervisor-mission-defaults','data-peer-id':agentId,onclick:e=>supervisorDefaultsDialog(e.currentTarget.dataset.peerId)},a.missionDefaults?'Edit mission defaults v'+a.missionDefaults.version:'Set mission defaults')),
       ...workers.slice(0,5).map(w=>el('div',{class:'row'},
         peerChatButton(w.id,'Open '+w.name,'open-worker-chat'),
         el('span',{class:'small muted'},chatProjectLabel(peerRelation(agentId,w.id))))),
@@ -275,6 +276,33 @@ function missionActionDialog(rootId, action, blockerId=null) {
   dlg.returnValue='';dlg.showModal();
 }
 
+const missionFields=[
+  ['objective','Objective',500],['scope','In scope',500],
+  ['outOfScope','Out of scope',500],['instructions','Owner instructions & priorities',500],
+  ['authority','Supervisor authority',500]
+];
+function supervisorDefaultsDialog(agentId) {
+  const a=state.orch?.agents?.[agentId],dlg=$('dlg'),save=$('dlg-ok');
+  if(!a||a.role!=='supervisor'||a.session==='retired'||dlg.open)return;
+  const defaults=a.missionDefaults||{}, inputs={};
+  $('dlg-body').replaceChildren(el('h3',null,'Supervisor mission defaults'),
+    el('p',null,a.name+' · '+(state.orch.projects[a.projectId]?.name||'Project')),
+    el('p',{class:'small muted'},'Owner-authored template for future missions only. Existing missions are unchanged. Review and customize the fields when creating a mission.'),
+    ...missionFields.map(([key,label,max])=>{
+      const input=el('textarea',{rows:3,maxlength:max,dir:'auto','data-testid':'supervisor-default-'+key},defaults[key]||'');
+      inputs[key]=input;return el('label',null,label,input);
+    }));
+  save.disabled=false;save.textContent='Save defaults';
+  dlg.onclose=async()=>{
+    if(dlg.returnValue!=='ok')return;
+    const mission=Object.fromEntries(Object.entries(inputs).map(([k,n])=>[k,n.value.trim()]));
+    try{
+      await call('setSupervisorMissionDefaults',{agentId,mission,expectedVersion:defaults.version||0});
+      setStatus('Supervisor defaults saved for new missions. Existing missions unchanged.','ok');
+    }catch(err){showErr(err);}
+  };
+  dlg.returnValue='';dlg.showModal();
+}
 function createMissionDialog(agentId) {
   const a=state.orch?.agents?.[agentId];
   const sup=a && state.orch.agents[a.defaultSupervisorId];
@@ -282,12 +310,13 @@ function createMissionDialog(agentId) {
   const dlg=$('dlg'), save=$('dlg-ok');
   if (dlg.open) return;
   const fields=[
-    ['title','Mission title',120],['objective','Objective',500],['scope','In scope',500],
-    ['outOfScope','Out of scope',500],['instructions','Owner instructions',500],['authority','Supervisor authority',500],
+    ['title','Mission title',120],...missionFields,
     ['criteria','Acceptance criteria (one per line)',3000]];
   const inputs={};
+  const defaults=sup.missionDefaults?.projectId===a.projectId?sup.missionDefaults:{};
   $('dlg-body').replaceChildren(el('h3',null,'New supervised mission'),el('p',{class:'small muted'},a.name+' → '+sup.name+'. Creates a task only; does not send any message.'),
-    ...fields.map(([key,label,max])=>{const input=el('textarea',{rows:key==='criteria'?4:2,maxlength:max,dir:'auto','data-testid':'mission-field-'+key});inputs[key]=input;return el('label',null,label,input);}));
+    defaults.version?el('p',{class:'small muted'},'Loaded supervisor defaults v'+defaults.version+'. Review before creating.'):null,
+    ...fields.map(([key,label,max])=>{const input=el('textarea',{rows:key==='criteria'?4:2,maxlength:max,dir:'auto','data-testid':'mission-field-'+key},defaults[key]||'');inputs[key]=input;return el('label',null,label,input);}));
   save.disabled=false;save.textContent='Create mission';
   dlg.onclose=async()=>{
     if(dlg.returnValue!=='ok')return;
