@@ -125,7 +125,7 @@ export function buildInstruction(unit, ctx) {
   }
   const mission = ['work', 'review', 'plan'].includes(unit.kind) ? formatMission(root.mission) : '';
   const protocol = structured ? packetPrompt(unit, root) : '';
-  const checkedCommit = structured && unit.kind === 'review' && workerReport?.commitEvidence ? 'Independent GitHub commit existence check (not CI or deployment): ' + JSON.stringify(workerReport.commitEvidence) : null;
+  const checkedCommit = structured && unit.kind === 'review' && workerReport?.commitEvidence ? 'Independent GitHub commit existence check and bounded observed workflow runs (not overall CI or deployment proof): ' + JSON.stringify(workerReport.commitEvidence) : null;
   return clipInstruction([head, mission, protocol, checkedCommit, ...body].filter(Boolean).join('\n\n'));
 }
 
