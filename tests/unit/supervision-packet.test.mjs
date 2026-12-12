@@ -366,3 +366,32 @@ test('only a whole pasted JSON code fence is accepted; identity validation still
   o.operatorPacket('t','```json\r\n'+raw+'\r\n```');
   assert.ok(pending(o,'review'));
 });
+
+
+test('exact commit evidence belongs to the active round and does not approve criteria',()=>{
+  const {o}=setup();markSent(o,'t');
+  const result=workerResult(['t:c1']);
+  result.refs.repos=['owner/repo'];result.refs.commits=['a'.repeat(40)];
+  o.operatorPacket('t',packet(o,'t',result));
+  const target=o.commitEvidenceTarget('t');
+  const receipt={status:'commit-exists',source:'github-api',repo:'owner/repo',sha:'a'.repeat(40),checkedAt:'2026-12-12T00:00:00.000Z'};
+  assert.throws(()=>o.recordCommitEvidence(target,{...receipt,sha:'b'.repeat(40)}),/mission-unverified-commit/);
+  assert.throws(()=>o.recordCommitEvidence({...target,unitId:'stale'},receipt),/mission-stale-evidence/);
+  assert.equal(o.recordCommitEvidence(target,receipt).sha,receipt.sha);
+  assert.equal(o.commitEvidenceTarget('t').existing.source,'github-api');
+  assert.equal(o.state.tasks.t.criteria[0].state,'under-review');
+  assert.notEqual(o.rootStatus('t'),'accepted');
+  const review=pending(o,'review');markSent(o,review.id);
+  o.operatorPacket(review.id,packet(o,review.id,{...reviewResult(),action:'CONTINUE'}));
+  assert.equal(o.state.tasks.t.lastSupervisorDecision.commitEvidence.sha,receipt.sha);
+  assert.equal(o.state.tasks.t.lastSupervisorDecision.evidenceAssessment.independentlyVerified,false);
+  assert.throws(()=>o.recordCommitEvidence(target,receipt),/mission-exact-commit-required|mission-stale-evidence/);
+});
+test('ambiguous or abbreviated commit references cannot initiate independent lookup',()=>{
+  for(const refs of [{repos:['owner/repo','owner/other'],commits:['a'.repeat(40)]},{repos:['owner/repo'],commits:['abcdef0']},{repos:['../repo'],commits:['a'.repeat(40)]}]){
+    const {o}=setup();markSent(o,'t');
+    const result=workerResult(['t:c1']);Object.assign(result.refs,refs);
+    o.operatorPacket('t',packet(o,'t',result));
+    assert.throws(()=>o.commitEvidenceTarget('t'),/mission-exact-commit-required/);
+  }
+});
