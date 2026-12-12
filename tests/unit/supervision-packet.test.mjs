@@ -355,3 +355,14 @@ test('omitting a previously failed test does not clear it in a later report',()=
   assert.throws(()=>o.operatorPacket(second.id,packet(o,second.id,{...reviewResult(),action:'COMPLETE'})),/mission-reported-tests-failed/);
   assert.throws(()=>o.verifyCriteria('t',['t:c1'],{note:'Manual approval'}),/mission-reported-tests-failed/);
 });
+
+test('only a whole pasted JSON code fence is accepted; identity validation still applies',()=>{
+  const {o}=setup();markSent(o,'t');
+  const raw=packet(o,'t',workerResult(['t:c1']));
+  assert.throws(()=>o.operatorPacket('t','Explanation before JSON\n'+raw),/packet-invalid-json/);
+  assert.throws(()=>o.operatorPacket('t','```json\n'+packet(o,'t',workerResult(['t:c1']),{agentId:'s'})+'\n```'),/packet-identity-mismatch/);
+  assert.throws(()=>o.operatorPacket('t','```json\n'+raw+'\n```\nAnother response'),/packet-invalid-json/);
+  assert.equal(o.state.tasks.t.status,'awaiting-response');
+  o.operatorPacket('t','```json\r\n'+raw+'\r\n```');
+  assert.ok(pending(o,'review'));
+});
