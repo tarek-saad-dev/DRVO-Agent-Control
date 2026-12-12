@@ -1106,7 +1106,7 @@ export class Orchestrator {
     const live = !this.#autonomous(this.state.agents[u.agentId]);
     switch (u.status) {
       case 'awaiting-approval': return { actor: 'operator', text: `Approve dispatch of ${u.kind} ${u.id}`, unitId: u.id };
-      case 'blocked': return { actor: 'operator', text: `Blocked: ${u.blockedReason}`, unitId: u.id };
+      case 'blocked': return { actor: 'operator', text: u.blockedReason==='mission-instruction-too-long' ? 'Instruction exceeds the 4000-character limit. Nothing sent. Preserve this checkpoint; split the mission or create a smaller replacement mission rather than dropping required instructions.' : `Blocked: ${u.blockedReason}`, unitId: u.id };
       case 'awaiting-operator': return { actor: 'operator', text: `Send the prepared ${u.kind} instruction to ${who} (per-send confirmation)`, unitId: u.id, prepared: true };
       case 'awaiting-response': return live ? { actor: 'operator', text: `Record ${who}'s ${u.kind === 'review' ? 'review verdict' : 'result'} with evidence`, unitId: u.id, record: true } : { actor: u.kind === 'review' ? 'supervisor' : 'executor', text: `${who} is working`, unitId: u.id };
       case 'dispatching': return { actor: 'system', text: `Dispatching to ${who}`, unitId: u.id };
