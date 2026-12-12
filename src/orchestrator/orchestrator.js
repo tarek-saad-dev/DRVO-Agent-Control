@@ -762,6 +762,28 @@ export class Orchestrator {
    * context:{ }  (acknowledged)
    */
   /** Import an operator-pasted packet only for the exact awaiting unit. */
+  /** The service worker calls this only after a paired backend read. No criterion changes. */
+  commitEvidenceTarget(rootId) {
+    const root=this.#rootTask(rootId);
+    if (!root.mission || root.cancelled || this.#rootAccepted(rootId)) throw new Error('mission-not-active');
+    const work=this.#latestWork(rootId), report=work?.workerReport;
+    const repos=report?.refs?.repos || [], commits=report?.refs?.commits || [];
+    if (repos.length!==1 || commits.length!==1 || !/^[A-Za-z0-9_.-]{1,100}\\/[A-Za-z0-9_.-]{1,100}$/.test(repos[0]) || !/^[a-f0-9]{40}$/.test(commits[0])) throw new Error('mission-exact-commit-required');
+    return {rootId,unitId:work.id,projectId:root.projectId,missionVersion:root.mission.version,repo:repos[0],sha:commits[0],existing:report.commitEvidence || null};
+  }
+
+  recordCommitEvidence(target, result) {
+    const current=this.commitEvidenceTarget(target.rootId);
+    for (const key of ['rootId','unitId','projectId','missionVersion','repo','sha']) if(current[key]!==target[key]) throw new Error('mission-stale-evidence');
+    if(current.existing) return current.existing;
+    if(result?.status!=='commit-exists'||result.source!=='github-api'||result.repo!==current.repo||result.sha!==current.sha||!Number.isFinite(Date.parse(result.checkedAt))) throw new Error('mission-unverified-commit');
+    const evidence={status:'commit-exists',source:'github-api',repo:current.repo,sha:current.sha,checkedAt:result.checkedAt};
+    this.state.tasks[current.unitId].workerReport.commitEvidence=evidence;
+    this.#emit('supervisor.commit-checked',{taskId:current.unitId,rootId:current.rootId,projectId:current.projectId,repo:evidence.repo,sha:evidence.sha,audit:true});
+    this.#checkpoint();
+    return evidence;
+  }
+
   operatorPacket(unitId, raw) {
     const u = this.state.tasks[unitId];
     if (!u) throw new Error('unknown-task');
