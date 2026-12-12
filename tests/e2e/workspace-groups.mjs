@@ -96,6 +96,15 @@ try {
   snapshot=(await request('orchStatus')).data;
   const root=Object.values(snapshot.tasks).find(t=>t.title==='Supervisor UI mission'&&t.id===t.rootId);
   assert.ok(root);assert.equal(root.supervisorId,'fixture-two');assert.equal(root.mission.scope,'Booking totals only');
+  for (const agentId of ['fixture-one','fixture-two']) {
+    const start=await request('acStart',{agentId});
+    assert.equal(start.ok,false);
+    assert.match(start.error,/active supervised mission/);
+    const resume=await request('acResume',{agentId});
+    assert.equal(resume.ok,false);
+    assert.match(resume.error,/active supervised mission/);
+  }
+
   await page.reload();
   await mission.waitFor();
   await mission.locator('[data-testid=mission-cancel]').click();
