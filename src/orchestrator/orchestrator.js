@@ -99,12 +99,45 @@ export class Orchestrator {
     return this.#checkpoint();
   }
 
+  /** Persistent default for NEW tasks only; existing task assignments are unchanged. */
+  setAgentSupervisor(workerId, supervisorId = null) {
+    const worker = this.#agent(workerId);
+    if (worker.role !== 'executor' || worker.session === 'retired') throw new Error('invalid-worker');
+    if (supervisorId !== null) this.#validateAgentSupervisor(worker, supervisorId);
+    if ((worker.defaultSupervisorId || null) === supervisorId) return worker;
+    worker.defaultSupervisorId = supervisorId;
+    this.#emit('agent.supervisor-assigned', { agentId: workerId, projectId: worker.projectId, supervisorId, audit: true });
+    this.#checkpoint();
+    return worker;
+  }
+
+  #validateAgentSupervisor(worker, supervisorId) {
+    const supervisor = this.#agent(supervisorId);
+    if (worker.id === supervisor.id) throw new Error('supervisor-must-differ');
+    if (!worker.projectId || supervisor.projectId !== worker.projectId) throw new Error('cross-project-assignment');
+    if (supervisor.role !== 'supervisor' || supervisor.session === 'retired') throw new Error('invalid-supervisor');
+    const identity = (a) => {
+      const url = a.conversation?.url;
+      if (!url) return null;
+      try {
+        const parsed = new URL(url);
+        const match = /\\/c\\/([^/]+)\\/?$/.exec(parsed.pathname);
+        return match && ['chatgpt.com', 'chat.openai.com'].includes(parsed.hostname)
+          ? 'chatgpt:' + match[1] : parsed.origin + parsed.pathname.replace(/\\/$/, '');
+      } catch { return url; }
+    };
+    const left = identity(worker), right = identity(supervisor);
+    if ((left && left === right) || worker.conversation?.key === supervisor.conversation?.key) throw new Error('supervisor-conversation-must-differ');
+    return supervisor;
+  }
+
   /** Change an agent's role / project / name. Refused while it has work assigned or in flight. */
   updateAgent(id, { name, role, projectId } = {}) {
     const a = this.#agent(id);
     const assigned = Object.values(this.state.tasks).some((t) => !TERMINAL.has(t.status) && t.kind !== 'group' && (t.agentId === id || t.supervisorId === id));
     if ((role && role !== a.role) || (projectId !== undefined && projectId !== a.projectId)) {
       if (assigned || this.inflight.has(id)) throw new Error('agent-has-assigned-work');
+      if (a.defaultSupervisorId || Object.values(this.state.agents).some((w) => w.defaultSupervisorId === id && w.session !== 'retired')) throw new Error('agent-has-supervisor-link');
       if (role) { if (!ROLES.includes(role)) throw new Error('invalid-role'); a.role = role; }
       if (projectId !== undefined) { if (projectId && !this.state.projects[projectId]) throw new Error('unknown-project'); a.projectId = projectId; }
     }
@@ -120,6 +153,8 @@ export class Orchestrator {
     if (!a) return false;
     if (this.inflight.has(id) || this.#sending(id)) throw new Error('agent-busy');
     a.session = 'retired';
+    // Keep historical task assignments. A retired supervisor must never silently become no supervisor.
+    // Its default links remain visible and fail closed for new tasks until explicitly changed.
     a.pausedReason = reason;
     this.#emit('agent.retired', { agentId: id, reason });
     this.#checkpoint();
@@ -188,13 +223,17 @@ export class Orchestrator {
    *   subtasks   [{ key, title, criteria[], after[] (sibling keys), writes[], needsContracts[] }]
    *   plan       true → a planning unit produces the subtasks (planner = supervisor, else executor)
    */
-  createTask({ id, projectId, title, requirements = '', executorId, supervisorId = null, criteria = [], subtasks = [], plan = false,
+  createTask({ id, projectId, title, requirements = '', executorId, supervisorId = undefined, criteria = [], subtasks = [], plan = false,
     dependsOn = [], writes = [], needsContracts = [], requiresApproval = false }) {
     if (!id) throw new Error('task id required');
     if (this.state.tasks[id]) return { accepted: false, reason: 'duplicate-id' };
     const p = this.#project(projectId);
     const ex = this.#agent(executorId);
     if (ex.projectId !== p.id) throw new Error('cross-project-assignment');
+    if (supervisorId === undefined) {
+      supervisorId = ex.defaultSupervisorId || null;
+      if (supervisorId) this.#validateAgentSupervisor(ex, supervisorId);
+    }
     if (supervisorId) {
       const sv = this.#agent(supervisorId);
       if (sv.projectId !== p.id) throw new Error('cross-project-assignment');
