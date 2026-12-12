@@ -4,7 +4,7 @@ export const FULL_SHA = /^[a-f0-9]{40}$/;
 type ReadGitHub = (path: string) => Promise<any>;
 
 export async function inspectCommit(repo: string, sha: string, registered: boolean, read: ReadGitHub) {
-  if (!REPO_NAME.test(repo) || !FULL_SHA.test(sha)) throw new Error('exact-repo-and-commit-required');
+  if (!REPO_NAME.test(repo) || repo.split('/').some(x=>x==='.'||x==='..') || !FULL_SHA.test(sha)) throw new Error('exact-repo-and-commit-required');
   if (!registered) return { status:'unverified', reason:'repo-not-registered-for-project', repo, sha };
   let data: any;
   try { data=await read('/repos/'+repo+'/commits/'+sha); }
