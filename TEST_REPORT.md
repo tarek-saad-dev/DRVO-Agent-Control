@@ -2,6 +2,8 @@
 
 ## Project-chat supervision candidate (verification pending)
 
+Clean build 48934064295 succeeded on a85997860369bc2c7153f42d2fd9e514b8954885: 191 unit tests passed, 29 central/update tests passed and packaged direct-chat registration, linking, reopen, project mismatch and supervised lifecycle passed. The prior modal test incorrectly entered a draft behind a native modal; the corrected fixture enters it before opening. Added supervisor default persistence, version-conflict, project isolation and new mission prefill tests in subsequent commits; final candidate verification pending.
+
 Added unit coverage for stable visible project IDs, renamed slugs, same conversation aliases, different projects and unknown URL forms. Packaged workspace fixture now exercises role registration, linking from the supervisor card, opening the saved supervisor conversation, project-path mismatch refusal and existing operator-mediated mission review. These are intercepted local pages, not actual ChatGPT sessions. Exact candidate CI and full regression still required; no installation or live supervision claim.
 
 
