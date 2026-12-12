@@ -52,3 +52,44 @@ test('group children inherit the owner mission', () => {
   o.createTask({ ...spec(), subtasks: [{ key: 'a', title: 'Calculate', criteria: ['Correct price'] }] });
   assert.deepEqual(o.state.tasks['task/a'].mission, normalizeMission(input));
 });
+
+test('owner revision increments version, keeps history, rejects stale edits and survives restart', async () => {
+  const store = new MemoryStore();
+  const o = setup(store);
+  o.createTask(spec());
+  assert.throws(() => o.reviseMission('task', input, 1, ''), /mission-revision-reason-required/);
+  const revised = o.reviseMission('task', { ...input, scope: 'Booking prices only' }, 1, 'Narrow scope');
+  assert.equal(revised.version, 2);
+  assert.equal(o.state.tasks.task.missionHistory[0].mission.scope, input.scope);
+  assert.equal(o.state.tasks.task.missionHistory[0].reason, 'Narrow scope');
+  assert.throws(() => o.reviseMission('task', input, 1, 'Stale change'), /mission-version-conflict/);
+  assert.equal(o.reviseMission('task', revised, 2, 'No change').version, 2);
+  await o.flush();
+  const restored = await Orchestrator.restore({ store, transport: new SimulatedTransport() });
+  assert.equal(restored.state.tasks.task.mission.version, 2);
+  assert.equal(restored.state.tasks.task.missionHistory.length, 1);
+  assert.match(restored.handover('s'), /Owner mission v2/);
+  assert.match(restored.handover('s'), /Booking prices only/);
+  restored.start();
+  await restored.idle();
+  assert.throws(() => restored.reviseMission('task', input, 2, 'Too late'), /mission-revision-after-work-started/);
+});
+test('mission cannot be revised after a live instruction is prepared', () => {
+  const o = new Orchestrator({ transport: new SimulatedTransport() });
+  o.addProject({ id: 'p' });
+  o.addAgent({ id: 'w', projectId: 'p', role: 'executor', adapterId: 'chrome-chatgpt' });
+  o.addAgent({ id: 's', projectId: 'p', role: 'supervisor', adapterId: 'chrome-chatgpt' });
+  o.setAgentSupervisor('w', 's');
+  o.createTask(spec());
+  assert.equal(o.state.tasks.task.status, 'awaiting-operator');
+  assert.throws(() => o.reviseMission('task', input, 1, 'Late edit'), /mission-revision-after-work-started/);
+});
+test('retired mission supervisor blocks new execution rather than dropping supervision', async () => {
+  const o = setup();
+  o.createTask(spec());
+  o.retireAgent('s');
+  o.start();
+  await o.idle();
+  assert.equal(o.state.tasks.task.status, 'blocked');
+  assert.match(o.state.tasks.task.blockedReason, /mission supervisor invalid/);
+});
