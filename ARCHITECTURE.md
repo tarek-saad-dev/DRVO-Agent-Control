@@ -1,5 +1,13 @@
 # Architecture — DRVO Agent Control 0.2.5 (Phase 02 + readiness and Auto Continue)
 
+## Exact-commit Actions evidence and freshness checkpoint
+
+The explicit GitHub evidence check also reads at most five Actions runs using the exact commit filter, rejecting mismatched SHA/repository identities. It records the observed subset and total count, not an aggregate CI verdict; no runs, unavailable results, and failed/pending/successful runs remain distinct. The operator can refresh; no polling. Unsent review instructions refresh and require a current prepared draft before sending. Already armed/sent instructions remain unchanged.
+
+## Independent GitHub commit evidence candidate
+
+An operator may explicitly check one unambiguous exact 40-character GitHub commit and one owner/repository reference reported by the latest mission work round. The paired local backend checks project repository registration and uses the existing public read-only GitHub API integration. No new credentials, polling, database schema or service. A matching API result records commit existence only against the exact current round; it never verifies a criterion, CI result, deployment, or conversation content. An unsent prepared review is refreshed after a successful check; a stale loaded draft must be explicitly reloaded and confirmed before submission. Already armed/sent reviews are not rewritten. The recorded evidence is visible in Agents and included in subsequently prepared reviews. Private or inaccessible repositories remain unverified.
+
 ## Supervisor evidence and import candidate
 
 Mission reviews now reject approval while any worker-reported failed test remains unresolved by a passing rerun of the same normalized test name. Reports with missing structured evidence, reported results and unresolved failures are distinguished; this is consistency validation, not independent verification of external systems. Operator-pasted whole JSON code fences are accepted, with unchanged identity validation. Primary Agents import preserves the pasted response on validation errors and clears it on close.

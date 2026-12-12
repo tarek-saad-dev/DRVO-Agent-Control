@@ -38,6 +38,7 @@ export function allowed(role: Role, method: string, pathname: string): boolean {
   if (role === 'ext') {
     if (method === 'POST') return pathname === '/sync' || pathname === '/files' || pathname === '/updates/extension/job';
     if (method === 'GET' && ['/updates/extension', '/updates/extension/job'].includes(pathname)) return true;
+    if (method === 'GET' && pathname === '/evidence/github/commit') return true;
     if (parts[0] === 'files' && parts[1]) return true;
     return parts[0] === 'agents' && !!parts[1] && ['context', 'queue', 'hub'].includes(parts[2]) && method === 'GET';
   }

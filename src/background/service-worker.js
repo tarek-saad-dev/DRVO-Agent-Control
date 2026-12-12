@@ -20,7 +20,7 @@ import { resolveBinding, connectionFromCode } from '../lib/binding.js';
 import { createConversationRecovery } from '../lib/conversation-recovery.js';
 import { History, ChromeHistoryBackend, classifyRecord } from '../lib/history.js';
 import * as engine from '../lib/engine.js';
-import { startSync, recordEngineEvent, fetchContext, recordLog, fetchQueue, fetchHub, reportExecutionSent } from '../lib/sync.js';
+import { startSync, recordEngineEvent, fetchContext, recordLog, fetchQueue, fetchHub, reportExecutionSent, bfetch } from '../lib/sync.js';
 import { chromeAdapter } from '../adapters/browser-adapter.js';
 import { isReadyForNextPrompt } from '../lib/readiness.js';
 import { HINT_TYPE, createReadinessMonitor, publishReadiness } from '../lib/readiness-monitor.js';
@@ -484,6 +484,7 @@ async function ensureOrchAgent(reg, { projectId, role }) {
   return o.state.agents[reg.id];
 }
 
+const commitChecks=new Map(); // coalesce explicit reads only; no polling or automatic network calls
 const orchHandlers = {
   async orchStatus() { return workspaceStatus(await getOrch()); },
 
@@ -605,6 +606,25 @@ const orchHandlers = {
   },
   async orchResolve({ taskId, decision }) { return (await getOrch()).resolveReview(taskId, decision); },
   async orchCancel({ taskId }) { return (await getOrch()).cancel(taskId); },
+  async checkMissionCommit({ taskId }) {
+    const o=await getOrch(), target=o.commitEvidenceTarget(taskId);
+    const key=target.unitId;
+    if(commitChecks.has(key))return commitChecks.get(key);
+    const check=(async()=>{
+      const params=new URLSearchParams({project:target.projectId,repo:target.repo,sha:target.sha});
+      let response;
+      try{response=await bfetch('/evidence/github/commit?'+params,{signal:AbortSignal.timeout(18000)});}
+      catch{return {status:'unverified',reason:'local-backend-unavailable'};}
+      if(!response.ok)return {status:'unverified',reason:'backend-http-'+response.status};
+      const result=await response.json();
+      if(result.status!=='commit-exists')return {status:'unverified',reason:String(result.reason||'unknown').slice(0,100)};
+      const recorded=o.recordCommitEvidence(target,result);
+      await o.flush();
+      return recorded;
+    })();
+    commitChecks.set(key,check);
+    try{return await check;}finally{commitChecks.delete(key);}
+  },
   async operatorPacket({ unitId, raw }) {
     const o = await getOrch();
     const status = o.operatorPacket(unitId, raw);
@@ -758,7 +778,7 @@ const handlers = {
   },
   async executionQueue({ agentId }) { return (await fetchQueue(agentId)) || []; },
   async agentHub({ agentId }) { return await fetchHub(agentId); },
-  async send({ agentId, command, liveConfirmed, unitId = null, executionRequestId = null }) {
+  async send({ agentId, command, liveConfirmed, unitId = null, executionRequestId = null, preparedText = null }) {
     await storageGuard();
     const o = await getOrch();
     if (!unitId) {
@@ -780,6 +800,7 @@ const handlers = {
     if (!u) throw new Error('unknown-task');
     if (u.agentId !== agentId) { await log('command.rejected', `Instruction ${unitId} belongs to another agent`, { agentId, level: 'warn' }); throw new Error('wrong-task-association'); }
     if (u.status !== 'awaiting-operator') throw new Error('not-awaiting-send');
+    if (u.evidenceRefreshRequired && preparedText!==u.prepared) throw new Error('mission-reload-updated-instruction');
     await o.beginOperatorSend(unitId, agentId); // throws orchestration-paused when global/project/agent is paused
     let r;
     try {

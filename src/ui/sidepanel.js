@@ -151,7 +151,7 @@ function supervisionCards(o) {
   if (!o) return [];
   const tasks=Object.values(o.tasks || {});
   const reports=new Map();
-  for (const t of tasks) if (t.kind==='work' && t.workerReport && (!reports.has(t.rootId)||t.round>reports.get(t.rootId).round)) reports.set(t.rootId,t);
+  for (const t of tasks) if (t.kind==='work' && (!reports.has(t.rootId)||t.round>reports.get(t.rootId).round)) reports.set(t.rootId,t);
   return tasks.filter(r => r.id === r.rootId && r.kind === 'work' && r.mission && !r.cancelled && o.rootStatus?.[r.id] !== 'accepted').map(r => {
     const next = o.nextActions?.[r.id] || {};
     const u = o.tasks[next.unitId];
@@ -159,7 +159,10 @@ function supervisionCards(o) {
     const report=reports.get(r.id)?.workerReport;
     const assessment=assessWorkerEvidence(report,r.tests || []);
     const failed=assessment.failed;
-    return { evidenceStatus:report?(failed.length?'Reported failing tests: '+failed.join(', '):(assessment.status==='no-structured-evidence'?'No structured evidence supplied':'Worker evidence reported; external verification not established')):'No worker report yet', id:r.id, worker:r.agentId, supervisor:r.supervisorId, title:r.title, objective:r.mission.objective,
+    const repo=report?.refs?.repos || [], commits=report?.refs?.commits || [];
+    const canCheckCommit=repo.length===1&&commits.length===1&&/^[a-f0-9]{40}$/.test(commits[0]);
+    const commitEvidence=report?.commitEvidence || null;
+    return { canCheckCommit, commitEvidence, evidenceStatus:report?(failed.length?'Reported failing tests: '+failed.join(', '):(assessment.status==='no-structured-evidence'?'No structured evidence supplied':'Worker evidence reported; external verification not established')):'No worker report yet', id:r.id, worker:r.agentId, supervisor:r.supervisorId, title:r.title, objective:r.mission.objective,
       version:r.mission.version, paused:!!r.missionPaused, status:o.rootStatus?.[r.id] || r.status, verified:p.verified || 0, total:p.items || 0,
       decision:r.lastSupervisorDecision?.action || null, notes:r.lastSupervisorDecision?.notes || '',
       next:next.text || '', unitId:u?.id || null, nextAgent:u?.agentId || null, unitStatus:u?.status || null,
@@ -181,9 +184,14 @@ function renderSupervisionCard(agentId) {
     el('div',{class:'small muted','data-testid':'mission-progress'},r.verified+' / '+r.total+' criteria verified · '+r.status),
     el('progress',{value:r.verified,max:Math.max(1,r.total),'aria-label':'Verified acceptance criteria'}),
     el('div',{class:'small muted','data-testid':'mission-evidence-status'},r.evidenceStatus),
+    r.commitEvidence ? el('div',{class:'small','data-testid':'mission-commit-verified'},'GitHub confirmed commit exists: '+r.commitEvidence.repo+' @ '+r.commitEvidence.sha.slice(0,12)+' (not CI or deployment verification)') : null,
+    r.commitEvidence?.ci ? el('div',{class:'small','data-testid':'mission-ci-evidence'},
+      r.commitEvidence.ci.status==='runs-observed' ? 'GitHub Actions: '+r.commitEvidence.ci.runs.length+' of '+r.commitEvidence.ci.total+' observed run(s) · checked '+r.commitEvidence.checkedAt : 'GitHub Actions: '+r.commitEvidence.ci.status,
+      ...r.commitEvidence.ci.runs.map(run=>el('div',{class:'small'},run.name+' #'+run.id+': '+run.status+(run.conclusion?' / '+run.conclusion:'')))) : null,
     r.decision ? el('div',{class:'small','data-testid':'mission-decision'},'Supervisor: '+r.decision+' — '+r.notes) : null,
     el('div',{class:'small','data-testid':'mission-next'},r.next),
     el('div',{class:'row'},
+      r.canCheckCommit ? el('button',{'data-testid':'mission-check-commit','data-root-id':r.id,onclick:e=>checkMissionCommit(e.currentTarget.dataset.rootId)},r.commitEvidence?'Refresh GitHub evidence':'Check GitHub evidence') : null,
       r.unitStatus==='awaiting-operator' ? el('button',{class:'primary','data-testid':'mission-load','data-unit-id':r.unitId,onclick:e=>loadInstruction(e.currentTarget.dataset.unitId).catch(showErr)},'Load next instruction') : null,
       r.unitStatus==='awaiting-response' ? el('button',{class:'primary','data-testid':'mission-import','data-unit-id':r.unitId,onclick:e=>importSupervisionPacket(e.currentTarget.dataset.unitId)},'Import response') : null,
       el('button',{'data-testid':'mission-pause-toggle','data-root-id':r.id,'data-paused':String(r.paused),onclick:e=>call('setMissionPaused',{taskId:e.currentTarget.dataset.rootId,paused:e.currentTarget.dataset.paused!=='true'}).then(()=>setStatus('Mission state updated. No message sent.','ok')).catch(showErr)},r.paused?'Resume mission':'Pause mission'),
@@ -198,6 +206,14 @@ function renderSupervisionCard(agentId) {
     a.role==='supervisor' ? renderReviewQueue(queue, o.agents) : null,
     ...nodes, missions.length>active.length ? el('div',{class:'small muted'},(missions.length-active.length)+' more active missions in Projects & tasks') : null,
     canCreate ? el('div',{class:'row'},el('button',{class:'ghost','data-testid':'new-mission',onclick:()=>createMissionDialog(agentId)},'New mission')) : null);
+}
+
+async function checkMissionCommit(taskId) {
+  try {
+    setStatus('Checking exact reported commit via the paired local backend…','warn');
+    const r=await call('checkMissionCommit',{taskId});
+    setStatus(r.status==='commit-exists'?'GitHub confirms the commit exists. Observed workflow runs are shown separately; deployment remains unverified.':'Commit unverified: '+r.reason,r.status==='commit-exists'?'ok':'warn');
+  } catch(err){showErr(err);}
 }
 
 function renderReviewQueue(queue, agents) {
@@ -568,6 +584,11 @@ function renderTaskStep() {
   box.replaceChildren();
   if (state.taskRef) {
     const t = state.orch.tasks[state.taskRef.unitId];
+    const stale=t.evidenceRefreshRequired && state.taskRef.text!==t.prepared;
+    if(stale){
+      $('live-confirm').checked=false;
+      box.append(el('div',{class:'warn-text small','data-testid':'mission-stale-instruction'},'New independent evidence is available. Reload the instruction before sending.'),el('button',{'data-testid':'reload-mission-instruction',onclick:()=>loadInstruction(t.id)},'Reload instruction'));
+    }
     box.append(el('div', null, el('strong', null, 'Task step: '), `${t.kind} · ${rootTitle(t)}`),
       el('div', { class: 'muted small' }, `Step ${t.id}. You may edit the text; the sent version is fingerprinted and recorded with the task.`),
       el('div', { class: 'row' }, el('button', { class: 'ghost', 'data-testid': 'detach-task', onclick: () => { if ($('cmd').value === state.taskRef.text) $('cmd').value = ''; state.taskRef = null; renderAll(); } }, 'Detach from task')));
@@ -591,7 +612,9 @@ function renderController() {
   $('phase').className = `pill${phase !== 'idle' ? ' busy' : ''}`;
   const live = a?.targetId === 'chatgpt';
   $('live-confirm-row').hidden = !live;
-  $('btn-send').disabled = !a || phase !== 'idle' || !!a.review || !$('cmd').value.trim() || (live && (!state.settings.liveEnabled || !$('live-confirm').checked));
+  const loaded=state.taskRef && state.orch?.tasks[state.taskRef.unitId];
+  const stale=loaded?.evidenceRefreshRequired && state.taskRef.text!==loaded.prepared;
+  $('btn-send').disabled = !!stale || !a || phase !== 'idle' || !!a.review || !$('cmd').value.trim() || (live && (!state.settings.liveEnabled || !$('live-confirm').checked));
   $('btn-stop').disabled = !a || phase === 'idle' || phase === 'submitting';
   const cmd = $('cmd').value.trim();
   $('preview').hidden = !(a && cmd);
@@ -790,7 +813,7 @@ $('btn-send').addEventListener('click', async () => {
   try {
     const unitId = state.taskRef?.agentId === a.id ? state.taskRef.unitId : null;
     const ex = state.execRef && state.execRef.agentId === a.id && state.execRef.text === command ? state.execRef.requestId : null;
-    const r = await call('send', { agentId: a.id, command, liveConfirmed, unitId, executionRequestId: ex });
+    const r = await call('send', { agentId: a.id, command, liveConfirmed, unitId, executionRequestId: ex, preparedText: unitId ? state.taskRef.text : null });
     const kind = r.status === 'verified' ? 'ok' : r.status === 'stopped' || r.status === 'rejected' ? 'warn' : 'err';
     setStatus(r.status === 'verified' ? `Submitted once and verified.${unitId ? ' Recorded with the task — record the result when the agent has answered.' : ''}` : r.message, kind);
     if (r.status === 'verified') { $('cmd').value = ''; state.taskRef = null; state.execRef = null; refreshExecQueue(); }

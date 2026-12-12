@@ -1,5 +1,13 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## Exact-commit Actions evidence and freshness checkpoint
+
+Baseline v0.5.4 CI 48921275529 passed. Subsequent CI 48921535869 failed the static live-isolation scan due to the added preparedText argument. Updated the assertion to require the new signature, actual task-associated submit location and freshness guard; retained the four-call-site and live authorization assertions. Added tests for bounded exact-SHA Actions results, mismatched repository/commit, unavailable Actions results, and supervisor evidence refresh. Latest combined candidate CI pending. No real repository, production deployment, or local install verification.
+
+## Independent GitHub commit evidence candidate
+
+v0.5.3 PR #29 Clean build 48920576013 and main Clean build 48920717518 passed; isolated packaged supervision lifecycle passed. Unit run 48920538846: 180 passed, one skipped, zero failed; central/update 29 passed. New v0.5.4/backend 0.3.8 candidate adds regression tests for exact commit identity, registered-repository restriction, read-only role, stale-round protection and no criterion approval. Baseline candidate Clean build 48921275529 passed. Subsequent tests cover refreshing unsent review instructions while retaining already sent instructions. Latest exact candidate CI pending; no external repository check or installed test performed.
+
 ## Supervisor evidence and import candidate
 
 v0.5.2 combined Clean build 48919486857 and main Clean build 48919638012 passed. Evidence gate Clean build 48919781499 passed before fenced-packet/import-dialog changes. Added regression coverage for whole fenced JSON and identity mismatch. Latest CI and packaged dialog-specific verification remain pending. No real ChatGPT messages sent.

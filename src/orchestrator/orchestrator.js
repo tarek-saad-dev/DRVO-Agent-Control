@@ -762,6 +762,41 @@ export class Orchestrator {
    * context:{ }  (acknowledged)
    */
   /** Import an operator-pasted packet only for the exact awaiting unit. */
+  /** The service worker calls this only after a paired backend read. No criterion changes. */
+  commitEvidenceTarget(rootId) {
+    const root=this.#rootTask(rootId);
+    if (!root.mission || root.cancelled || this.#rootAccepted(rootId)) throw new Error('mission-not-active');
+    const work=this.#latestWork(rootId), report=work?.workerReport;
+    const repos=report?.refs?.repos || [], commits=report?.refs?.commits || [];
+    if (repos.length!==1 || commits.length!==1 || repos[0].split('/').length!==2 || !repos[0].split('/').every(part=>!['.','..'].includes(part)&&/^[A-Za-z0-9_.-]{1,100}$/.test(part)) || !/^[a-f0-9]{40}$/.test(commits[0])) throw new Error('mission-exact-commit-required');
+    return {rootId,unitId:work.id,projectId:root.projectId,missionVersion:root.mission.version,repo:repos[0],sha:commits[0],existing:report.commitEvidence || null};
+  }
+
+  recordCommitEvidence(target, result) {
+    const current=this.commitEvidenceTarget(target.rootId);
+    for (const key of ['rootId','unitId','projectId','missionVersion','repo','sha']) if(current[key]!==target[key]) throw new Error('mission-stale-evidence');
+    if(result?.status!=='commit-exists'||result.source!=='github-api'||result.repo!==current.repo||result.sha!==current.sha||!Number.isFinite(Date.parse(result.checkedAt))) throw new Error('mission-unverified-commit');
+    const evidence={status:'commit-exists',source:'github-api',repo:current.repo,sha:current.sha,checkedAt:result.checkedAt};
+    const ci=result.ci;
+    if(ci && ['unavailable','no-runs','runs-observed'].includes(ci.status) && Array.isArray(ci.runs) && ci.runs.length<=5 &&
+      ci.runs.every(r=>Number.isSafeInteger(r.id)&&r.id>0&&typeof r.name==='string'&&typeof r.status==='string'&&(r.conclusion===null||typeof r.conclusion==='string')) &&
+      (ci.total===null||Number.isSafeInteger(ci.total)&&ci.total>=ci.runs.length) &&
+      (ci.status==='runs-observed'?ci.runs.length>0:ci.runs.length===0)) {
+      evidence.ci={status:ci.status,total:ci.total,runs:ci.runs.map(r=>({id:r.id,name:r.name.slice(0,100),status:r.status.slice(0,40),conclusion:r.conclusion===null?null:r.conclusion.slice(0,40)}))};
+    }
+    this.state.tasks[current.unitId].workerReport.commitEvidence=evidence;
+    // Only refresh unsent reviews. A sent or armed command is immutable.
+    for (const u of Object.values(this.state.tasks)) {
+      if (u.kind==='review' && u.parentId===current.unitId && u.status==='awaiting-operator') {
+        u.prepared=this.#instructionFor(u);
+        u.evidenceRefreshRequired=true;
+      }
+    }
+    this.#emit('supervisor.commit-checked',{taskId:current.unitId,rootId:current.rootId,projectId:current.projectId,repo:evidence.repo,sha:evidence.sha,audit:true});
+    this.#checkpoint();
+    return evidence;
+  }
+
   operatorPacket(unitId, raw) {
     const u = this.state.tasks[unitId];
     if (!u) throw new Error('unknown-task');
@@ -1531,6 +1566,7 @@ export class Orchestrator {
         agentId: reviewTask.agentId, missionVersion: root.mission.version, verdict: r.verdict,
         source, notes: String(r.notes || '').slice(0,600), evidence: String(evidenceNote || '').slice(0,500) };
       reviewTask.supervisorDecision.evidenceAssessment=assessWorkerEvidence(report,root.tests);
+      if(report?.commitEvidence) reviewTask.supervisorDecision.commitEvidence={...report.commitEvidence};
       root.lastSupervisorDecision = { ...reviewTask.supervisorDecision };
       this.#emit('supervisor.decision', { taskId: parent.id, rootId: root.id, action, audit: true });
       if (root.cancelled) return;
