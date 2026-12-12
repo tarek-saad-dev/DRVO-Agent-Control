@@ -189,6 +189,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
       el('div', { class: 'bar' }, el('span', { style: `width:${pr.percent}%` })),
       el('div', { class: 'small muted' }, `Executor: ${agentName(root.agentId)}${root.supervisorId ? ` · Supervisor: ${agentName(root.supervisorId)}` : ' · no supervisor (you verify)'}${root.dependsOn?.length ? ` · depends on: ${root.dependsOn.map((d) => s.tasks[d]?.title || d).join(', ')}` : ''}${root.writes?.length ? ` · changes: ${root.writes.join(', ')}` : ''}${root.needsContracts?.length ? ` · needs: ${root.needsContracts.join(', ')}` : ''}`),
       el('div', { class: 'next', 'data-testid': 'next-action' }, el('span', { class: 'muted' }, 'Next: '), next.text, ...actionButtons(s, root, next)));
+    if (root.lastSupervisorDecision) card.append(el('div', { class: 'small', 'data-testid': 'last-supervisor-decision' }, el('strong', null, 'Supervisor: ' + root.lastSupervisorDecision.action), ' — ' + root.lastSupervisorDecision.notes));
     if (!expanded) return card;
     if (root.mission) card.append(el('details', { class: 'small', 'data-testid': 'mission-contract' },
       el('summary', null, 'Owner mission v' + root.mission.version),
