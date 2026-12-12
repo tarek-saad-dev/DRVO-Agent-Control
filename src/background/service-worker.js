@@ -659,7 +659,19 @@ const orchHandlers = {
   /** The operator sent the prepared text themselves (outside DRVO); recorded as such. */
   async operatorSentManually({ unitId, agentId }) {
     const o = await getOrch();
+    const u = o.state.tasks[unitId];
+    if (!u) throw new Error('unknown-task');
+    if (u.agentId !== agentId) throw new Error('wrong-task-association');
+    // Manual acknowledgement must never claim an in-flight engine send.
+    if (u.status !== 'awaiting-operator') throw new Error('not-awaiting-send');
+    const root = o.state.tasks[u.rootId];
+    if (root?.mission && ['work','review'].includes(u.kind)) {
+      await assertRegisteredChatPair(root.agentId, root.supervisorId);
+    }
+    // Recheck after asynchronous binding resolution. Another view may have claimed the step.
+    if (o.state.tasks[unitId] !== u || u.agentId !== agentId || u.status !== 'awaiting-operator') throw new Error('not-awaiting-send');
     const st = o.operatorSent(unitId, { agentId, outcome: 'verified', commandHash: null, code: 'manual' });
+    await o.flush();
     await log('task.sent-manually', `Operator states ${unitId} was sent manually`, { agentId, taskId: o.state.tasks[unitId]?.rootId });
     return st;
   },
