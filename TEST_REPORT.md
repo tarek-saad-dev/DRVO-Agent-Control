@@ -567,3 +567,6 @@ The previous exact head `e0b00ffd165e3a80cd4dac73239b494a3e64d135` passed Clean 
 
 ## Shared memory and evidence-aware supervision candidate
 Clean build `48998487814` succeeded on exact shared-memory commit `7aa3838027303c52b5745212fcb79d55baa0055d`, including unit tests and packaged extension checks. The next candidate adds unit regressions for repeated rejected claims after checkpoint restoration, whitespace/reference-order normalization, and legitimate corrections with changed commit or test evidence. These tests are added, not yet verified at documentation time. Live output transfer remains operator-mediated; no installed release or independent verification of worker claims is asserted.
+
+## Supervisor team overview candidate
+Clean build `48998723084` succeeded on exact loop-guard commit `6025d5e38a9761ec09b5a42a384599c613f39e46`. Added packaged UI checks for same-project team totals, explicitly assigned workers, held-mission ordering, rejection of foreign-project snapshot data, restored snapshot, and accepted mission progress. The new tests are pending exact-head CI. The dashboard derives recorded orchestration state and does not measure live ChatGPT activity or prove independent evidence verification.
