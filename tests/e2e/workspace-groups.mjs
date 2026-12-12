@@ -98,6 +98,8 @@ try {
   for (const [key,value] of Object.entries({title:'Supervisor UI mission',objective:'Verify booking totals',scope:'Booking totals only',outOfScope:'Infrastructure',instructions:'Keep scope fixed',authority:'Review and request corrections',criteria:'Total is correct\nCapacity is correct'})) {
     await page.locator('[data-testid=mission-field-'+key+']').fill(value);
   }
+  await page.locator('[data-testid=mission-field-writes]').fill('repo:booking\nrepo:booking\ndb:booking');
+  await page.locator('[data-testid=mission-dependencies]').selectOption(task.data.id);
   await page.click('[data-testid=dlg-ok]');
   const mission=card.locator('[data-testid=supervision-mission]');
   await mission.waitFor();
@@ -107,6 +109,9 @@ try {
   snapshot=(await request('orchStatus')).data;
   const missionRoot=Object.values(snapshot.tasks).find(t=>t.title==='Supervisor UI mission'&&t.id===t.rootId);
   assert.ok(missionRoot);assert.equal(missionRoot.supervisorId,'fixture-two');assert.equal(missionRoot.mission.scope,'Booking totals only');
+  assert.deepEqual(missionRoot.writes,['repo:booking','db:booking']);
+  assert.deepEqual(missionRoot.dependsOn,[task.data.id]);
+  assert.ok(missionRoot.waitingOn.includes(task.data.id));
   await supervisorCard.locator('[data-testid=supervisor-mission-defaults]').click();
   assert.equal(await page.locator('[data-testid=supervisor-default-scope]').inputValue(),'Default scope');
   await page.locator('[data-testid=supervisor-default-scope]').fill('New future scope');
