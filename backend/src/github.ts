@@ -2,6 +2,7 @@
 // A commit SHA that exists in a synced repository of the task's project can confirm a task's GitHub evidence.
 import { Pool, q, T, cut } from './db';
 import { Bad } from './manage';
+import { inspectCommit, REPO_NAME, FULL_SHA } from './github-evidence';
 
 const API = 'https://api.github.com';
 const NAME = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
@@ -72,4 +73,11 @@ export async function confirmCommit(pool: Pool, projectId: string, ref: string) 
   if (!/^[0-9a-f]{7,64}$/.test(sha)) return null;
   const r = await q(pool, `SELECT TOP 1 c.Message AS message, r.FullName AS repo FROM integ.Commits c JOIN integ.Repositories r ON r.RepoId = c.RepoId WHERE r.ProjectId = @p AND c.Sha LIKE @s`, { p: [T.str(100), projectId], s: [T.str(70), `${sha}%`] });
   return r.length ? `${r[0].repo}: ${String(r[0].message || '').split('\n')[0]}` : null;
+}
+
+/** Exact project-scoped commit existence check, read-only, no stored credentials. */
+export async function verifyCommitEvidence(pool: Pool, projectId: string, repo: string, sha: string) {
+  if (!projectId || projectId.length>100 || !REPO_NAME.test(repo) || !FULL_SHA.test(sha)) throw new Bad('exact-repo-and-commit-required');
+  const matches=await q(pool,'SELECT FullName FROM integ.Repositories WHERE ProjectId=@p AND FullName=@r',{p:[T.str(100),projectId],r:[T.str(200),repo]});
+  return inspectCommit(repo,sha,matches.some(x=>String(x.FullName).toLowerCase()===repo.toLowerCase()),gh);
 }
