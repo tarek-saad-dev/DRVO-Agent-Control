@@ -1352,10 +1352,13 @@ export class Orchestrator {
       if (this.#autonomous(agent) || agent.session !== 'active') continue;
       const mine = byAgent.get(agent.id) || [];
       if (mine.some((t) => t.status === 'awaiting-operator' || t.status === 'awaiting-response' || t.status === 'sending' || (t.status==='needs-review' && this.state.tasks[t.rootId]?.mission))) continue;
-      const next = mine.find((t) => this.#runnable(t, now));
-      if (!next) continue;
-      if(!this.#prepareInstruction(next)) continue;
-      this.#set(next, 'awaiting-operator', { preparedHash: textHash(next.prepared) });
+      // A preparation hold is local to that mission, not to the shared agent.
+      // Continue in FIFO order in this same event; do not wait for another pump.
+      for (const next of mine) {
+        if (!this.#runnable(next, now) || !this.#prepareInstruction(next)) continue;
+        this.#set(next, 'awaiting-operator', { preparedHash: textHash(next.prepared) });
+        break;
+      }
     }
   }
 
