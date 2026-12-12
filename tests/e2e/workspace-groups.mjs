@@ -363,13 +363,20 @@ try {
   // Enter the draft BEFORE opening the modal: the native dialog makes background controls inert.
   await page.locator('[data-testid=cmd]').fill('Preserve unrelated draft');
   assert.equal(await page.locator('[data-testid=cmd]').inputValue(),'Preserve unrelated draft');
-  await startImport();
+  await supCard.locator('[data-testid=supervisor-inbox]').click();
+  assert.equal(await page.locator('#supervision-import-title').textContent(),'Supervisor Inbox');
+  assert.equal(await page.locator('[data-testid=supervision-open-source]').isDisabled(),true);
   assert.equal(await page.locator('[data-testid=cmd]').inputValue(),'Preserve unrelated draft');
+  const inboxWrong=await raw(u,workerResult('PASS'),{projectId:'foreign-project'});
+  await paste(inboxWrong);await expectError('packet-identity-mismatch');
+  assert.equal(await page.locator('[data-testid=supervision-packet]').inputValue(),inboxWrong);
   await paste(await raw(u,workerResult('PASS')),true);await doneImport();
   await page.waitForFunction(()=>document.querySelector('[data-testid=status]').textContent.includes('draft was preserved'));
   assert.equal(await page.locator('[data-testid=cmd]').inputValue(),'Preserve unrelated draft');
   await page.locator('[data-testid=cmd]').fill('');
-  u=await step('review');await acknowledge(u);await startImport();await paste(await raw(u,approve));await doneImport();
+  u=await step('review');await acknowledge(u);
+  await supCard.locator('[data-testid=supervisor-inbox]').click();
+  await paste(await raw(u,approve));await doneImport();
   const final=await snap();
   assert.equal(final.rootStatus[rootId],'accepted');
   assert.equal(final.progress.tasks[rootId].verified,1);
