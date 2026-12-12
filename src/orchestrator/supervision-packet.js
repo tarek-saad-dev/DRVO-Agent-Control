@@ -1,5 +1,14 @@
 // Versioned operator-pasted result/decision protocol. No browser or transport access.
 export const PACKET_MAX = 12000;
+export const SUPERVISOR_ACTIONS = Object.freeze(['CONTINUE','REDIRECT','REWORK','VERIFY','PRIORITIZE','STOP_LOOP','ESCALATE','COMPLETE']);
+export const HOLD_ACTIONS = Object.freeze(['STOP_LOOP','ESCALATE']);
+export function validateSupervisorAction(action, verdict) {
+  if (action == null) return null;
+  requireThat(SUPERVISOR_ACTIONS.includes(action), 'packet-invalid-action');
+  const expected = ['CONTINUE','COMPLETE'].includes(action) ? 'approved' : 'rework';
+  requireThat(verdict === expected, 'packet-action-verdict-mismatch');
+  return action;
+}
 const plain = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 const requireThat = (ok, code) => { if (!ok) throw new Error(code); };
 function text(value, max, required = false) {
@@ -48,21 +57,24 @@ export function parseSupervisionPacket(raw, unit, root) {
     });
     return { ...identity, result: { summary: text(r.summary,600,true), claimed: criteria(r.claimed), refs, tests, remaining: text(r.remaining,300), proposedNext: text(r.proposedNext,300) } };
   }
-  exactKeys(r, ['verdict','notes','reworkCriteria','evidence']);
+  const hasAction = plain(r) && Object.prototype.hasOwnProperty.call(r,'action');
+  exactKeys(r, ['verdict','notes','reworkCriteria','evidence', ...(hasAction ? ['action'] : [])]);
   requireThat(['approved','rework'].includes(r.verdict), 'packet-invalid-verdict');
+  const action = hasAction ? validateSupervisorAction(r.action, r.verdict) : null;
+  requireThat(!hasAction || action !== null, 'packet-invalid-action');
   const affected = criteria(r.reworkCriteria);
   requireThat(r.verdict !== 'approved' || affected.length === 0, 'packet-conflicting-verdict');
-  return { ...identity, result: { verdict: r.verdict, notes: text(r.notes,600,true), reworkCriteria: affected, evidence: text(r.evidence,500,true) } };
+  return { ...identity, result: { verdict: r.verdict, ...(action ? { action } : {}), notes: text(r.notes,600,true), reworkCriteria: affected, evidence: text(r.evidence,500,true) } };
 }
 
 export function packetPrompt(unit, root) {
   const identity = packetIdentity(unit,root);
   const result = unit.kind === 'work'
     ? { summary:'what actually happened', claimed:[], refs:{repos:[],files:[],branches:[],commits:[],prs:[]}, tests:[], remaining:'remaining work', proposedNext:'proposed next step' }
-    : { verdict:'approved or rework', notes:'review against owner scope; correction if needed', reworkCriteria:[], evidence:'specific evidence checked, or explicitly state what is unverified' };
+    : { action:'CONTINUE | REDIRECT | REWORK | VERIFY | PRIORITIZE | STOP_LOOP | ESCALATE | COMPLETE', verdict:'approved or rework', notes:'review against owner scope; correction if needed', reworkCriteria:[], evidence:'specific evidence checked, or explicitly state what is unverified' };
   const ids = eligibleCriteria(unit,root).map(c=>c.id).join(', ');
   return ['Return one JSON object for manual import into DRVO; preserve the exact identity fields. No markdown fences. Do not invent evidence.',
     JSON.stringify({...identity,result}), 'Allowed criterion IDs: ' + (ids || '(none)'),
-    unit.kind === 'work' ? 'claimed contains only completed criterion IDs; tests contain {name,result: PASS or FAIL,note}. Report partial work honestly.' : 'Use rework if scope or evidence is insufficient; approved requires evidence. reworkCriteria contains only affected criterion IDs (empty means all reviewed).'
+    unit.kind === 'work' ? 'claimed contains only completed criterion IDs; tests contain {name,result: PASS or FAIL,note}. Report partial work honestly.' : 'Choose exactly one action. CONTINUE/COMPLETE use approved; all other actions use rework. COMPLETE requires all criteria verified. REDIRECT/REWORK/VERIFY/PRIORITIZE request targeted next work; STOP_LOOP/ESCALATE hold for the owner. Never claim evidence you did not check. reworkCriteria contains only affected IDs.'
   ].join('\n');
 }
