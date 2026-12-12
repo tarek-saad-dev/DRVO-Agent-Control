@@ -277,6 +277,7 @@ function renderSupervisionCard(agentId, allMissions, dashboard) {
   if (!missions.length && !canCreate && a.role!=='supervisor') return null;
   return el('div',{class:'ac','data-testid':'supervision-control'},
     el('div',null,el('strong',null,'Supervised Execution'),el('div',{class:'muted small'},'Operator-mediated · no automatic conversation reads or sends')),
+    a.role==='supervisor' ? el('div',{class:'row'},el('button',{class:'primary','data-testid':'supervisor-inbox','data-peer-id':agentId,onclick:e=>openSupervisorInbox(e.currentTarget.dataset.peerId)},'Supervisor Inbox')) : null,
     a.role==='supervisor' ? renderSupervisorDashboard(dashboard) : null,
     a.role==='supervisor' ? renderReviewQueue(queue, o.agents) : null,
     ...nodes, missions.length>active.length ? el('div',{class:'small muted'},(missions.length-active.length)+' more active missions in Projects & tasks') : null,
@@ -685,14 +686,25 @@ const packetSubmit=$('supervision-import-submit');
 const packetCancel=$('supervision-import-cancel');
 const packetNext=$('supervision-import-next');
 const packetSource=$('supervision-open-source');
-let packetUnitId=null, packetBusy=false;
+let packetUnitId=null, packetSupervisorId=null, packetBusy=false;
+
+function openSupervisorInbox(supervisorId) {
+  const sv=state.orch?.agents?.[supervisorId];
+  if(!sv||sv.role!=='supervisor'||sv.session==='retired'||packetDialog.open||packetBusy)return;
+  packetSupervisorId=supervisorId;packetUnitId=null;
+  packetField.value='';packetError.textContent='';
+  $('supervision-import-title').textContent='Supervisor Inbox';
+  $('supervision-import-note').textContent='Paste one copied worker report or supervisor decision for '+sv.name+'. DRVO identifies the exact assigned mission and round. Import only accepts a pending response; no automatic reading or sending.';
+  packetSource.disabled=true;
+  packetDialog.showModal();
+}
 
 function importSupervisionPacket(unitId) {
   const u=state.orch?.tasks?.[unitId];
   const root=u&&state.orch.tasks[u.rootId];
   if(!u||u.status!=='awaiting-response'||!root?.mission||!['work','review'].includes(u.kind))return setStatus('No supervision response is awaiting import.','warn');
   if(packetDialog.open||packetBusy)return;
-  packetUnitId=unitId;
+  packetSupervisorId=null;packetUnitId=unitId;
   packetField.value='';packetError.textContent='';
   $('supervision-import-title').textContent=u.kind==='review'?'Import supervisor decision':'Import worker result';
   $('supervision-import-note').textContent='Paste the response JSON (a single code fence is also accepted) from '+(state.orch.agents[u.agentId]?.name||u.agentId)+' for '+root.title+'. No automatic send.';
@@ -746,13 +758,19 @@ async function loadNextAfterImport(rootId) {
 }
 $('supervision-import-form').addEventListener('submit',async e=>{
   e.preventDefault();
-  if(packetBusy||!packetUnitId||!packetDialog.open)return;
+  if(packetBusy||(!packetUnitId&&!packetSupervisorId)||!packetDialog.open)return;
   const loadNext=e.submitter===packetNext;
-  const rootId=state.orch?.tasks?.[packetUnitId]?.rootId;
+  let rootId=state.orch?.tasks?.[packetUnitId]?.rootId;
   packetBusy=true;packetSubmit.disabled=true;packetCancel.disabled=true;packetNext.disabled=true;packetSource.disabled=true;packetError.textContent='';
   try{
-    await call('operatorPacket',{unitId:packetUnitId,raw:packetField.value});
-    setStatus('Response packet recorded.','ok');
+    if(packetSupervisorId){
+      const result=await call('supervisorInboxPacket',{supervisorId:packetSupervisorId,raw:packetField.value});
+      rootId=result.rootId;
+      setStatus('Response routed to '+(state.orch?.tasks?.[rootId]?.title||rootId)+'. No message sent.','ok');
+    }else{
+      await call('operatorPacket',{unitId:packetUnitId,raw:packetField.value});
+      setStatus('Response packet recorded.','ok');
+    }
     let nextAgentId=null;
     if(loadNext&&rootId){
       try{nextAgentId=await loadNextAfterImport(rootId);}catch(err){setStatus('Response recorded. Next instruction could not be loaded: '+(err?.message||err),'warn');}
@@ -771,7 +789,7 @@ packetCancel.addEventListener('click',()=>{if(!packetBusy)packetDialog.close();}
 packetDialog.addEventListener('cancel',e=>{if(packetBusy)e.preventDefault();});
 packetDialog.addEventListener('close',()=>{
   if(packetDialog.open)return;
-  packetUnitId=null;packetField.value='';packetError.textContent='';
+  packetUnitId=null;packetSupervisorId=null;packetField.value='';packetError.textContent='';
 });
 
 function renderTaskStep() {
