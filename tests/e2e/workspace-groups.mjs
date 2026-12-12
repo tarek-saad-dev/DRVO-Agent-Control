@@ -82,5 +82,32 @@ try {
   assert.equal(snapshot.agents['fixture-one'].defaultSupervisorId, 'fixture-two');
   assert.equal((await page.evaluate(() => chrome.storage.local.get('settings'))).settings.liveEnabled, false);
   console.log('PASS packaged supervisor role assignment, default linking, task inheritance, reload and live sends remain disabled');
+  // Primary Agents mission control, synthetic profile, no live sends.
+  await card.locator('[data-testid=new-mission]').click();
+  for (const [key,value] of Object.entries({title:'Supervisor UI mission',objective:'Verify booking totals',scope:'Booking totals only',outOfScope:'Infrastructure',instructions:'Keep scope fixed',authority:'Review and request corrections',criteria:'Total is correct\nCapacity is correct'})) {
+    await page.locator('[data-testid=mission-field-'+key+']').fill(value);
+  }
+  await page.click('[data-testid=dlg-ok]');
+  const mission=card.locator('[data-testid=supervision-mission]');
+  await mission.waitFor();
+  assert.match(await mission.textContent(),/Verify booking totals/);
+  assert.match(await mission.locator('[data-testid=mission-progress]').textContent(),/0 \/ 2 criteria verified/);
+  await supervisorCard.locator('[data-testid=supervision-mission]').waitFor();
+  snapshot=(await request('orchStatus')).data;
+  const root=Object.values(snapshot.tasks).find(t=>t.title==='Supervisor UI mission'&&t.id===t.rootId);
+  assert.ok(root);assert.equal(root.supervisorId,'fixture-two');assert.equal(root.mission.scope,'Booking totals only');
+  await page.reload();
+  await mission.waitFor();
+  await mission.locator('[data-testid=mission-cancel]').click();
+  await page.click('[data-testid=dlg-cancel]');
+  await mission.waitFor();
+  await mission.locator('[data-testid=mission-cancel]').click();
+  await page.click('[data-testid=dlg-ok]');
+  await mission.waitFor({state:'detached'});
+  snapshot=(await request('orchStatus')).data;
+  assert.equal(snapshot.tasks[root.id].cancelled,true);
+  assert.equal((await page.evaluate(()=>chrome.storage.local.get('settings'))).settings.liveEnabled,false);
+  console.log('PASS packaged primary Agents mission creation, shared progress, reload and explicit cancellation without sends');
+
 
 } finally { await context?.close(); await rm(profile,{recursive:true,force:true}); }
