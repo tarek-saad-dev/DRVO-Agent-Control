@@ -415,6 +415,10 @@ try {
   cockpit=(await request('orchStatus')).data;
   assert.equal(cockpit.agents['cockpit-23'].projectId,cockpitProject);
   assert.equal(cockpit.agents['cockpit-23'].defaultSupervisorId,'cockpit-21');
+  const teamMap=page.locator('[data-testid=cockpit-team-supervisor][data-supervisor-id=cockpit-21]');
+  await teamMap.locator('[data-worker-id=cockpit-23]').waitFor();
+  assert.equal(await teamMap.locator('[data-testid=cockpit-team-worker]').count(),2);
+  assert.equal(await teamMap.getByRole('button',{name:'Inbox',exact:true}).count(),1);
   const rejected=await request('assignAgent',{agentId:'cockpit-23',projectId,role:'executor',expectedUnassigned:true,expectedChatProject:'g-p-'+'c'.repeat(32)});
   assert.equal(rejected.ok,false);
   assert.equal((await request('orchStatus')).data.agents['cockpit-23'].projectId,cockpitProject);

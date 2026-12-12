@@ -19,7 +19,7 @@
       <nav aria-label="Workspace sections">
         <span class="nav-caption">WORKSPACE</span>
         <a href="#project-cockpit">Dashboard</a>
-        <a href="#advanced-workspace">Projects</a>
+        <a href="#cockpit-projects">Projects</a>
         <a href="#h-agents">Agents</a>
         <a href="#h-ws">Browser Workspace</a>
         <a href="#h-cmd">Command Controller</a>
@@ -38,8 +38,9 @@
         <p id="cockpit-feedback" class="small" role="status" aria-live="polite"></p>
         <div id="cockpit-stats" class="cockpit-stats"></div>
         <h3>Your projects</h3><div id="cockpit-projects" class="cockpit-grid"></div>
-        <h3>Set up from existing ChatGPT chats</h3><div id="cockpit-discovery" class="cockpit-grid"></div>
+        <h3>Connect existing ChatGPT teams</h3><div id="cockpit-discovery" class="cockpit-grid"></div>
         <h3 id="cockpit-inbox">Supervisor Inbox</h3><div id="cockpit-supervisors" class="cockpit-grid"></div>
+        <h3>Next actions</h3><div id="cockpit-attention" class="cockpit-grid"></div>
       </section>
       <!-- Agents: the primary controller. Each card is a compact agent controller; no project or
            task is required for the standalone flow. -->
@@ -98,7 +99,8 @@
 
         <!-- Project agents -->
         <section class="card" aria-labelledby="h-team" data-testid="team">
-          <div class="card-h"><h2 id="h-team">Project agents</h2></div>
+          <div class="card-h"><h2 id="h-team">Project team</h2><button class="ghost" id="cockpit-team-add">Add saved chat</button></div>
+          <div id="cockpit-team-map" class="cockpit-team-map"></div>
           <ul id="team-list" class="list" data-testid="team-list"></ul>
           <details id="assign-box" data-testid="assign-box">
             <summary>Add a saved chat to this project</summary>

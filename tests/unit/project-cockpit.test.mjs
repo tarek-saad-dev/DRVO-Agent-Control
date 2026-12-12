@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {discoverProjectTeams,validateNewTeam,validateTeamSetup,boardLane} from '../../src/lib/project-cockpit.js';
+import {discoverProjectTeams,validateNewTeam,validateTeamSetup,boardLane,projectTeamMap,indexBoardUnits} from '../../src/lib/project-cockpit.js';
 const p='g-p-'+'a'.repeat(32),q='g-p-'+'b'.repeat(32);
 const chat=(id,key=p)=>({id,name:id,project:'Cut Salon',targetId:'chatgpt',conversationUrl:'https://chatgpt.com/g/'+key+'-cut/c/'+id+'-12345678'});
 test('discovery ignores display names, unknown URLs and preserves exact project isolation',()=>{
@@ -34,4 +34,13 @@ test('existing team can be completed without reassigning roles or replacing a di
  assert.throws(()=>validateTeamSetup(group,'worker',['new-worker']));
  const split=discoverProjectTeams(roster,{agents:{...snapshot.agents,'new-worker':{projectId:'other',role:'executor',session:'active'}}})[0];
  assert.throws(()=>validateTeamSetup(split,'supervisor',['new-worker']));
+});
+
+test('team map never displays foreign or retired supervisors as valid links',()=>{
+ const agents={s:{id:'s',projectId:'p',role:'supervisor'},w:{id:'w',projectId:'p',role:'executor',defaultSupervisorId:'s'},x:{id:'x',projectId:'p',role:'executor',defaultSupervisorId:'foreign'},y:{id:'y',projectId:'p',role:'executor',defaultSupervisorId:'old'},foreign:{id:'foreign',projectId:'q',role:'supervisor'},old:{id:'old',projectId:'p',role:'supervisor',session:'retired'}};
+ const m=projectTeamMap(agents,'p');assert.deepEqual(m.supervisors.map(g=>[g.supervisor.id,g.workers.map(a=>a.id)]),[['s',['w']]]);assert.deepEqual(m.unassigned.map(a=>a.id),['x','y']);
+});
+test('board aggregates child review states under the parent and keeps paused tasks out of Ready',()=>{
+ const tasks={g:{id:'g',rootId:'g',projectId:'p',kind:'group'},r:{id:'r',rootId:'r',parentTaskId:'g',projectId:'p',kind:'work'},v:{id:'v',rootId:'r',projectId:'p',kind:'review',status:'sending'}};
+ const indexed=indexBoardUnits(tasks);assert.equal(boardLane('in-progress',indexed.get('g')),'review');assert.equal(boardLane('paused'),'attention');assert.equal(indexed.get('r').length,2);
 });

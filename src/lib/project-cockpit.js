@@ -43,8 +43,33 @@ export function validateNewTeam(group, supervisorId, workerIds) {
 
 export function boardLane(status, units = []) {
   if (status==='accepted') return 'done';
-  if (['cancelled','blocked','needs-review','rework-limit'].includes(status) || units.some(t=>t.status==='needs-review')) return 'attention';
-  if (status==='awaiting-approval' || units.some(t=>t.kind==='review' && ['queued','awaiting-operator','awaiting-response','running','awaiting-approval'].includes(t.status))) return 'review';
+  if (['cancelled','blocked','needs-review','rework-limit','paused'].includes(status) || units.some(t=>t.status==='needs-review')) return 'attention';
+  if (status==='awaiting-approval' || units.some(t=>t.kind==='review' && ['queued','awaiting-operator','awaiting-response','running','dispatching','sending','awaiting-approval'].includes(t.status))) return 'review';
   if (status==='in-progress' || status==='planning') return 'working';
   return 'ready';
+}
+
+/** Derived, project-scoped team map. Unknown/retired/foreign supervisor links remain unassigned. */
+export function projectTeamMap(agents, projectId) {
+  const team=Object.values(agents||{}).filter(a=>a.projectId===projectId&&a.session!=='retired');
+  const supervisors=team.filter(a=>a.role==='supervisor').map(supervisor=>({supervisor,workers:[]}));
+  const byId=new Map(supervisors.map(g=>[g.supervisor.id,g]));
+  const unassigned=[];
+  for(const worker of team.filter(a=>a.role==='executor')){
+    const group=byId.get(worker.defaultSupervisorId);
+    if(group)group.workers.push(worker);else unassigned.push(worker);
+  }
+  return {supervisors,unassigned};
+}
+
+/** Index each unit under its root and any top-level task group, once per render. */
+export function indexBoardUnits(tasks) {
+  const units=new Map();
+  function add(id,t){if(!units.has(id))units.set(id,[]);units.get(id).push(t);}
+  for(const t of Object.values(tasks||{})){
+    add(t.rootId,t);
+    const parent=tasks[t.rootId]?.parentTaskId;
+    if(parent&&parent!==t.rootId&&tasks[parent]?.projectId===t.projectId)add(parent,t);
+  }
+  return units;
 }

@@ -226,3 +226,12 @@ body.workspace #h-cockpit { color:var(--text);font-size:18px;text-transform:none
 .cockpit-lane button {display:block;text-align:left;width:100%;margin:5px 0;padding:8px;overflow-wrap:anywhere;white-space:normal;}
 .cockpit-lane button small {display:block;color:var(--muted);}
 .cockpit-item .bar {margin:3px 0;}
+
+body.workspace #cockpit-projects {scroll-margin-top:84px;}
+.cockpit-team-map {display:grid;gap:12px;margin:10px 0 16px;}
+.cockpit-supervisor {background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0;}
+.cockpit-supervisor-head {border-left:3px solid var(--accent);padding:4px 10px;margin-bottom:14px;}
+.cockpit-supervisor-head strong {display:block;font-size:16px;}
+.cockpit-branches {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;border-top:1px solid var(--line);padding-top:10px;}
+.cockpit-member {display:grid;gap:5px;background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:9px;min-width:0;}
+.cockpit-supervisor.unassigned {border-left:3px solid var(--warn);}

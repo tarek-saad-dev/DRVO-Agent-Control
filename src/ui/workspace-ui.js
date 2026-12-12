@@ -3,7 +3,7 @@
 // through the service worker. One project is shown at a time — information is never mixed.
 import { ADAPTERS, CAPABILITIES, capabilityCell } from '../adapters/capabilities.js';
 import { STOP_TEXT } from '../lib/auto-continue.js';
-import { discoverProjectTeams, teamSetupOptions, validateTeamSetup, boardLane } from '../lib/project-cockpit.js';
+import { discoverProjectTeams, teamSetupOptions, validateTeamSetup, boardLane, projectTeamMap, indexBoardUnits } from '../lib/project-cockpit.js';
 
 const AGENT_CONN_LABEL = {
   connected: 'connected', 'tab-closed': 'tab closed', 'url-changed': 'conversation changed',
@@ -161,14 +161,17 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     const agents=Object.values(s.agents).filter(a=>a.session!=='retired');
     const registry=new Map(state.agents.map(a=>[a.id,a]));
     const roots=Object.values(s.tasks).filter(t=>t.id===t.rootId&&!t.parentTaskId&&['work','group'].includes(t.kind));
-    const units=new Map();
-    for(const t of Object.values(s.tasks)){if(!units.has(t.rootId))units.set(t.rootId,[]);units.get(t.rootId).push(t);}
+    const units=indexBoardUnits(s.tasks);
     const lane=t=>boardLane(s.rootStatus[t.id],units.get(t.id));
-    const liveRoots=roots.filter(t=>projects.some(p=>p.id===t.projectId));
+    const liveProjectIds=new Set(projects.map(p=>p.id));
+    const liveRoots=roots.filter(t=>liveProjectIds.has(t.projectId));
+    const connectionIssues=state.agents.filter(a=>a.review||a.connection!=='connected');
+    const actionTasks=liveRoots.filter(t=>!['accepted','cancelled'].includes(s.rootStatus[t.id])&&(s.nextActions[t.id]?.actor==='operator'||lane(t)==='attention'));
+    const needsAttention=connectionIssues.length+actionTasks.length;
     $('cockpit-stats').replaceChildren(...[
       ['Projects',projects.length],['Connected chats',state.agents.filter(a=>a.connection==='connected').length+'/'+state.agents.length],
       ['Waiting review / approval',liveRoots.filter(t=>lane(t)==='review').length],
-      ['Needs attention',liveRoots.filter(t=>lane(t)==='attention'&&s.rootStatus[t.id]!=='cancelled').length],
+      ['Needs attention',needsAttention],
     ].map(([label,n])=>el('div',{class:'cockpit-stat'},el('strong',null,String(n)),el('span',{class:'muted small'},label))));
     const cards=projects.map(p=>{
       const team=agents.filter(a=>a.projectId===p.id);
@@ -190,16 +193,40 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
       el('button',{class:'ghost',onclick:()=>{$('add-box').open=true;$('add-box').scrollIntoView({block:'start'});}},'Register supervisor chat')
     )):[el('p',{class:'muted small'},'No unassigned chats with a visible ChatGPT Project path. Register chats inside their actual project, or assign manually.')]));
     const supervisors=agents.filter(a=>a.role==='supervisor'&&registry.has(a.id)&&projects.some(p=>p.id===a.projectId));
+    $('cockpit-attention').replaceChildren(...(needsAttention?[
+      ...actionTasks.slice(0,6).map(t=>el('article',{class:'cockpit-item','data-testid':'cockpit-action-task'},el('h3',null,t.title),el('div',{class:'small muted'},s.projects[t.projectId]?.name+' · '+agentName(t.agentId)),el('div',{class:'small'},s.nextActions[t.id]?.text||STATUS_LABEL[s.rootStatus[t.id]]||s.rootStatus[t.id]),el('button',{class:'ghost',onclick:()=>openTask(t)},'View task'))),
+      ...connectionIssues.slice(0,6).map(a=>el('article',{class:'cockpit-item','data-testid':'cockpit-action-agent'},el('h3',null,a.name),el('div',{class:'small'},a.review?'Submission needs review':AGENT_CONN_LABEL[a.connection]||'Connection unknown'),el('button',{class:'ghost',onclick:()=>act(call('focusAgentTab',{agentId:a.id}))},'Open saved chat'))),
+      ...(actionTasks.length>6||connectionIssues.length>6?[el('a',{href:'#h-queues'},'See all warnings and pending actions')]:[])
+    ]:[el('p',{class:'muted small'},'Nothing needs your attention right now.')]));
     $('cockpit-supervisors').replaceChildren(...(supervisors.length?supervisors.map(a=>{
       const team=agents.filter(w=>w.projectId===a.projectId&&w.defaultSupervisorId===a.id);
       const review=liveRoots.filter(t=>t.supervisorId===a.id&&lane(t)==='review').length;
       return el('article',{class:'cockpit-item'},el('h3',null,a.name),el('div',{class:'small muted'},s.projects[a.projectId]?.name+' · '+team.length+' linked workers'),el('div',{class:'small'},review+' tasks awaiting review'),el('div',{class:'row'},el('button',{class:'primary',onclick:()=>openSupervisorInbox(a.id)},'Open inbox'),el('button',{class:'ghost',onclick:()=>act(call('focusAgentTab',{agentId:a.id}))},'Open chat')));
     }):[el('p',{class:'muted small'},'Choose a supervisor chat during team setup. Its review inbox will appear here.')]));
   }
+  function openTask(t) {
+    boardMode=false;
+    open.add(t.id);
+    openProject(t.projectId);
+    [...$('orch-projects').querySelectorAll('[data-task-id]')].find(n=>n.dataset.taskId===t.id)?.scrollIntoView({block:'center'});
+  }
+  function renderTeamMap(s) {
+    const map=projectTeamMap(s.agents,selProject);
+    const registry=new Map(state.agents.map(a=>[a.id,a]));
+    const worker=(a)=>el('div',{class:'cockpit-member','data-testid':'cockpit-team-worker','data-worker-id':a.id},
+      el('strong',null,a.name),el('div',{class:'small muted'},s.agentStates[a.id]||'Unknown'),
+      registry.has(a.id)?el('button',{class:'ghost',onclick:()=>act(call('focusAgentTab',{agentId:a.id}))},'Open chat'):null);
+    $('cockpit-team-add').disabled=!selProject;
+    const groups=map.supervisors.map(({supervisor:a,workers})=>el('section',{class:'cockpit-supervisor','data-testid':'cockpit-team-supervisor','data-supervisor-id':a.id},
+      el('div',{class:'cockpit-supervisor-head'},el('div',{class:'small muted'},'SUPERVISOR · '+workers.length+' linked workers'),el('strong',null,a.name),
+        el('div',{class:'row'},registry.has(a.id)?el('button',{class:'primary',onclick:()=>openSupervisorInbox(a.id)},'Inbox'):null,registry.has(a.id)?el('button',{class:'ghost',onclick:()=>act(call('focusAgentTab',{agentId:a.id}))},'Open chat'):null)),
+      el('div',{class:'cockpit-branches'},...(workers.length?workers.map(worker):[el('p',{class:'small muted'},'No linked workers yet.')]))));
+    if(map.unassigned.length)groups.push(el('section',{class:'cockpit-supervisor unassigned','data-testid':'cockpit-team-unassigned'},el('div',{class:'small muted'},'WORKERS WITHOUT A LINKED SUPERVISOR'),el('div',{class:'cockpit-branches'},...map.unassigned.map(worker))));
+    $('cockpit-team-map').replaceChildren(...groups);
+  }
   function renderBoard(s,list) {
     const lanes=[['ready','Ready'],['working','In progress'],['review','Waiting review / approval'],['attention','Attention / cancelled'],['done','Done']];
-    const units=new Map();
-    for(const t of Object.values(s.tasks)){if(!units.has(t.rootId))units.set(t.rootId,[]);units.get(t.rootId).push(t);}
+    const units=indexBoardUnits(s.tasks);
     $('cockpit-board').hidden=!boardMode;
     $('orch-projects').hidden=boardMode;
     $('cockpit-board-toggle').setAttribute('aria-pressed',String(boardMode));
@@ -207,7 +234,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     if(!boardMode)return;
     $('cockpit-board').replaceChildren(...lanes.map(([id,label])=>{
       const items=list.filter(t=>boardLane(s.rootStatus[t.id],units.get(t.id))===id);
-      return el('section',{class:'cockpit-lane','data-testid':'cockpit-lane'},el('h3',null,label+' · '+items.length),...items.map(t=>el('button',{class:'ghost',onclick:()=>{boardMode=false;open.add(t.id);render();[...$('orch-projects').querySelectorAll('[data-task-id]')].find(n=>n.dataset.taskId===t.id)?.scrollIntoView({block:'center'});}},t.title,el('small',null,agentName(t.agentId)+' · '+(STATUS_LABEL[s.rootStatus[t.id]]||s.rootStatus[t.id])))));
+      return el('section',{class:'cockpit-lane','data-testid':'cockpit-lane'},el('h3',null,label+' · '+items.length),...items.map(t=>el('button',{class:'ghost',onclick:()=>openTask(t)},t.title,el('small',null,agentName(t.agentId)+' · '+(STATUS_LABEL[s.rootStatus[t.id]]||s.rootStatus[t.id])))));
     }));
   }
 
@@ -467,7 +494,8 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
   function renderTasks(s) {
     const list = roots(s);
     renderBoard(s,list);
-    $('orch-projects').replaceChildren(...(list.length ? list.map((r) => taskCard(s, r)) : [el('p', { class: 'muted' }, selProject ? 'No tasks yet.' : 'Select or create a project.')]));
+    if(boardMode) $('orch-projects').replaceChildren();
+    else $('orch-projects').replaceChildren(...(list.length ? list.map((r) => taskCard(s, r)) : [el('p', { class: 'muted' }, selProject ? 'No tasks yet.' : 'Select or create a project.')]));
     // task form selects
     const team = Object.values(s?.agents || {}).filter((a) => a.projectId === selProject && a.session !== 'retired');
     const fill = (sel, opts) => { const keep = [...sel.selectedOptions].map((o) => o.value); sel.replaceChildren(...opts.map(([v, l]) => el('option', { value: v }, l))); for (const o of sel.options) o.selected = keep.includes(o.value); };
@@ -690,6 +718,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     const pr = p ? s.progress.projects[p.id] : null;
     $('project-summary').textContent = p ? `${pr ? `${pr.percent}% verified (${pr.verified}/${pr.items} acceptance criteria)` : 'No tasks'} · ${Object.values(s.agents).filter((a) => a.projectId === p.id && a.session !== 'retired').length} agent(s)${p.paused ? ' · PAUSED' : ''}` : '';
     renderTeam(s);
+    renderTeamMap(s);
     if (view === 'tasks') renderTasks(s);
     if (view === 'comms') renderComms(s);
     if (view === 'delivery') renderDelivery(s);
@@ -707,7 +736,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
   });
   $('cockpit-new').addEventListener('click',newProject);
   $('cockpit-board-toggle').addEventListener('click',()=>{boardMode=!boardMode;render();});
-  document.querySelector('.workspace-nav a[href="#advanced-workspace"]').addEventListener('click',()=>{$('advanced-workspace').open=true;});
+  $('cockpit-team-add').addEventListener('click',()=>{$('assign-box').open=true;$('assign-agent').focus();});
   $('orch-start').addEventListener('click', () => act(call('orchStart')));
   $('orch-pause').addEventListener('click', () => act(call('orchPause', {})));
   $('orch-resume').addEventListener('click', () => act(call('orchResume', {})));
