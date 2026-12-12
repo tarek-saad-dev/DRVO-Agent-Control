@@ -1,5 +1,6 @@
 // UI Controller — renders state from storage; all writes go through the service worker.
-import { classifyUrl, ERRORS, DEFAULT_SETTINGS } from '../lib/policy.js';
+import { classifyUrl, sameConversation, ERRORS, DEFAULT_SETTINGS } from '../lib/policy.js';
+import { chatProjectRelation, chatProjectLabel } from '../lib/chat-project.js';
 import { AC_DEFAULTS, AC_LIMITS, STOP_TEXT } from '../lib/auto-continue.js';
 import { supports, adapterForTarget } from '../adapters/capabilities.js';
 
@@ -60,15 +61,17 @@ function renderAgents() {
   const list = $('agent-list');
   // Rebuild only when something shown in the list changed (log writes and other updates do not
   // re-create the buttons under the operator's pointer), and never under the operator's cursor.
+  const missions=supervisionCards(state.orch);
+  const dashboards=supervisorDashboards(state.orch, missions);
   const sig = JSON.stringify([state.agents, [...readiness], state.ac, state.settings.selectedAgentId,
-    state.orch ? Object.entries(state.orch.agents || {}).map(([id, x]) => [id, x.name, x.role, x.projectId, x.session, x.defaultSupervisorId, state.orch.agentStates?.[id]]) : null, projectLabels(), supervisionCards(state.orch), state.orch?.supervisorQueues]);
+    state.orch ? Object.entries(state.orch.agents || {}).map(([id, x]) => [id, x.name, x.role, x.projectId, x.session, x.defaultSupervisorId, x.missionDefaults?.version, state.orch.agentStates?.[id]]) : null, projectLabels(), missions, dashboards, state.orch?.supervisorQueues]);
   if (sig === agentsSig && list.childElementCount) return;
   if (list.contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]), textarea')) { agentsDeferred = true; return; }
   agentsDeferred = false;
   agentsSig = sig;
   const target = list;
   const list2 = document.createElement('ul');
-  renderAgentItems(list2);
+  renderAgentItems(list2, missions, dashboards);
   morphChildren(target, list2);
 }
 
@@ -96,7 +99,7 @@ function morphChildren(a, b) {
   x.forEach((n, i) => morph(n, y[i]));
 }
 
-function renderAgentItems(list) {
+function renderAgentItems(list, missions, dashboards) {
   $('agents-empty').hidden = state.agents.length > 0;
   // Presentation groups only; case-insensitive names, Default last.
   for (const group of workspaceAgentGroups(state.agents, projectLabels())) {
@@ -121,7 +124,7 @@ function renderAgentItems(list) {
       a.review ? el('div', { class: 'review small', 'data-testid': 'agent-review' }, a.review.reason) : null,
       el('div', { class: 'meta' }, `${workspaceGroupLabel(a)} · ${a.targetId === 'chatgpt' ? 'ChatGPT' : 'Local mock'}${state.orch?.agents[a.id] && state.orch.agents[a.id].session !== 'retired' ? ` · ${state.orch.agents[a.id].role} · ${state.orch.agentStates?.[a.id] || ''}` : ''} · ${a.conversationUrl}`),
       supervisorSummary(a.id),
-      renderSupervisionCard(a.id),
+      renderSupervisionCard(a.id, missions, dashboards[a.id]),
       reason ? el('div', { class: 'block-reason', 'data-testid': 'block-reason' }, reason) : null,
       last ? el('div', { class: 'last-action', 'data-testid': 'last-action' }, `Last action: ${last}`) : null,
       autoContinueBox(a),
@@ -135,15 +138,34 @@ function renderAgentItems(list) {
   }
 }
 
+function registryPeer(id) { return state.agents.find(a=>a.id===id); }
+function peerRelation(left,right) {
+  return chatProjectRelation(registryPeer(left)?.conversationUrl,registryPeer(right)?.conversationUrl);
+}
+function peerChatButton(id,label,testid) {
+  return el('button',{class:'ghost','data-testid':testid,'data-peer-id':id,
+    title:'Open the existing conversation. No message is sent.',
+    onclick:e=>call('focusAgentTab',{agentId:e.currentTarget.dataset.peerId}).catch(showErr)},label);
+}
 function supervisorSummary(agentId) {
   const a = state.orch?.agents?.[agentId];
   if (!a || a.session === 'retired') return null;
   if (a.role === 'supervisor') {
-    const count = Object.values(state.orch.agents).filter((w) => w.defaultSupervisorId === agentId && w.session !== 'retired').length;
-    return el('div', { class: 'meta', 'data-testid': 'supervisor-summary' }, 'Supervisor · ' + count + ' linked worker(s)');
+    const workers = Object.values(state.orch.agents).filter(w=>w.defaultSupervisorId===agentId&&w.session!=='retired');
+    return el('div', {class:'meta','data-testid':'supervisor-summary'},
+      'Supervisor · ' + workers.length + ' linked worker(s)',
+      el('div',{class:'row'},el('button',{class:'ghost','data-testid':'supervisor-mission-defaults','data-peer-id':agentId,onclick:e=>supervisorDefaultsDialog(e.currentTarget.dataset.peerId)},a.missionDefaults?'Edit mission defaults v'+a.missionDefaults.version:'Set mission defaults')),
+      ...workers.slice(0,5).map(w=>el('div',{class:'row'},
+        peerChatButton(w.id,'Open '+w.name,'open-worker-chat'),
+        el('span',{class:'small muted'},chatProjectLabel(peerRelation(agentId,w.id))))),
+      workers.length>5?el('div',{class:'small muted'},'More linked workers in Supervisor settings'):null);
   }
   const supervisor = state.orch.agents[a.defaultSupervisorId];
-  return el('div', { class: 'meta', 'data-testid': 'supervisor-summary' }, 'Default supervisor: ' + (supervisor ? supervisor.name + (supervisor.session === 'retired' ? ' (retired — change required)' : '') : a.defaultSupervisorId ? 'Unavailable — change required' : 'None'));
+  return el('div', {class:'meta','data-testid':'supervisor-summary'},
+    'Default supervisor: ' + (supervisor ? supervisor.name + (supervisor.session === 'retired' ? ' (retired — change required)' : '') : a.defaultSupervisorId ? 'Unavailable — change required' : 'None'),
+    supervisor?.session!=='retired'&&registryPeer(supervisor?.id)?el('div',{class:'row'},
+      peerChatButton(supervisor.id,'Open supervisor chat','open-supervisor-chat'),
+      el('span',{class:'small muted'},chatProjectLabel(peerRelation(agentId,supervisor.id)))):null);
 }
 
 // Derive the compact primary Agents view from the existing orchestration snapshot.
@@ -170,11 +192,62 @@ function supervisionCards(o) {
   });
 }
 
-function renderSupervisionCard(agentId) {
+// Presentation only: use the exact orchestration project, never a workspace display group.
+function supervisorDashboards(o, missions) {
+  const out=Object.create(null);
+  if (!o) return out;
+  for (const a of Object.values(o.agents || {})) {
+    if (a.role==='supervisor' && a.session!=='retired') out[a.id]={projectId:a.projectId, workers:[], active:0, accepted:0, blocked:0, verified:0, total:0};
+  }
+  const workerRows=new Map();
+  const addWorker=(supervisorId, workerId)=>{
+    const d=out[supervisorId], w=o.agents[workerId];
+    if (!d || !w || w.role!=='executor' || w.projectId!==d.projectId) return null;
+    const key=JSON.stringify([supervisorId,workerId]);
+    if (!workerRows.has(key)) {
+      const row={id:w.id,name:w.name||w.id,state:o.agentStates?.[w.id]||'unknown',active:0,blocked:0,accepted:0,mission:null};
+      workerRows.set(key,row);d.workers.push(row);
+    }
+    return workerRows.get(key);
+  };
+  for (const w of Object.values(o.agents || {})) if (w.session!=='retired' && w.defaultSupervisorId) addWorker(w.defaultSupervisorId,w.id);
+  const byId=new Map(missions.map(m=>[m.id,m]));
+  for (const root of Object.values(o.tasks || {})) {
+    const d=out[root.supervisorId];
+    if (!d || root.projectId!==d.projectId || root.kind!=='work' || root.id!==root.rootId || !root.mission || root.cancelled) continue;
+    const progress=o.progress?.tasks?.[root.id]||{};
+    d.verified+=progress.verified||0;d.total+=progress.items||0;
+    const row=addWorker(root.supervisorId,root.agentId);
+    if (o.rootStatus?.[root.id]==='accepted') {d.accepted++;if(row)row.accepted++;continue;}
+    d.active++;if(row)row.active++;
+    const m=byId.get(root.id);
+    const held=['blocked','needs-review','paused','awaiting-approval','rework-limit'].includes(m?.status);
+    if(held){d.blocked++;if(row)row.blocked++;}
+    if(row && m && (!row.mission || (held && !row.mission.held))) row.mission={id:m.id,title:m.title,status:m.status,next:m.next,decision:m.decision,held};
+  }
+  for(const d of Object.values(out)) d.workers.sort((a,b)=>b.blocked-a.blocked||b.active-a.active||a.name.localeCompare(b.name));
+  return out;
+}
+function renderSupervisorDashboard(d) {
+  if(!d)return null;
+  return el('div',{class:'taskstep','data-testid':'supervisor-dashboard'},
+    el('strong',null,'Team overview'),
+    el('div',{class:'small','data-testid':'supervisor-team-counts'},d.workers.length+' workers · '+d.active+' active · '+d.accepted+' accepted · '+d.blocked+' held'),
+    el('div',{class:'small muted','data-testid':'supervisor-team-progress'},d.verified+' / '+d.total+' criteria verified (supervisor-reviewed; not independent evidence)'),
+    el('progress',{value:d.verified,max:Math.max(1,d.total),'aria-label':'Team verified acceptance criteria'}),
+    ...d.workers.slice(0,8).map(w=>el('div',{class:'taskstep','data-testid':'supervisor-worker-row','data-worker-id':w.id},
+      el('div',{class:'row'},el('strong',null,w.name),registryPeer(w.id)?peerChatButton(w.id,'Open chat','supervisor-team-open'):null),
+      el('div',{class:'small muted'},w.state+' · '+w.active+' active · '+w.blocked+' held'),
+      w.mission?el('div',{class:'small',dir:'auto'},w.mission.title+' · '+w.mission.status,
+        el('div',null,w.mission.next),w.mission.decision?el('div',null,'Last decision: '+w.mission.decision):null):null)),
+    d.workers.length>8?el('div',{class:'small muted'},(d.workers.length-8)+' more workers in Agents / Projects & tasks'):null);
+}
+
+function renderSupervisionCard(agentId, allMissions, dashboard) {
   const o = state.orch;
   const a = o?.agents?.[agentId];
   if (!a || a.session === 'retired') return null;
-  const missions = supervisionCards(o).filter(r=>r.worker===agentId || r.supervisor===agentId);
+  const missions = allMissions.filter(r=>r.worker===agentId || r.supervisor===agentId);
   const queue=o.supervisorQueues?.[agentId];
   const ordered=queue?.current ? [...missions].sort((x,y)=>Number(y.id===queue.current.rootId)-Number(x.id===queue.current.rootId)) : missions;
   const active = ordered.slice(0,3);
@@ -192,6 +265,7 @@ function renderSupervisionCard(agentId) {
     el('div',{class:'small','data-testid':'mission-next'},r.next),
     el('div',{class:'row'},
       r.canCheckCommit ? el('button',{'data-testid':'mission-check-commit','data-root-id':r.id,onclick:e=>checkMissionCommit(e.currentTarget.dataset.rootId)},r.commitEvidence?'Refresh GitHub evidence':'Check GitHub evidence') : null,
+      r.nextAgent && registryPeer(r.nextAgent) && ['awaiting-operator','awaiting-response'].includes(r.unitStatus) ? peerChatButton(r.nextAgent,'Open '+(o.agents[r.nextAgent]?.name||'assigned')+' chat','mission-open-chat') : null,
       r.unitStatus==='awaiting-operator' ? el('button',{class:'primary','data-testid':'mission-load','data-unit-id':r.unitId,onclick:e=>loadInstruction(e.currentTarget.dataset.unitId).catch(showErr)},'Load next instruction') : null,
       r.unitStatus==='awaiting-response' ? el('button',{class:'primary','data-testid':'mission-import','data-unit-id':r.unitId,onclick:e=>importSupervisionPacket(e.currentTarget.dataset.unitId)},'Import response') : null,
       el('button',{'data-testid':'mission-pause-toggle','data-root-id':r.id,'data-paused':String(r.paused),onclick:e=>call('setMissionPaused',{taskId:e.currentTarget.dataset.rootId,paused:e.currentTarget.dataset.paused!=='true'}).then(()=>setStatus('Mission state updated. No message sent.','ok')).catch(showErr)},r.paused?'Resume mission':'Pause mission'),
@@ -200,9 +274,11 @@ function renderSupervisionCard(agentId) {
       r.rereview ? el('button',{'data-testid':'mission-review','data-root-id':r.id,onclick:e=>call('requestReview',{taskId:e.currentTarget.dataset.rootId}).then(ok=>setStatus(ok?'Review requested.':'Review not available.',ok?'ok':'warn')).catch(showErr)},'Request review') : null)));
   const sv = o.agents[a.defaultSupervisorId];
   const canCreate = a.role==='executor' && sv?.role==='supervisor' && sv.projectId===a.projectId && sv.session!=='retired';
-  if (!missions.length && !canCreate) return null;
+  if (!missions.length && !canCreate && a.role!=='supervisor') return null;
   return el('div',{class:'ac','data-testid':'supervision-control'},
     el('div',null,el('strong',null,'Supervised Execution'),el('div',{class:'muted small'},'Operator-mediated · no automatic conversation reads or sends')),
+    a.role==='supervisor' ? el('div',{class:'row'},el('button',{class:'primary','data-testid':'supervisor-inbox','data-peer-id':agentId,onclick:e=>openSupervisorInbox(e.currentTarget.dataset.peerId)},'Supervisor Inbox')) : null,
+    a.role==='supervisor' ? renderSupervisorDashboard(dashboard) : null,
     a.role==='supervisor' ? renderReviewQueue(queue, o.agents) : null,
     ...nodes, missions.length>active.length ? el('div',{class:'small muted'},(missions.length-active.length)+' more active missions in Projects & tasks') : null,
     canCreate ? el('div',{class:'row'},el('button',{class:'ghost','data-testid':'new-mission',onclick:()=>createMissionDialog(agentId)},'New mission')) : null);
@@ -255,6 +331,33 @@ function missionActionDialog(rootId, action, blockerId=null) {
   dlg.returnValue='';dlg.showModal();
 }
 
+const missionFields=[
+  ['objective','Objective',500],['scope','In scope',500],
+  ['outOfScope','Out of scope',500],['instructions','Owner instructions & priorities',500],
+  ['authority','Supervisor authority',500]
+];
+function supervisorDefaultsDialog(agentId) {
+  const a=state.orch?.agents?.[agentId],dlg=$('dlg'),save=$('dlg-ok');
+  if(!a||a.role!=='supervisor'||a.session==='retired'||dlg.open)return;
+  const defaults=a.missionDefaults||{}, inputs={};
+  $('dlg-body').replaceChildren(el('h3',null,'Supervisor mission defaults'),
+    el('p',null,a.name+' · '+(state.orch.projects[a.projectId]?.name||'Project')),
+    el('p',{class:'small muted'},'Owner-authored template for future missions only. Existing missions are unchanged. Review and customize the fields when creating a mission.'),
+    ...missionFields.map(([key,label,max])=>{
+      const input=el('textarea',{rows:3,maxlength:max,dir:'auto','data-testid':'supervisor-default-'+key},defaults[key]||'');
+      inputs[key]=input;return el('label',null,label,input);
+    }));
+  save.disabled=false;save.textContent='Save defaults';
+  dlg.onclose=async()=>{
+    if(dlg.returnValue!=='ok')return;
+    const mission=Object.fromEntries(Object.entries(inputs).map(([k,n])=>[k,n.value.trim()]));
+    try{
+      await call('setSupervisorMissionDefaults',{agentId,mission,expectedVersion:defaults.version||0});
+      setStatus('Supervisor defaults saved for new missions. Existing missions unchanged.','ok');
+    }catch(err){showErr(err);}
+  };
+  dlg.returnValue='';dlg.showModal();
+}
 function createMissionDialog(agentId) {
   const a=state.orch?.agents?.[agentId];
   const sup=a && state.orch.agents[a.defaultSupervisorId];
@@ -262,19 +365,29 @@ function createMissionDialog(agentId) {
   const dlg=$('dlg'), save=$('dlg-ok');
   if (dlg.open) return;
   const fields=[
-    ['title','Mission title',120],['objective','Objective',500],['scope','In scope',500],
-    ['outOfScope','Out of scope',500],['instructions','Owner instructions',500],['authority','Supervisor authority',500],
-    ['criteria','Acceptance criteria (one per line)',3000]];
+    ['title','Mission title',120],...missionFields,
+    ['criteria','Acceptance criteria (one per line)',3000],
+    ['writes','Shared resource IDs (one per line, exact matching)',1200]];
   const inputs={};
+  const defaults=sup.missionDefaults?.projectId===a.projectId?sup.missionDefaults:{};
+  const candidates=Object.values(state.orch.tasks||{}).filter(t=>t.id===t.rootId && ['work','group'].includes(t.kind) && t.projectId===a.projectId && !t.cancelled);
+  const dependencies=el('select',{multiple:true,size:Math.min(5,Math.max(2,candidates.length)),'data-testid':'mission-dependencies'},
+    ...candidates.map(t=>el('option',{value:t.id},t.title+' · '+(state.orch.rootStatus?.[t.id]||t.status))));
   $('dlg-body').replaceChildren(el('h3',null,'New supervised mission'),el('p',{class:'small muted'},a.name+' → '+sup.name+'. Creates a task only; does not send any message.'),
-    ...fields.map(([key,label,max])=>{const input=el('textarea',{rows:key==='criteria'?4:2,maxlength:max,dir:'auto','data-testid':'mission-field-'+key});inputs[key]=input;return el('label',null,label,input);}));
+    defaults.version?el('p',{class:'small muted'},'Loaded supervisor defaults v'+defaults.version+'. Review before creating.'):null,
+    ...fields.map(([key,label,max])=>{const input=el('textarea',{rows:key==='criteria'?4:2,maxlength:max,dir:'auto','data-testid':'mission-field-'+key},defaults[key]||'');inputs[key]=input;return el('label',null,label,input);}),
+    el('label',null,'Wait for accepted missions (optional)',dependencies),
+    el('p',{class:'small muted'},'Select same-project prerequisites. Use identical resource IDs for overlapping writes, including across projects if they share infrastructure. DRVO coordinates registered work only.'));
   save.disabled=false;save.textContent='Create mission';
   dlg.onclose=async()=>{
     if(dlg.returnValue!=='ok')return;
     const v=Object.fromEntries(Object.entries(inputs).map(([k,n])=>[k,n.value.trim()]));
     const criteria=v.criteria.split('\n').map(s=>s.trim()).filter(Boolean);
     if(!v.title||!v.objective||!v.scope||!criteria.length||criteria.length>30||criteria.some(s=>s.length>200))return setStatus('Title, objective, scope and 1–30 criteria of at most 200 characters are required.','warn');
-    try{await call('createTask',{projectId:a.projectId,executorId:agentId,supervisorId:sup.id,title:v.title,criteria,mission:{objective:v.objective,scope:v.scope,outOfScope:v.outOfScope,instructions:v.instructions,authority:v.authority}});setStatus('Mission created. No message sent.','ok');}catch(err){showErr(err);}
+    const writes=[...new Set(v.writes.split('\n').map(s=>s.trim()).filter(Boolean))];
+    if(writes.length>12||writes.some(s=>s.length>100))return setStatus('Use at most 12 resource IDs of up to 100 characters.','warn');
+    const dependsOn=[...dependencies.selectedOptions].map(o=>o.value);
+    try{await call('createTask',{projectId:a.projectId,executorId:agentId,supervisorId:sup.id,title:v.title,criteria,dependsOn,writes,mission:{objective:v.objective,scope:v.scope,outOfScope:v.outOfScope,instructions:v.instructions,authority:v.authority}});setStatus('Mission created. No message sent.','ok');}catch(err){showErr(err);}
   };
   dlg.returnValue='';dlg.showModal();
 }
@@ -307,8 +420,8 @@ function configureSupervisor(agentId) {
       action = () => call('assignAgent', { agentId, projectId: project.value, role: role.value });
     }
   } else if (a.role === 'executor') {
-    const candidates = Object.values(snapshot.agents).filter((s) => s.id !== agentId && s.projectId === a.projectId && s.role === 'supervisor' && s.session !== 'retired');
-    const options = [['', 'None'], ...candidates.map((s) => [s.id, s.name])];
+    const candidates = Object.values(snapshot.agents).filter((s) => s.id !== agentId && s.projectId === a.projectId && s.role === 'supervisor' && s.session !== 'retired' && !['different-project','same-chat'].includes(peerRelation(agentId,s.id)));
+    const options = [['', 'None'], ...candidates.map((s) => [s.id, s.name+' — '+chatProjectLabel(peerRelation(agentId,s.id))])];
     if (a.defaultSupervisorId && !options.some(([id]) => id === a.defaultSupervisorId)) options.push([a.defaultSupervisorId, 'Current supervisor unavailable — select a replacement or None']);
     const picker = select('supervisor-picker', options, a.defaultSupervisorId || '');
     body.append(el('p', { class: 'small muted' }, 'Default for new tasks. Existing assignments are unchanged. Live review remains operator-mediated.'), el('label', null, 'Supervisor', picker));
@@ -318,8 +431,14 @@ function configureSupervisor(agentId) {
     };
   } else {
     const workers = Object.values(snapshot.agents).filter((w) => w.defaultSupervisorId === agentId && w.session !== 'retired');
-    body.append(el('p', null, 'Linked workers: ' + (workers.map((w) => w.name).join(', ') || 'None')), el('p', { class: 'small muted' }, 'Assign this supervisor from a worker card in the same project. Change roles in Workspace after clearing links and active work.'));
-    save.disabled = true;
+    body.append(el('p', null, 'Linked workers: ' + (workers.map((w) => w.name).join(', ') || 'None')),
+      ...workers.map(w=>el('div',{class:'row'},peerChatButton(w.id,'Open '+w.name,'settings-open-worker'),el('span',{class:'small muted'},chatProjectLabel(peerRelation(agentId,w.id))))));
+    const eligible=Object.values(snapshot.agents).filter(w=>w.role==='executor'&&w.session!=='retired'&&w.projectId===a.projectId&&!w.defaultSupervisorId&&!['different-project','same-chat'].includes(peerRelation(agentId,w.id)));
+    if(eligible.length){
+      const picker=select('supervisor-link-worker',[['','Choose worker'],...eligible.map(w=>[w.id,w.name+' — '+chatProjectLabel(peerRelation(agentId,w.id))])]);
+      body.append(el('label',null,'Link an unassigned worker',picker),el('p',{class:'small muted'},'Applies to new missions only. Existing assignments are unchanged. Verify project membership in ChatGPT if the URL does not confirm it.'));
+      action=()=>{if(!eligible.some(w=>w.id===picker.value))throw Error('Select a worker.');return call('setAgentSupervisor',{agentId:picker.value,supervisorId:agentId});};
+    }else{body.append(el('p',{class:'small muted'},'No unassigned eligible workers. Existing supervisor links can be changed from each worker card.'));save.disabled=true;}
   }
   dlg.onclose = async () => {
     save.disabled = false;
@@ -465,12 +584,12 @@ async function renderTabs() {
   const list = $('tab-list');
   if (!$('add-box').open) return;
   const tabs = await chrome.tabs.query({});
-  const registered = new Set(state.agents.map((a) => a.conversationUrl));
+  const registered = state.agents.map(a=>a.conversationUrl);
   list.replaceChildren();
   const candidates = tabs.map((t) => ({ t, c: classifyUrl(t.url || '') })).filter((x) => x.c.ok);
   if (!candidates.length) list.append(el('li', { class: 'muted small' }, 'No conversation tabs open (chatgpt.com/c/… or the local mock).'));
   for (const { t, c } of candidates) {
-    const taken = registered.has(c.canonicalUrl);
+    const taken = registered.some(url=>sameConversation(c,url));
     list.append(el('li', { class: 'tabitem', 'data-testid': 'tab-item', dataset: { tabId: String(t.id) } },
       el('div', null, t.title || c.canonicalUrl),
       el('div', { class: 'meta' }, `${c.live ? 'ChatGPT' : 'Local mock'} · tab ${t.id} · ${c.canonicalUrl}`),
@@ -483,6 +602,10 @@ function startAdd(tab, c) {
   state.pendingTab = tab.id;
   $('add-target').textContent = `Binding to ${c.canonicalUrl} (tab ${tab.id})`;
   $('add-form').hidden = false;
+  const projects=Object.values(state.orch?.projects||{}).filter(p=>!p.mock);
+  $('add-orch-project').replaceChildren(el('option',{value:''},'Not assigned yet'),...projects.map(p=>el('option',{value:p.id},p.name)));
+  $('add-role').value='executor';
+  $('add-role').disabled=true;
   $('add-name').focus();
 }
 
@@ -524,14 +647,36 @@ function rootTitle(u) {
 /** Load a prepared instruction into the controller and associate the next send with its task step. */
 async function loadInstruction(unitId) {
   const u = state.orch?.tasks[unitId];
-  if (!u || u.status !== 'awaiting-operator') return setStatus('This step is no longer waiting for a send.', 'warn');
-  if (state.settings.selectedAgentId !== u.agentId) await call('selectAgent', { agentId: u.agentId });
-  state.settings.selectedAgentId = u.agentId;
-  state.taskRef = { unitId, agentId: u.agentId, text: u.prepared || '' };
+  if (!u || u.status !== 'awaiting-operator' || !u.prepared) {
+    setStatus('This step is no longer waiting for a send.', 'warn');
+    return false;
+  }
+  // Only replace the exact tracked instruction for this same step (including a stale version).
+  // Never replace an unrelated or edited controller draft.
+  const hasOtherDraft = () => !!$('cmd').value.trim() &&
+    !(state.taskRef?.unitId === unitId && state.taskRef.agentId === u.agentId && $('cmd').value === state.taskRef.text);
+  if (hasOtherDraft()) {
+    setStatus('Existing controller draft was preserved. Clear or detach it before loading this step.', 'warn');
+    return false;
+  }
+  const agentId = u.agentId;
+  if (state.settings.selectedAgentId !== agentId) await call('selectAgent', { agentId });
+  if (hasOtherDraft()) {
+    setStatus('Existing controller draft was preserved. No instruction loaded.', 'warn');
+    return false;
+  }
+  const current = state.orch?.tasks[unitId];
+  if (!current || current.status !== 'awaiting-operator' || current.agentId !== agentId || current.prepared !== u.prepared) {
+    setStatus('This step changed. Reload it from the mission card.', 'warn');
+    return false;
+  }
+  state.settings.selectedAgentId = agentId;
+  state.taskRef = { unitId, agentId, text: u.prepared };
   $('cmd').value = u.prepared || '';
   $('live-confirm').checked = false;
   setStatus(`Instruction for “${rootTitle(u)}” loaded. Review it, confirm, then Send.`, 'ok');
   renderAll();
+  return true;
 }
 
 const packetDialog=$('supervision-import-dialog');
@@ -539,37 +684,112 @@ const packetField=$('supervision-import-text');
 const packetError=$('supervision-import-error');
 const packetSubmit=$('supervision-import-submit');
 const packetCancel=$('supervision-import-cancel');
-let packetUnitId=null, packetBusy=false;
+const packetNext=$('supervision-import-next');
+const packetSource=$('supervision-open-source');
+let packetUnitId=null, packetSupervisorId=null, packetBusy=false;
+
+function openSupervisorInbox(supervisorId) {
+  const sv=state.orch?.agents?.[supervisorId];
+  if(!sv||sv.role!=='supervisor'||sv.session==='retired'||packetDialog.open||packetBusy)return;
+  packetSupervisorId=supervisorId;packetUnitId=null;
+  packetField.value='';packetError.textContent='';
+  $('supervision-import-title').textContent='Supervisor Inbox';
+  $('supervision-import-note').textContent='Paste one copied worker report or supervisor decision for '+sv.name+'. DRVO identifies the exact assigned mission and round. Import only accepts a pending response; no automatic reading or sending.';
+  packetSource.disabled=true;
+  packetDialog.showModal();
+}
 
 function importSupervisionPacket(unitId) {
   const u=state.orch?.tasks?.[unitId];
   const root=u&&state.orch.tasks[u.rootId];
   if(!u||u.status!=='awaiting-response'||!root?.mission||!['work','review'].includes(u.kind))return setStatus('No supervision response is awaiting import.','warn');
   if(packetDialog.open||packetBusy)return;
-  packetUnitId=unitId;
+  packetSupervisorId=null;packetUnitId=unitId;
   packetField.value='';packetError.textContent='';
   $('supervision-import-title').textContent=u.kind==='review'?'Import supervisor decision':'Import worker result';
-  $('supervision-import-note').textContent='Paste the response JSON (a single code fence is also accepted) from the assigned conversation for '+root.title+'. No automatic send.';
+  $('supervision-import-note').textContent='Paste the response JSON (a single code fence is also accepted) from '+(state.orch.agents[u.agentId]?.name||u.agentId)+' for '+root.title+'. No automatic send.';
+  packetSource.disabled=!registryPeer(u.agentId);
   packetDialog.showModal();
+}
+packetSource.addEventListener('click',()=>{
+  const u=state.orch?.tasks?.[packetUnitId];
+  if(!u||u.status!=='awaiting-response'||!registryPeer(u.agentId))return setStatus('Source conversation is no longer available.','warn');
+  call('focusAgentTab',{agentId:u.agentId}).catch(showErr);
+});
+async function loadNextAfterImport(rootId) {
+  // Refresh authoritative state after the import, not a possibly stale UI snapshot.
+  let snapshot=await call('orchStatus');
+  let next=snapshot.tasks?.[snapshot.nextActions?.[rootId]?.unitId];
+  if(!next||next.rootId!==rootId){
+    setStatus('Response recorded. '+(snapshot.nextActions?.[rootId]?.text||'No next instruction is ready.'),'ok');
+    return null;
+  }
+  if($('cmd').value.trim()){
+    setStatus('Response recorded. Check the mission card for the next step. Existing controller draft was preserved.','warn');
+    return null;
+  }
+  // A closed destination cannot prepare a step until Chrome reconnects it. Only recover
+  // an otherwise eligible queued unit, never bypass a pause, dependency or review hold.
+  let opened=false;
+  const agent=snapshot.agents?.[next.agentId], root=snapshot.tasks[rootId];
+  if(next.status==='queued' && agent?.session==='active' && !agent.availability?.ok &&
+    ['tab-closed','tab-loading','tab-discarded','unknown'].includes(agent.availability?.reason) &&
+    !['paused','stopped'].includes(snapshot.run) && !root.missionPaused && !root.cancelled &&
+    !snapshot.projects?.[next.projectId]?.paused && !next.waitingOn?.length && !next.waitingOnResource &&
+    (!next.requiresApproval||next.approvedToRun) &&
+    !Object.values(snapshot.tasks).some(t=>t.agentId===next.agentId&&['awaiting-operator','awaiting-response','sending','dispatching','needs-review'].includes(t.status))) {
+    const expected=next.id;
+    await call('focusAgentTab',{agentId:next.agentId});
+    opened=true;
+    snapshot=await call('orchStatus');
+    next=snapshot.tasks?.[snapshot.nextActions?.[rootId]?.unitId];
+    if(next?.id!==expected || next.status!=='awaiting-operator'||!next.prepared){
+      setStatus('Response recorded. Next chat opened. Load the instruction from the mission card once it is ready. Nothing sent.','ok');
+      return null;
+    }
+  }
+  if(next.status!=='awaiting-operator'||!next.prepared){
+    setStatus('Response recorded. '+(snapshot.nextActions?.[rootId]?.text||'No next instruction is ready.'),'ok');
+    return null;
+  }
+  state.orch=snapshot;
+  if (!await loadInstruction(next.id)) return null;
+  return opened ? null : next.agentId;
 }
 $('supervision-import-form').addEventListener('submit',async e=>{
   e.preventDefault();
-  if(packetBusy||!packetUnitId||!packetDialog.open)return;
-  packetBusy=true;packetSubmit.disabled=true;packetCancel.disabled=true;packetError.textContent='';
+  if(packetBusy||(!packetUnitId&&!packetSupervisorId)||!packetDialog.open)return;
+  const loadNext=e.submitter===packetNext;
+  let rootId=state.orch?.tasks?.[packetUnitId]?.rootId;
+  packetBusy=true;packetSubmit.disabled=true;packetCancel.disabled=true;packetNext.disabled=true;packetSource.disabled=true;packetError.textContent='';
   try{
-    await call('operatorPacket',{unitId:packetUnitId,raw:packetField.value});
+    if(packetSupervisorId){
+      const result=await call('supervisorInboxPacket',{supervisorId:packetSupervisorId,raw:packetField.value});
+      rootId=result.rootId;
+      setStatus('Response routed to '+(state.orch?.tasks?.[rootId]?.title||rootId)+'. No message sent.','ok');
+    }else{
+      await call('operatorPacket',{unitId:packetUnitId,raw:packetField.value});
+      setStatus('Response packet recorded.','ok');
+    }
+    let nextAgentId=null;
+    if(loadNext&&rootId){
+      try{nextAgentId=await loadNextAfterImport(rootId);}catch(err){setStatus('Response recorded. Next instruction could not be loaded: '+(err?.message||err),'warn');}
+    }
+    if(nextAgentId && state.taskRef?.agentId===nextAgentId && state.settings.selectedAgentId===nextAgentId){
+      try{await call('focusAgentTab',{agentId:nextAgentId});}
+      catch(err){setStatus('Response recorded and instruction loaded. Could not open next chat: '+(err?.message||err),'warn');}
+    }
     packetDialog.close();
-    setStatus('Response packet recorded.','ok');
   }catch(err){
     packetError.textContent=String(err?.message||err);
     showErr(err);
-  }finally{packetBusy=false;packetSubmit.disabled=false;packetCancel.disabled=false;}
+  }finally{packetBusy=false;packetSubmit.disabled=false;packetCancel.disabled=false;packetNext.disabled=false;packetSource.disabled=!registryPeer(state.orch?.tasks?.[packetUnitId]?.agentId);}
 });
 packetCancel.addEventListener('click',()=>{if(!packetBusy)packetDialog.close();});
 packetDialog.addEventListener('cancel',e=>{if(packetBusy)e.preventDefault();});
 packetDialog.addEventListener('close',()=>{
   if(packetDialog.open)return;
-  packetUnitId=null;packetField.value='';packetError.textContent='';
+  packetUnitId=null;packetSupervisorId=null;packetField.value='';packetError.textContent='';
 });
 
 function renderTaskStep() {
@@ -843,10 +1063,12 @@ $('btn-workspace').addEventListener('click', () => call('openWorkspace').catch(s
 $('btn-clear-log').addEventListener('click', () => call('clearLog').catch(showErr));
 $('add-box').addEventListener('toggle', renderTabs);
 $('add-cancel').addEventListener('click', () => { $('add-form').hidden = true; state.pendingTab = null; });
+$('add-orch-project').addEventListener('change',()=>{$('add-role').disabled=!$('add-orch-project').value;});
 $('add-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   try {
-    await call('addAgent', { tabId: state.pendingTab, name: $('add-name').value, project: $('add-project').value, environment: $('add-env').value });
+    const projectId=$('add-orch-project').value||null;
+    await call('addAgent', { tabId: state.pendingTab, name: $('add-name').value, project: $('add-project').value, environment: $('add-env').value, projectId, role:projectId?$('add-role').value:null });
     $('add-form').reset(); $('add-form').hidden = true; state.pendingTab = null;
     setStatus('Agent registered.', 'ok');
   } catch (e) { showErr(e); }
@@ -892,7 +1114,11 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (changes.settings) {
       const next = { ...DEFAULT_SETTINGS, ...(changes.settings.newValue || {}) };
       // A live confirmation applies to one agent + one command only.
-      if (next.selectedAgentId !== state.settings.selectedAgentId) { $('live-confirm').checked = false; if (state.taskRef?.agentId !== next.selectedAgentId) state.taskRef = null; }
+      if (next.selectedAgentId !== state.settings.selectedAgentId) {
+        $('live-confirm').checked = false;
+        // Keep the association until renderTaskStep clears its exact text. Dropping it
+        // here would leave a prepared instruction available as an unrelated command.
+      }
       state.settings = next;
     }
     if (changes.log) state.log = changes.log.newValue || [];

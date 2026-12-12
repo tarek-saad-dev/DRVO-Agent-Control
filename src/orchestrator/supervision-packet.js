@@ -31,14 +31,25 @@ export function packetIdentity(unit, root) {
 export function eligibleCriteria(unit, root) {
   return root.criteria.filter(c => unit.kind === 'work' ? unit.checklist.some(i => i.text === c.text) : (unit.reviewCriteria || []).includes(c.id));
 }
-export function parseSupervisionPacket(raw, unit, root) {
-  requireThat(root?.mission && ['work','review'].includes(unit.kind), 'packet-not-supervised');
+// Decode only operator-provided input. No browser, clipboard or network access.
+function decodePacket(raw) {
   requireThat(typeof raw === 'string' && raw.length <= PACKET_MAX, 'packet-invalid-size');
   // Accept a single whole-response JSON code fence, never extract JSON from surrounding prose.
   const trimmed = raw.trim();
   const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(trimmed);
   let packet;
   try { packet = JSON.parse(fenced ? fenced[1] : trimmed); } catch { throw new Error('packet-invalid-json'); }
+  requireThat(plain(packet), 'packet-invalid-fields');
+  return packet;
+}
+
+// Routing hint only; callers must validate the full packet against the exact pending unit.
+export function supervisionPacketUnitId(raw) {
+  return text(decodePacket(raw).unitId, 250, true);
+}
+export function parseSupervisionPacket(raw, unit, root) {
+  requireThat(root?.mission && ['work','review'].includes(unit.kind), 'packet-not-supervised');
+  const packet=decodePacket(raw);
   const identity = packetIdentity(unit, root);
   exactKeys(packet, [...Object.keys(identity), 'result']);
   for (const [key, value] of Object.entries(identity)) requireThat(packet[key] === value, 'packet-identity-mismatch');

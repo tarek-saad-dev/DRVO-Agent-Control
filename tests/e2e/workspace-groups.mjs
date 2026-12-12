@@ -82,11 +82,24 @@ try {
   assert.equal(snapshot.agents['fixture-one'].defaultSupervisorId, 'fixture-two');
   assert.equal((await page.evaluate(() => chrome.storage.local.get('settings'))).settings.liveEnabled, false);
   console.log('PASS packaged supervisor role assignment, default linking, task inheritance, reload and live sends remain disabled');
+  // Owner configuration lives on the supervisor card and supplies new mission drafts only.
+  await supervisorCard.locator('[data-testid=supervisor-mission-defaults]').click();
+  for(const [key,value] of Object.entries({objective:'Default objective',scope:'Default scope',outOfScope:'Other projects',instructions:'CORE first',authority:'Review only'})) {
+    await page.locator('[data-testid=supervisor-default-'+key+']').fill(value);
+  }
+  await page.click('[data-testid=dlg-ok]');
+  await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-two"] [data-testid=supervisor-mission-defaults]')?.textContent.includes('v1'));
+  await page.reload();
+  await supervisorCard.locator('[data-testid=supervisor-mission-defaults]').waitFor();
   // Primary Agents mission control, synthetic profile, no live sends.
   await card.locator('[data-testid=new-mission]').click();
+  assert.equal(await page.locator('[data-testid=mission-field-objective]').inputValue(),'Default objective');
+  assert.equal(await page.locator('[data-testid=mission-field-instructions]').inputValue(),'CORE first');
   for (const [key,value] of Object.entries({title:'Supervisor UI mission',objective:'Verify booking totals',scope:'Booking totals only',outOfScope:'Infrastructure',instructions:'Keep scope fixed',authority:'Review and request corrections',criteria:'Total is correct\nCapacity is correct'})) {
     await page.locator('[data-testid=mission-field-'+key+']').fill(value);
   }
+  await page.locator('[data-testid=mission-field-writes]').fill('repo:booking\nrepo:booking\ndb:booking');
+  await page.locator('[data-testid=mission-dependencies]').selectOption(task.data.id);
   await page.click('[data-testid=dlg-ok]');
   const mission=card.locator('[data-testid=supervision-mission]');
   await mission.waitFor();
@@ -96,6 +109,41 @@ try {
   snapshot=(await request('orchStatus')).data;
   const missionRoot=Object.values(snapshot.tasks).find(t=>t.title==='Supervisor UI mission'&&t.id===t.rootId);
   assert.ok(missionRoot);assert.equal(missionRoot.supervisorId,'fixture-two');assert.equal(missionRoot.mission.scope,'Booking totals only');
+  assert.deepEqual(missionRoot.writes,['repo:booking','db:booking']);
+  assert.deepEqual(missionRoot.dependsOn,[task.data.id]);
+  assert.ok(missionRoot.waitingOn.includes(task.data.id));
+  await supervisorCard.locator('[data-testid=supervisor-mission-defaults]').click();
+  assert.equal(await page.locator('[data-testid=supervisor-default-scope]').inputValue(),'Default scope');
+  await page.locator('[data-testid=supervisor-default-scope]').fill('New future scope');
+  await page.click('[data-testid=dlg-ok]');
+  await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-two"] [data-testid=supervisor-mission-defaults]')?.textContent.includes('v2'));
+  snapshot=(await request('orchStatus')).data;
+  assert.equal(snapshot.tasks[missionRoot.id].mission.scope,'Booking totals only');
+  assert.equal(snapshot.agents['fixture-two'].missionDefaults.scope,'New future scope');
+  console.log('PASS supervisor defaults persisted, prefilled and isolated from existing missions');
+  // Team overview uses orchestration project identity, not the display group or default link alone.
+  const dashboard=supervisorCard.locator('[data-testid=supervisor-dashboard]');
+  await dashboard.waitFor();
+  assert.equal(await dashboard.locator('[data-testid=supervisor-team-counts]').textContent(),'1 workers · 1 active · 0 accepted · 0 held');
+  assert.match(await dashboard.locator('[data-testid=supervisor-team-progress]').textContent(),/0 \/ 2 criteria verified/);
+  assert.match(await dashboard.locator('[data-worker-id="fixture-one"]').textContent(),/Supervisor UI mission/);
+  const dashboardFixture={...snapshot,agents:{...snapshot.agents,
+    'fixture-team-peer':{id:'fixture-team-peer',name:'Peer worker',role:'executor',projectId,session:'active',defaultSupervisorId:null},
+    'fixture-foreign-peer':{id:'fixture-foreign-peer',name:'FOREIGN TEAM FIXTURE',role:'executor',projectId:'different-project',session:'active',defaultSupervisorId:'fixture-two'}},
+    tasks:{...snapshot.tasks,
+      'fixture-team-held':{...missionRoot,id:'fixture-team-held',rootId:'fixture-team-held',agentId:'fixture-team-peer',title:'Held peer task'},
+      'fixture-foreign-task':{...missionRoot,id:'fixture-foreign-task',rootId:'fixture-foreign-task',projectId:'different-project',agentId:'fixture-foreign-peer',title:'FOREIGN TASK FIXTURE'}},
+    rootStatus:{...snapshot.rootStatus,'fixture-team-held':'blocked','fixture-foreign-task':'accepted'},
+    progress:{...snapshot.progress,tasks:{...snapshot.progress.tasks,'fixture-team-held':{verified:1,items:2},'fixture-foreign-task':{verified:99,items:99}}}};
+  await page.evaluate(s=>chrome.storage.session.set({orchestrator:s}),dashboardFixture);
+  await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-two"] [data-testid=supervisor-team-counts]')?.textContent==='2 workers · 2 active · 0 accepted · 1 held');
+  assert.match(await dashboard.locator('[data-testid=supervisor-team-progress]').textContent(),/1 \/ 4 criteria verified/);
+  assert.equal(await dashboard.locator('[data-testid=supervisor-worker-row]').first().getAttribute('data-worker-id'),'fixture-team-peer');
+  assert.match(await dashboard.textContent(),/Held peer task/);
+  assert.doesNotMatch(await dashboard.textContent(),/FOREIGN TEAM FIXTURE|FOREIGN TASK FIXTURE/);
+  await page.evaluate(s=>chrome.storage.session.set({orchestrator:s}),snapshot);
+  await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-two"] [data-testid=supervisor-team-counts]')?.textContent==='1 workers · 1 active · 0 accepted · 0 held');
+  console.log('PASS team overview counts, explicit assignment, held priority and project isolation');
   // Presentation fixture: exercise bounded review queue rendering without sending to any chat.
   const queueCard=supervisorCard.locator('[data-testid=supervisor-review-queue]');
   await queueCard.waitFor();
@@ -134,6 +182,7 @@ try {
   await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-one"] [data-testid=mission-pause-toggle]')?.textContent==='Pause mission');
   snapshot=(await request('orchStatus')).data;
   assert.equal(snapshot.tasks[missionRoot.id].missionPaused,false);
+  await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-two"] [data-testid=supervisor-team-counts]')?.textContent==='1 workers · 1 active · 0 accepted · 0 held');
   console.log('PASS mission pause/resume persisted and shared in Agents cards');
   await mission.locator('[data-testid=mission-cancel]').click();
   await page.click('[data-testid=dlg-cancel]');
@@ -152,21 +201,63 @@ try {
   await context.route('https://chatgpt.com/**',route=>{
     const pathname=new URL(route.request().url()).pathname;
     if(pathname==='/mock/mock.js')return route.fulfill({contentType:'text/javascript',body:js});
-    if(/^\/c\/[a-f0-9-]+$/.test(pathname))return route.fulfill({contentType:'text/html',body:html});
+    if(/^\/(?:g\/g-p-[a-f0-9]{32}-fixture\/)?c\/[a-f0-9-]+$/.test(pathname))return route.fulfill({contentType:'text/html',body:html});
     return route.abort();
   });
-  const bindLocal=async(suffix,name,role)=>{
-    const url='https://chatgpt.com/c/00000000-0000-4000-8000-0000000000'+suffix;
+  const projectPath='https://chatgpt.com/g/g-p-'+'a'.repeat(32)+'-fixture/c/';
+  const otherPath='https://chatgpt.com/g/g-p-'+'b'.repeat(32)+'-fixture/c/';
+  const bindLocal=async(suffix,name,role,viaUI=false)=>{
+    const url=projectPath+'00000000-0000-4000-8000-0000000000'+suffix;
     const tab=await context.newPage();await tab.goto(url);await tab.waitForSelector('#composer-input');
     const tabId=await page.evaluate(async url=>(await chrome.tabs.query({})).find(t=>t.url===url)?.id,url);
     assert.ok(tabId);
+    if(viaUI){
+      await page.bringToFront();
+      const add=page.locator('[data-testid=add-box]');
+      if(!(await add.evaluate(d=>d.open)))await add.locator('summary').click();
+      const candidate=page.locator('[data-testid=tab-item]').filter({hasText:url});
+      await candidate.locator('[data-testid=use-tab]').click();
+      await page.fill('[data-testid=add-name]',name);
+      await page.selectOption('[data-testid=add-orch-project]',projectId);
+      await page.selectOption('[data-testid=add-role]',role);
+      await page.click('[data-testid=add-submit]');
+      await page.waitForFunction(n=>[...document.querySelectorAll('[data-testid=agent]')].some(a=>a.querySelector('.name')?.textContent.startsWith(n)&&a.querySelector('[data-testid=supervisor-summary]')),name);
+      const id=await page.evaluate(async n=>(await chrome.storage.local.get('agents')).agents.find(a=>a.name===n).id,name);
+      return {id,tab,url};
+    }
     const r=await request('addAgent',{tabId,name,project:'Supervisor fixture',projectId,role,environment:'Test'});
     assert.equal(r.ok,true,JSON.stringify(r));
-    return {id:r.data.id,tab};
+    return {id:r.data.id,tab,url};
   };
   const w=await bindLocal('11','Packet worker','executor');
-  const s=await bindLocal('12','Packet supervisor','supervisor');
-  assert.equal((await request('setAgentSupervisor',{agentId:w.id,supervisorId:s.id})).ok,true);
+  const s=await bindLocal('12','Packet supervisor','supervisor',true);
+  assert.equal((await request('orchStatus')).data.agents[s.id].role,'supervisor');
+  const supCard=page.locator('[data-agent-id="'+s.id+'"][data-testid=agent]');
+  await supCard.locator('[data-testid=configure-supervisor]').click();
+  await page.selectOption('[data-testid=supervisor-link-worker]',w.id);
+  await page.click('[data-testid=dlg-ok]');
+  const workerCard=page.locator('[data-agent-id="'+w.id+'"][data-testid=agent]');
+  await workerCard.locator('[data-testid=open-supervisor-chat]').waitFor();
+  assert.match(await workerCard.locator('[data-testid=supervisor-summary]').textContent(),/Matching ChatGPT Project paths/);
+  await supCard.locator('[data-testid=open-worker-chat]').waitFor();
+  assert.equal((await request('orchStatus')).data.agents[w.id].defaultSupervisorId,s.id);
+  // Closing and reopening uses the real bound chat, not a generated API session.
+  await s.tab.close();
+  const reopening=context.waitForEvent('page',{timeout:10000});
+  await workerCard.locator('[data-testid=open-supervisor-chat]').click();
+  const reopened=await reopening;
+  await reopened.waitForURL(s.url);
+  assert.ok(reopened,'Supervisor conversation reopened');
+  await reopened.waitForSelector('#composer-input');s.tab=reopened;
+  assert.equal(await reopened.evaluate(()=>window.__mock?.submitted?.length),0);
+  await page.bringToFront();
+  // Visible conflicting project URL is refused even though DRVO project assignment matches.
+  await w.tab.goto(w.url.replace(projectPath,otherPath));await w.tab.waitForSelector('#composer-input');
+  const wrongProject=await request('setAgentSupervisor',{agentId:w.id,supervisorId:s.id});
+  assert.equal(wrongProject.ok,false,JSON.stringify(wrongProject));assert.match(JSON.stringify(wrongProject),/supervisor-chat-project-mismatch/);
+  await w.tab.goto(w.url);await w.tab.waitForSelector('#composer-input');
+  await request('revalidate');
+  console.log('PASS direct supervisor chat registration, worker linking, reopen and visible project mismatch guard; no sends');
   await request('orchStart');
   const created=await request('createTask',{projectId,executorId:w.id,title:'Packet lifecycle fixture',criteria:['Verify regression'],mission:{objective:'Verify regression',scope:'Regression only'}});
   assert.equal(created.ok,true,JSON.stringify(created));
@@ -191,12 +282,30 @@ try {
     await importCard.locator('[data-testid=mission-import]').click();
     await page.locator('[data-testid=supervision-packet]').waitFor();
   };
-  const paste=async value=>{await page.locator('[data-testid=supervision-packet]').fill(value);await page.click('[data-testid=supervision-import-submit]');};
+  const paste=async (value,next=false)=>{await page.locator('[data-testid=supervision-packet]').fill(value);await page.click(next?'[data-testid=supervision-import-next]':'[data-testid=supervision-import-submit]');};
   const error=page.locator('[data-testid=supervision-packet-error]');
   const expectError=async code=>{await page.waitForFunction(code=>document.querySelector('[data-testid=supervision-packet-error]')?.textContent.includes(code),code);assert.equal(await page.locator('#supervision-import-dialog').evaluate(d=>d.open),true);};
   const doneImport=async()=>page.waitForFunction(()=>!document.getElementById('supervision-import-dialog').open);
   const workerResult=(result)=>({summary:'Regression run',claimed:[rootId+':c1'],refs:{repos:[],files:[],branches:[],commits:[],prs:[]},tests:[{name:'Regression',result,note:'Fixture result'}],remaining:'',proposedNext:'Review'});
   let u=await step('work');
+  // A project move after preparation must block both submission paths, not just initial linking.
+  await w.tab.goto(w.url.replace(projectPath,otherPath));await w.tab.waitForSelector('#composer-input');
+  await request('revalidate');
+  for (const [type,payload] of [
+    ['operatorSentManually',{unitId:u.id,agentId:u.agentId}],
+    ['send',{agentId:u.agentId,unitId:u.id,command:u.prepared,preparedText:u.prepared,liveConfirmed:false}]
+  ]) {
+    const denied=await request(type,payload);
+    assert.equal(denied.ok,false,JSON.stringify(denied));
+    assert.match(JSON.stringify(denied),/supervisor-chat-project-mismatch/);
+    const unchanged=(await snap()).tasks[u.id];
+    assert.equal(unchanged.status,'awaiting-operator');
+    assert.equal(unchanged.attempts,0);
+  }
+  assert.equal(await w.tab.evaluate(()=>window.__mock?.submitted?.length),0);
+  await w.tab.goto(w.url);await w.tab.waitForSelector('#composer-input');
+  await request('revalidate');
+  console.log('PASS project move after preparation blocks both send and manual acknowledgement');
   // An edited or stale structured command must fail before claiming the step or reaching the adapter.
   for (const [command,preparedText] of [[u.prepared+' changed',u.prepared],[u.prepared,'stale']]) {
     const denied=await request('send',{agentId:u.agentId,unitId:u.id,command,preparedText,liveConfirmed:false});
@@ -210,21 +319,74 @@ try {
   const wrong=await raw(u,workerResult('FAIL'),{agentId:s.id});
   await paste(wrong);await expectError('packet-identity-mismatch');
   assert.equal(await page.locator('[data-testid=supervision-packet]').inputValue(),wrong);
-  await paste('```json\n'+await raw(u,workerResult('FAIL'))+'\n```');await doneImport();
-  u=await step('review');assert.equal(u.agentId,s.id);await acknowledge(u);await startImport();
+  await page.locator('[data-testid=supervision-open-source]').click();
+  await page.bringToFront();
+  assert.equal(await page.locator('[data-testid=supervision-packet]').inputValue(),wrong,'opening source preserves pasted text');
+  // A single explicit handoff reopens the saved destination and loads, but never submits.
+  await s.tab.close();
+  await request('revalidate');
+  assert.equal((await snap()).agents[s.id].availability.ok,false);
+  const nextOpened=context.waitForEvent('page',{timeout:15000});
+  await paste('```json\n'+await raw(u,workerResult('FAIL'))+'\n```',true);
+  s.tab=await nextOpened;await s.tab.waitForURL(s.url);await s.tab.waitForSelector('#composer-input');
+  await doneImport();await page.bringToFront();
+  assert.equal(await s.tab.evaluate(()=>window.__mock?.submitted?.length),0);
+  // Chrome may still be loading when recovery returns. The reconnect event prepares
+  // the unit; if it was not yet ready, the explicit load button remains the fallback.
+  await importCard.locator('[data-testid=mission-load]').waitFor();
+  if(!(await page.locator('[data-testid=cmd]').inputValue()))await importCard.locator('[data-testid=mission-load]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-testid=cmd]').value.includes('Regression'));
+  u=await step('review');
+  assert.equal(await page.locator('[data-testid=cmd]').inputValue(),u.prepared);
+  assert.equal((await snap()).tasks[u.id].attempts,0);
+  assert.equal(await page.locator('[data-testid=live-confirm]').isChecked(),false);
+  // Switching to another agent must not leave the staged supervisor command as an untracked draft.
+  assert.equal((await request('selectAgent',{agentId:w.id})).ok,true);
+  await page.waitForFunction(()=>document.querySelector('[data-testid=cmd]').value==='');
+  assert.equal(await page.locator('[data-testid=live-confirm]').isChecked(),false);
+  // Even an explicit load cannot overwrite an unrelated draft.
+  await page.locator('[data-testid=cmd]').fill('Unrelated draft before manual load');
+  await importCard.locator('[data-testid=mission-load]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-testid=status]').textContent.includes('draft was preserved'));
+  assert.equal(await page.locator('[data-testid=cmd]').inputValue(),'Unrelated draft before manual load');
+  await page.locator('[data-testid=cmd]').fill('');
+  await importCard.locator('[data-testid=mission-load]').click();
+  await page.waitForFunction(text=>document.querySelector('[data-testid=cmd]').value===text,u.prepared);
+  await page.locator('[data-testid=detach-task]').click();assert.equal(u.agentId,s.id);await acknowledge(u);await startImport();
   const approve={action:'COMPLETE',verdict:'approved',notes:'Fixture approval',reworkCriteria:[],evidence:'Fixture evidence'};
   await paste(await raw(u,approve));await expectError('mission-reported-tests-failed');
-  await paste(await raw(u,{action:'VERIFY',verdict:'rework',notes:'Rerun Regression',reworkCriteria:[rootId+':c1'],evidence:'Reported failure'}));await doneImport();
-  u=await step('work');assert.match(u.prepared,/Regression/);await acknowledge(u);await startImport();
-  await paste(await raw(u,workerResult('PASS')));await doneImport();
-  u=await step('review');await acknowledge(u);await startImport();await paste(await raw(u,approve));await doneImport();
+  await paste(await raw(u,{action:'VERIFY',verdict:'rework',notes:'Rerun Regression',reworkCriteria:[rootId+':c1'],evidence:'Reported failure'}),true);await doneImport();await page.bringToFront();
+  u=await step('work');assert.match(u.prepared,/Regression/);
+  assert.equal(await page.locator('[data-testid=cmd]').inputValue(),u.prepared);
+  assert.equal(await w.tab.evaluate(()=>window.__mock?.submitted?.length),0);
+  await page.locator('[data-testid=detach-task]').click();await acknowledge(u);
+  // Enter the draft BEFORE opening the modal: the native dialog makes background controls inert.
+  await page.locator('[data-testid=cmd]').fill('Preserve unrelated draft');
+  assert.equal(await page.locator('[data-testid=cmd]').inputValue(),'Preserve unrelated draft');
+  await supCard.locator('[data-testid=supervisor-inbox]').click();
+  assert.equal(await page.locator('#supervision-import-title').textContent(),'Supervisor Inbox');
+  assert.equal(await page.locator('[data-testid=supervision-open-source]').isDisabled(),true);
+  assert.equal(await page.locator('[data-testid=cmd]').inputValue(),'Preserve unrelated draft');
+  const inboxWrong=await raw(u,workerResult('PASS'),{projectId:'foreign-project'});
+  await paste(inboxWrong);await expectError('packet-identity-mismatch');
+  assert.equal(await page.locator('[data-testid=supervision-packet]').inputValue(),inboxWrong);
+  await paste(await raw(u,workerResult('PASS')),true);await doneImport();
+  await page.waitForFunction(()=>document.querySelector('[data-testid=status]').textContent.includes('draft was preserved'));
+  assert.equal(await page.locator('[data-testid=cmd]').inputValue(),'Preserve unrelated draft');
+  await page.locator('[data-testid=cmd]').fill('');
+  u=await step('review');await acknowledge(u);
+  await supCard.locator('[data-testid=supervisor-inbox]').click();
+  await paste(await raw(u,approve));await doneImport();
   const final=await snap();
   assert.equal(final.rootStatus[rootId],'accepted');
   assert.equal(final.progress.tasks[rootId].verified,1);
+  const finalDashboard=supCard.locator('[data-testid=supervisor-dashboard]');
+  await page.waitForFunction(id=>document.querySelector('[data-agent-id="'+id+'"] [data-testid=supervisor-team-counts]')?.textContent==='1 workers · 0 active · 1 accepted · 0 held',s.id);
+  assert.match(await finalDashboard.locator('[data-testid=supervisor-team-progress]').textContent(),/1 \/ 1 criteria verified/);
   assert.equal(final.tasks[rootId].lastSupervisorDecision.evidenceAssessment.independentlyVerified,false);
   assert.equal((await page.evaluate(()=>chrome.storage.local.get('settings'))).settings.liveEnabled,false);
   await w.tab.close();await s.tab.close();
-  console.log('PASS packaged supervised lifecycle: identity rejection, retained input, fenced import, failed evidence refusal, correction, acceptance; no live sends');
+  console.log('PASS packaged supervised lifecycle: exact next-chat recovery, draft and agent-switch protection, identity rejection, failed evidence refusal, correction, acceptance; no live sends');
 
 
 

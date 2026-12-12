@@ -6,6 +6,7 @@
 // results / reviews are entered by the operator. ChatGPT output is never read.
 import { autoContinueSendPolicy } from '../lib/auto-continue-policy.js';
 import { classifyUrl, sameConversation, LIMITS } from '../lib/policy.js';
+import { assertChatProjectPair } from '../lib/chat-project.js';
 import { getAgents, getAgent, addAgent, removeAgent, updateAgent, setAgentWorkspaceGroup, replaceConversation as replaceRegistryConversation } from '../lib/registry.js';
 import { Orchestrator, ChromeStorageStore, RoutingTransport } from '../orchestrator/orchestrator.js';
 import { MockPageTransport } from '../orchestrator/mock-page-transport.js';
@@ -484,6 +485,17 @@ async function ensureOrchAgent(reg, { projectId, role }) {
   return o.state.agents[reg.id];
 }
 
+// Use current registry URLs, not the orchestrator's potentially older conversation URL.
+async function assertRegisteredChatPair(workerId, supervisorId) {
+  if (!supervisorId) return;
+  const worker=await getAgent(workerId), supervisor=await getAgent(supervisorId);
+  if (worker?.targetId==='chatgpt' && supervisor?.targetId==='chatgpt') {
+    // Refresh visible path when the exact conversation is open; otherwise use its saved binding.
+    const wb=await resolveBinding(worker,chromeAdapter), sb=await resolveBinding(supervisor,chromeAdapter);
+    assertChatProjectPair(wb.ok?wb.canonicalUrl:worker.conversationUrl,sb.ok?sb.canonicalUrl:supervisor.conversationUrl);
+  }
+}
+
 const commitChecks=new Map(); // coalesce explicit reads only; no polling or automatic network calls
 const orchHandlers = {
   async orchStatus() { return workspaceStatus(await getOrch()); },
@@ -515,8 +527,15 @@ const orchHandlers = {
     await audit('agent.assigned', `${reg.name} → ${(await getOrch()).state.projects[projectId].name} as ${role}`, { agentId, projectId });
     return a;
   },
+  async setSupervisorMissionDefaults({agentId,mission,expectedVersion}) {
+    const o=await getOrch();
+    const result=o.setSupervisorMissionDefaults(agentId,mission,expectedVersion);
+    await o.flush();
+    return result;
+  },
   async setAgentSupervisor({ agentId, supervisorId = null }) {
     const o = await getOrch();
+    await assertRegisteredChatPair(agentId,supervisorId);
     const a = o.setAgentSupervisor(agentId, supervisorId);
     await o.flush();
     return a;
@@ -557,6 +576,7 @@ const orchHandlers = {
     const o = await getOrch();
     if (spec.mission && Object.values(spec.mission).some(v=>typeof v==='string'&&v.trim())) {
       const supervisorId = spec.supervisorId === undefined ? o.state.agents[spec.executorId]?.defaultSupervisorId : spec.supervisorId;
+      await assertRegisteredChatPair(spec.executorId,supervisorId);
       await requireIdleAutoContinue([spec.executorId,supervisorId]);
     }
     const id = newId('t');
@@ -580,7 +600,11 @@ const orchHandlers = {
   },
   async updateTask({ taskId, patch }) {
     const o=await getOrch(), r=o.state.tasks[taskId];
-    if(r?.mission && (patch.executorId || patch.supervisorId !== undefined)) await requireIdleAutoContinue([patch.executorId || r.agentId,patch.supervisorId === undefined ? r.supervisorId : patch.supervisorId]);
+    if(r?.mission && (patch.executorId || patch.supervisorId !== undefined)) {
+      const worker=patch.executorId || r.agentId, supervisor=patch.supervisorId === undefined ? r.supervisorId : patch.supervisorId;
+      await assertRegisteredChatPair(worker,supervisor);
+      await requireIdleAutoContinue([worker,supervisor]);
+    }
     o.updateTask(taskId,patch);
   },
   async addBlocker({ taskId, text }) { return (await getOrch()).addBlocker(taskId, text); },
@@ -625,6 +649,12 @@ const orchHandlers = {
     commitChecks.set(key,check);
     try{return await check;}finally{commitChecks.delete(key);}
   },
+  async supervisorInboxPacket({ supervisorId, raw }) {
+    const o = await getOrch();
+    const result = o.supervisorInboxPacket(supervisorId, raw);
+    await o.flush();
+    return result;
+  },
   async operatorPacket({ unitId, raw }) {
     const o = await getOrch();
     const status = o.operatorPacket(unitId, raw);
@@ -635,7 +665,19 @@ const orchHandlers = {
   /** The operator sent the prepared text themselves (outside DRVO); recorded as such. */
   async operatorSentManually({ unitId, agentId }) {
     const o = await getOrch();
+    const u = o.state.tasks[unitId];
+    if (!u) throw new Error('unknown-task');
+    if (u.agentId !== agentId) throw new Error('wrong-task-association');
+    // Manual acknowledgement must never claim an in-flight engine send.
+    if (u.status !== 'awaiting-operator') throw new Error('not-awaiting-send');
+    const root = o.state.tasks[u.rootId];
+    if (root?.mission && ['work','review'].includes(u.kind)) {
+      await assertRegisteredChatPair(root.agentId, root.supervisorId);
+    }
+    // Recheck after asynchronous binding resolution. Another view may have claimed the step.
+    if (o.state.tasks[unitId] !== u || u.agentId !== agentId || u.status !== 'awaiting-operator') throw new Error('not-awaiting-send');
     const st = o.operatorSent(unitId, { agentId, outcome: 'verified', commandHash: null, code: 'manual' });
+    await o.flush();
     await log('task.sent-manually', `Operator states ${unitId} was sent manually`, { agentId, taskId: o.state.tasks[unitId]?.rootId });
     return st;
   },
@@ -725,6 +767,10 @@ async function finishRecoveredTab(a) {
 // ---------- messages from the side panel ----------
 const handlers = {
   async addAgent({ tabId, name, project, environment, projectId = null, role = null }) {
+    if (projectId!==null || role!==null) {
+      if (!projectId || !['executor','supervisor'].includes(role)) throw new Error('invalid-role');
+      if (!(await getOrch()).state.projects[projectId]) throw new Error('unknown-project');
+    }
     const tab = await chromeAdapter.getTab(tabId);
     if (!tab) throw new Error('tab-closed');
     const agent = await addAgent({ name, project, environment, url: tab.url, tabId: tab.id });
@@ -800,8 +846,10 @@ const handlers = {
     if (!u) throw new Error('unknown-task');
     if (u.agentId !== agentId) { await log('command.rejected', `Instruction ${unitId} belongs to another agent`, { agentId, level: 'warn' }); throw new Error('wrong-task-association'); }
     if (u.status !== 'awaiting-operator') throw new Error('not-awaiting-send');
+    const missionRoot=o.state.tasks[u.rootId];
+    const structuredMission = missionRoot?.mission && ['work','review'].includes(u.kind);
+    if (structuredMission) await assertRegisteredChatPair(missionRoot.agentId,missionRoot.supervisorId);
     if (u.evidenceRefreshRequired && preparedText!==u.prepared) throw new Error('mission-reload-updated-instruction');
-    const structuredMission = o.state.tasks[u.rootId]?.mission && ['work','review'].includes(u.kind);
     if (structuredMission && (!u.prepared || preparedText !== u.prepared || command !== u.prepared)) throw new Error('mission-instruction-modified');
     await o.beginOperatorSend(unitId, agentId); // throws orchestration-paused when global/project/agent is paused
     let r;

@@ -1,5 +1,9 @@
 # DRVO implementation status
 
+## v0.5.8 project chat supervision release candidate — PR #34
+
+Existing ChatGPT conversations are registered as worker/supervisor pairs. The candidate includes scoped report routing, explicit next-chat handoff, derived project memory, supervisor loop detection and team overview, prerequisites and shared resource locks. No extra runtime dependencies, database schema changes or backend runtime version change. Automatic live reply extraction and unattended supervised sends remain unsupported. Candidate verification, merge, exact-main builds, owner-authorized signed release and installed verification are separate gates.
+
 ## Exact-commit Actions evidence and freshness checkpoint
 
 v0.5.3 tag verified at 35be8aef8d099e7886875ebea927a494d531ec43. PR #30 v0.5.4/backend 0.3.8 includes explicit exact-commit public GitHub evidence and bounded Actions run observations, not aggregate CI or deployment verification. Baseline CI passed; static guard assertion updated after later signature change. Final CI pending. Private repository access and automatic ChatGPT response transfer remain unresolved.

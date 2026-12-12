@@ -21,7 +21,7 @@
 //   PROGRESS  counts VERIFIED acceptance criteria only (supervisor review or operator verification
 //             with evidence). Messages, turns, time and executor claims never count.
 
-import { parseSupervisionPacket, validateSupervisorAction, HOLD_ACTIONS, assessWorkerEvidence } from './supervision-packet.js';
+import { parseSupervisionPacket, supervisionPacketUnitId, validateSupervisorAction, HOLD_ACTIONS, assessWorkerEvidence } from './supervision-packet.js';
 import { ADAPTERS, supports } from '../adapters/capabilities.js';
 import { parseMockResponse, buildInstruction, buildHandover, emptyRefs, textHash, normalizeMission } from './work-model.js';
 
@@ -100,6 +100,21 @@ export class Orchestrator {
     return this.#checkpoint();
   }
 
+  /** Owner-authored template for new missions only. Never modifies a running mission. */
+  setSupervisorMissionDefaults(agentId, input, expectedVersion) {
+    const a=this.#agent(agentId);
+    if(a.role!=='supervisor'||a.session==='retired'||!a.projectId)throw new Error('invalid-supervisor');
+    const old=a.missionDefaults;
+    const version=old?.version||0;
+    if(expectedVersion!==version)throw new Error('supervisor-defaults-version-conflict');
+    const mission=normalizeMission(input);
+    if(!mission)throw new Error('mission-objective-and-scope-required');
+    a.missionDefaults={...mission,version:version+1,projectId:a.projectId};
+    this.#emit('supervisor.defaults-updated',{agentId,projectId:a.projectId,version:a.missionDefaults.version,audit:true});
+    this.#checkpoint();
+    return {...a.missionDefaults};
+  }
+
   /** Persistent default for NEW tasks only; existing task assignments are unchanged. */
   setAgentSupervisor(workerId, supervisorId = null) {
     const worker = this.#agent(workerId);
@@ -140,7 +155,11 @@ export class Orchestrator {
     if ((role && role !== a.role) || (projectId !== undefined && projectId !== a.projectId)) {
       if (assigned || this.inflight.has(id)) throw new Error('agent-has-assigned-work');
       if (a.defaultSupervisorId || Object.values(this.state.agents).some((w) => w.defaultSupervisorId === id && w.session !== 'retired')) throw new Error('agent-has-supervisor-link');
-      if (role) { if (!ROLES.includes(role)) throw new Error('invalid-role'); a.role = role; }
+      if (role && !ROLES.includes(role)) throw new Error('invalid-role');
+      if (projectId !== undefined && projectId && !this.state.projects[projectId]) throw new Error('unknown-project');
+      // Defaults belong to their original project and supervisory role.
+      if ((role && role!==a.role)||(projectId!==undefined&&projectId!==a.projectId)) delete a.missionDefaults;
+      if (role) a.role = role;
       if (projectId !== undefined) { if (projectId && !this.state.projects[projectId]) throw new Error('unknown-project'); a.projectId = projectId; }
     }
     if (name) a.name = String(name).slice(0, 60);
@@ -172,6 +191,9 @@ export class Orchestrator {
     a.availability = { ok: !!ok, reason: ok ? null : reason };
     this.#emit('agent.availability', { agentId: id, ok: !!ok, reason });
     this.#checkpoint();
+    // Reconnected operator-mediated chats can now prepare their queued instructions.
+    // The existing scheduler still enforces holds, dependencies and single outstanding steps.
+    if (ok && !this.#autonomous(a)) this.#pump();
   }
 
   // ======================= tasks =======================
@@ -796,6 +818,21 @@ export class Orchestrator {
     return evidence;
   }
 
+  /** Route an explicitly pasted packet within one supervisor's assigned missions. */
+  supervisorInboxPacket(supervisorId, raw) {
+    const sv = this.state.agents[supervisorId];
+    if (!sv || sv.role !== 'supervisor' || sv.session === 'retired' || !sv.projectId) throw new Error('invalid-supervisor');
+    const unitId = supervisionPacketUnitId(raw);
+    const u = Object.hasOwn(this.state.tasks, unitId) ? this.state.tasks[unitId] : null;
+    const root = u && this.state.tasks[u.rootId];
+    if (!root?.mission || root.projectId !== sv.projectId || u.projectId !== sv.projectId ||
+      root.supervisorId !== supervisorId || !['work','review'].includes(u.kind) ||
+      u.agentId !== (u.kind === 'review' ? supervisorId : root.agentId)) throw new Error('packet-outside-supervisor-inbox');
+    // Existing operatorPacket validates status, full identity, schema and evidence before mutation.
+    const status = this.operatorPacket(unitId, raw);
+    return { unitId, rootId: root.id, status };
+  }
+
   operatorPacket(unitId, raw) {
     const u = this.state.tasks[unitId];
     if (!u) throw new Error('unknown-task');
@@ -1263,7 +1300,9 @@ export class Orchestrator {
     const root = this.state.tasks[task.rootId];
     if (!root?.writes?.length || task.kind !== 'work') return null;
     for (const u of Object.values(this.state.tasks)) {
-      if (u.rootId === task.rootId || u.kind !== 'work' || !ACTIVE_UNIT.has(u.status)) continue;
+      // An unknown send outcome may still be changing the resource. Keep the lock
+      // until the operator resolves it, even when the mission was cancelled.
+      if (u.rootId === task.rootId || u.kind !== 'work' || (!ACTIVE_UNIT.has(u.status) && u.status !== 'needs-review')) continue;
       const other = this.state.tasks[u.rootId];
       const hit = other?.writes?.find((w) => root.writes.includes(w));
       if (hit) return hit;
@@ -1383,6 +1422,40 @@ export class Orchestrator {
     }
   }
 
+  // Derive shared context from the existing checkpoint, not a duplicate memory store.
+  // Only completed supervised missions in the exact same project qualify.
+  #projectMemory(root) {
+    if (!root?.mission || !root.projectId) return [];
+    const entries = [], seen = new Set([root.id]);
+    const shorten = (value, max) => {
+      const s = String(value || '');
+      return s.length > max ? s.slice(0, max - 1) + '…' : s;
+    };
+    const add = (id, relation) => {
+      if (entries.length >= 3 || seen.has(id)) return;
+      seen.add(id);
+      const t = this.state.tasks[id];
+      if (!t || t.id !== t.rootId || t.kind !== 'work' || t.projectId !== root.projectId ||
+        !t.mission || t.cancelled || t.lastSupervisorDecision?.action !== 'COMPLETE' || !this.#rootAccepted(id)) return;
+      const verified = t.criteria.filter(c => c.state === 'verified');
+      entries.push({ rootId: t.id, relation, title: shorten(t.title, 100), scope: shorten(t.mission.scope, 140),
+        verifiedCount: verified.length, criteria: verified.slice(0, 3).map(c => shorten(c.text, 120)),
+        source: 'supervisor-reviewed', independentlyVerified: false });
+    };
+    // Explicit dependencies come first. Then consider up to eight recent completed
+    // same-project mission candidates, stopping after three entries.
+    for (const id of root.dependsOn || []) add(id, 'dependency');
+    let candidates = 0;
+    for (let i = this.state.order.length - 1; i >= 0 && entries.length < 3 && candidates < 8; i--) {
+      const t = this.state.tasks[this.state.order[i]];
+      if (!t || seen.has(t.id) || t.id !== t.rootId || t.projectId !== root.projectId ||
+        !t.mission || t.lastSupervisorDecision?.action !== 'COMPLETE') continue;
+      candidates++;
+      add(t.id, 'recent-project-mission');
+    }
+    return entries;
+  }
+
   #instructionFor(u) {
     const root = this.state.tasks[u.rootId];
     const p = u.projectId ? this.state.projects[u.projectId] : null;
@@ -1395,6 +1468,7 @@ export class Orchestrator {
       decisions: (p?.decisions || []).slice(-8), requester: u.commId ? this.#name(this.state.comms.find((m) => m.id === u.commId)?.from) : null,
       planOwner: u.kind === 'plan',
       workerReport: u.kind === 'review' ? parent?.workerReport || null : null,
+      projectMemory: ['work','review'].includes(u.kind) ? this.#projectMemory(root) : [],
     };
     return buildInstruction(u, ctx);
   }
@@ -1590,12 +1664,13 @@ export class Orchestrator {
     const evidenceNote = r.evidence || r.notes || (source === 'simulated' ? (reviewTask.response?.text || '').split('\n')[0] : '') || r.verdict;
     if (root.mission) {
       let action = r.action || (r.verdict === 'approved' ? (root.criteria.every(c=>c.state === 'verified' || reviewed.includes(c)) && parent.status === 'completed' ? 'COMPLETE' : 'CONTINUE') : 'REWORK');
-      // Count identical no-progress reports only across distinct work rounds. Do not mistake
-      // repeated review of the same report or a newly verified criterion for a loop.
+      // Compare substantive report content and evidence, not just prose. A repeated
+      // rejected claim is not progress; a changed test, reference, or verified criterion is.
+      // Re-reviewing the same work round is never counted as a new loop.
       const report = parent.workerReport;
-      const fingerprint = report ? JSON.stringify([report.summary, report.remaining, report.proposedNext, root.criteria.filter(c=>c.state==='verified').map(c=>c.id), reviewed.map(c=>c.id)]) : null;
+      const fingerprint = report ? supervisionFingerprint(report, root.criteria, reviewed) : null;
       const prior = root.supervisionProgress;
-      const noProgress = fingerprint && reviewed.length === 0 && prior?.fingerprint === fingerprint && prior.round !== parent.round;
+      const noProgress = !!(fingerprint && prior?.fingerprint === fingerprint && prior.round !== parent.round);
       if (noProgress && !HOLD_ACTIONS.includes(action) && action !== 'COMPLETE') action = 'STOP_LOOP';
       if (fingerprint) root.supervisionProgress = { round: parent.round, fingerprint };
       reviewTask.supervisorDecision = { action, requestedAction: r.action || null, unitId: reviewTask.id, workerUnitId: parent.id, round: reviewTask.round,
@@ -1748,7 +1823,8 @@ export class Orchestrator {
       const closed = r.cancelled || this.#rootAccepted(r.id);
       if (!closed) continue;
       const steps = units.filter((u) => u.rootId === r.id && u.id !== r.id);
-      if (!steps.length || steps.some((u) => !TERMINAL.has(u.status))) continue;
+      // An unresolved outcome is not safe to compact away: it may still hold a resource.
+      if (!steps.length || steps.some((u) => !TERMINAL.has(u.status) || u.status === 'needs-review')) continue;
       r.compacted = (r.compacted || 0) + steps.length;
       for (const u of steps) { delete this.state.tasks[u.id]; removed += 1; }
     }
@@ -1784,6 +1860,21 @@ export class Orchestrator {
 }
 
 // ======================= helpers =======================
+// Canonicalize harmless formatting and ordering differences. Keep evidence values exact
+// (including case-sensitive paths); do not infer semantic equivalence of different reports.
+function supervisionFingerprint(report, criteria, reviewed) {
+  const normalize = value => String(value || '').trim().replace(/\s+/g, ' ');
+  const refs = Object.keys(emptyRefs()).map(key => [key, [...new Set(report.refs?.[key] || [])].sort()]);
+  const tests = (report.tests || []).map(t => JSON.stringify([normalize(t.name).toLowerCase(), t.result, normalize(t.note)])).sort();
+  const observed = report.commitEvidence;
+  const independent = observed ? [observed.repo, observed.sha, observed.status,
+    observed.ci?.status || null, (observed.ci?.runs || []).map(r => JSON.stringify([r.id,r.status,r.conclusion])).sort()] : null;
+  // The canonical report is bounded by the existing packet limits. Retain one exact
+  // comparison string per root, avoiding hash collisions and duplicate history.
+  return JSON.stringify([2, normalize(report.summary), normalize(report.remaining), normalize(report.proposedNext),
+    criteria.filter(c=>c.state==='verified').map(c=>c.id).sort(), reviewed.map(c=>c.id).sort(), refs, tests, independent]);
+}
+
 function emptyState() {
   return { schema: SCHEMA, run: 'idle', stopReason: null, startedAt: null, dispatches: 0, seq: 0, projects: {}, agents: {}, tasks: {}, order: [], contexts: {}, comms: [], conflicts: {}, supervisorId: null };
 }

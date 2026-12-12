@@ -535,3 +535,172 @@ test('oversized review cannot strand the next eligible worker at a shared superv
   assert.equal(restored.supervisorQueues().s.held[0].rootId,'t');
   assert.equal(transport.sent.length,0);
 });
+
+test('owner supervisor defaults are versioned, scoped, persistent and never mutate active missions',async()=>{
+  const store=new MemoryStore();
+  const {o,transport}=setup(store);
+  const first=o.setSupervisorMissionDefaults('s',{objective:'Improve delivery',scope:'Booking only',instructions:'CORE first',authority:'Review and correct'},0);
+  assert.equal(first.version,1);
+  assert.equal(first.projectId,'p');
+  assert.throws(()=>o.setSupervisorMissionDefaults('w',mission,0),/invalid-supervisor/);
+  assert.throws(()=>o.setSupervisorMissionDefaults('s',mission,0),/supervisor-defaults-version-conflict/);
+  assert.throws(()=>o.setSupervisorMissionDefaults('s',{objective:'x'},1),/mission-objective-and-scope-required/);
+  const second=o.setSupervisorMissionDefaults('s',{...mission,instructions:'New priority'},1);
+  assert.equal(second.version,2);
+  assert.equal(o.state.tasks.t.mission.instructions,mission.instructions);
+  await o.flush();
+  const restored=await Orchestrator.restore({store,transport});
+  assert.deepEqual(restored.state.agents.s.missionDefaults,second);
+  assert.equal(restored.state.tasks.t.mission.instructions,mission.instructions);
+  restored.addProject({id:'other'});
+  restored.addAgent({id:'unused',role:'supervisor',projectId:'p',adapterId:'chrome-chatgpt'});
+  restored.setSupervisorMissionDefaults('unused',mission,0);
+  restored.updateAgent('unused',{projectId:'other'});
+  assert.equal(restored.state.agents.unused.missionDefaults,undefined);
+});
+
+
+test('shared project memory reuses accepted work across agents without sharing other projects or unfinished work',async()=>{
+  const store=new MemoryStore();
+  const {o,transport}=setup(store);
+  const sendResult=(id,result)=>{
+    markSent(o,id);
+    const u=o.state.tasks[id];
+    o.operatorPacket(id,JSON.stringify({...packetIdentity(u,o.state.tasks[u.rootId]),result}));
+  };
+  const complete=(id)=>{
+    const root=o.state.tasks[id];
+    sendResult(id,workerResult(root.criteria.map(c=>c.id)));
+    const review=Object.values(o.state.tasks).find(t=>t.rootId===id&&t.kind==='review'&&t.status==='awaiting-operator');
+    assert.ok(review);
+    sendResult(review.id,{...reviewResult(),action:'COMPLETE'});
+    assert.equal(o.rootStatus(id),'accepted');
+  };
+  complete('t');
+  o.addProject({id:'foreign'});
+  o.addAgent({id:'fw',role:'executor',projectId:'foreign',adapterId:'chrome-chatgpt'});
+  o.addAgent({id:'fs',role:'supervisor',projectId:'foreign',adapterId:'chrome-chatgpt'});
+  o.setAgentSupervisor('fw','fs');
+  o.createTask({id:'foreign-task',projectId:'foreign',executorId:'fw',title:'FOREIGN_SECRET_FIXTURE',criteria:['foreign evidence'],mission});
+  complete('foreign-task');
+  o.addAgent({id:'w2',role:'executor',projectId:'p',adapterId:'chrome-chatgpt'});
+  o.setAgentSupervisor('w2','s');
+  o.createTask({id:'unfinished',projectId:'p',executorId:'w',title:'UNFINISHED_FIXTURE',criteria:['not yet verified'],mission});
+  o.createTask({id:'followup',projectId:'p',executorId:'w2',title:'Integration',criteria:['New integration check'],dependsOn:['t'],mission});
+  const prepared=o.state.tasks.followup.prepared;
+  assert.match(prepared,/Shared project memory/);
+  assert.match(prepared,/"rootId":"t","relation":"dependency"/);
+  assert.match(prepared,/Price verified/);
+  assert.match(prepared,/"independentlyVerified":false/);
+  assert.doesNotMatch(prepared,/FOREIGN_SECRET_FIXTURE|UNFINISHED_FIXTURE/);
+  assert.ok(prepared.length<=4000);
+  assert.equal(o.state.tasks.followup.criteria[0].state,'open');
+  await o.flush();
+  const restored=await Orchestrator.restore({store,transport});
+  assert.equal(restored.state.tasks.followup.prepared,prepared);
+  assert.equal(transport.sent.length,0);
+});
+
+
+test('repeating rejected claims with equivalent evidence stops across rounds and restart',async()=>{
+  const store=new MemoryStore();
+  const {o,transport}=setup(store);
+  const report={...workerResult(['t:c1']),refs:{repos:['owner/repo'],files:['b.js','a.js'],branches:[],commits:['abc123'],prs:[]}};
+  markSent(o,'t');
+  o.operatorPacket('t',packet(o,'t',report));
+  let review=pending(o,'review');markSent(o,review.id);
+  o.operatorPacket(review.id,packet(o,review.id,{...reviewResult('rework',['t:c1']),action:'VERIFY'}));
+  await o.flush();
+  const restored=await Orchestrator.restore({store,transport});
+  const next=pending(restored,'work');markSent(restored,next.id);
+  restored.operatorPacket(next.id,packet(restored,next.id,{...report,summary:'  Price implemented;  capacity needs more work. ',refs:{...report.refs,files:['a.js','b.js']}}));
+  review=pending(restored,'review');markSent(restored,review.id);
+  restored.operatorPacket(review.id,packet(restored,review.id,{...reviewResult('rework',['t:c1']),action:'VERIFY'}));
+  assert.equal(restored.rootStatus('t'),'blocked');
+  assert.equal(restored.state.tasks.t.lastSupervisorDecision.action,'STOP_LOOP');
+  assert.equal(restored.state.tasks.t.lastSupervisorDecision.requestedAction,'VERIFY');
+  assert.equal(pending(restored,'work'),undefined);
+  assert.ok(restored.state.tasks.t.criteria.every(c=>c.state!=='verified'));
+  assert.equal(transport.sent.length,0);
+});
+
+for(const change of ['commit','test']){
+  test('same summary with changed '+change+' evidence does not stop a legitimate correction',()=>{
+    const {o,transport}=setup();
+    const report={...workerResult(),tests:[{name:'Price',result:'FAIL',note:'reported by worker'}]};
+    markSent(o,'t');o.operatorPacket('t',packet(o,'t',report));
+    let review=pending(o,'review');markSent(o,review.id);
+    o.operatorPacket(review.id,packet(o,review.id,{...reviewResult('rework'),action:'VERIFY'}));
+    const next=pending(o,'work');markSent(o,next.id);
+    const updated=change==='commit'?{...report,refs:{...report.refs,commits:['def456']}}:{...report,tests:[{name:'Price',result:'PASS',note:'reported by worker'}]};
+    o.operatorPacket(next.id,packet(o,next.id,updated));
+    review=pending(o,'review');markSent(o,review.id);
+    o.operatorPacket(review.id,packet(o,review.id,{...reviewResult('rework'),action:'VERIFY'}));
+    assert.equal(o.state.tasks.t.lastSupervisorDecision.action,'VERIFY');
+    assert.ok(pending(o,'work'));
+    assert.equal(transport.sent.length,0);
+  });
+}
+
+
+test('one supervisor coordinates three workers with prerequisites and resource locks across an unknown outcome',async()=>{
+  const store=new MemoryStore();
+  const {o,transport}=setup(store);
+  for(const id of ['w2','w3','w4']){
+    o.addAgent({id,role:'executor',projectId:'p',adapterId:'chrome-chatgpt'});
+    o.setAgentSupervisor(id,'s');
+  }
+  const create=(id,executorId,extra={})=>o.createTask({id,executorId,projectId:'p',title:id,criteria:['Check '+id],mission,...extra});
+  create('writer','w2',{writes:['db:booking']});
+  create('competing','w3',{writes:['db:booking']});
+  create('dependent','w4',{dependsOn:['writer']});
+  assert.equal(o.state.tasks.writer.status,'awaiting-operator');
+  assert.equal(o.state.tasks.competing.status,'queued');
+  assert.equal(o.state.tasks.competing.waitingOnResource,'db:booking');
+  assert.equal(o.state.tasks.dependent.status,'queued');
+  await o.beginOperatorSend('writer','w2');
+  o.operatorSent('writer',{agentId:'w2',outcome:'unknown'});
+  assert.equal(o.state.tasks.writer.status,'needs-review');
+  assert.equal(o.state.tasks.competing.status,'queued');
+  await o.flush();
+  const restored=await Orchestrator.restore({store,transport});
+  assert.equal(restored.state.tasks.competing.status,'queued');
+  assert.equal(restored.state.tasks.writer.status,'needs-review');
+  assert.equal(restored.resolveReview('writer','completed'),true);
+  assert.equal(restored.state.tasks.competing.status,'queued');
+  const submit=(id,result)=>{
+    const u=restored.state.tasks[id];
+    restored.operatorPacket(id,JSON.stringify({...packetIdentity(u,restored.state.tasks[u.rootId]),result}));
+  };
+  submit('writer',workerResult(['writer:c1']));
+  assert.equal(restored.state.tasks.dependent.status,'queued');
+  const review=Object.values(restored.state.tasks).find(t=>t.rootId==='writer'&&t.kind==='review'&&t.status==='awaiting-operator');
+  assert.ok(review);markSent(restored,review.id);
+  submit(review.id,{...reviewResult(),action:'COMPLETE'});
+  assert.equal(restored.rootStatus('writer'),'accepted');
+  assert.equal(restored.state.tasks.dependent.status,'awaiting-operator');
+  assert.equal(restored.state.tasks.competing.status,'awaiting-operator');
+  assert.equal(transport.sent.length,0);
+});
+
+
+test('supervisor inbox routes exact pending reports and rejects foreign assignments, stale packets and forged identity',()=>{
+  const {o,transport}=setup();
+  o.addAgent({id:'other-s',role:'supervisor',projectId:'p',adapterId:'chrome-chatgpt'});
+  o.addProject({id:'foreign'});
+  o.addAgent({id:'foreign-s',role:'supervisor',projectId:'foreign',adapterId:'chrome-chatgpt'});
+  markSent(o,'t');
+  const raw=packet(o,'t',workerResult(['t:c1','t:c2']));
+  for(const id of ['other-s','foreign-s'])assert.throws(()=>o.supervisorInboxPacket(id,raw),/packet-outside-supervisor-inbox/);
+  assert.throws(()=>o.supervisorInboxPacket('w',raw),/invalid-supervisor/);
+  assert.throws(()=>o.supervisorInboxPacket('s',packet(o,'t',workerResult(['t:c1']),{agentId:'s'})),/packet-identity-mismatch/);
+  assert.throws(()=>o.supervisorInboxPacket('s','invalid JSON'),/packet-invalid-json/);
+  assert.equal(o.state.tasks.t.status,'awaiting-response');
+  assert.deepEqual(o.supervisorInboxPacket('s',raw),{unitId:'t',rootId:'t',status:'completed'});
+  assert.throws(()=>o.supervisorInboxPacket('s',raw),/not-awaiting-result/);
+  const review=pending(o,'review');markSent(o,review.id);
+  const decision=packet(o,review.id,{...reviewResult(),action:'COMPLETE'});
+  assert.equal(o.supervisorInboxPacket('s',decision).rootId,'t');
+  assert.equal(o.rootStatus('t'),'accepted');
+  assert.equal(transport.sent.length,0);
+});

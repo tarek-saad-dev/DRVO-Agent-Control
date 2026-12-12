@@ -12,6 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
@@ -32,6 +34,20 @@ jobs:
         run: node tests/e2e/local-update-notice.mjs
       - name: Verify packaged in-window Update Center
         run: node tests/e2e/inline-update.mjs
+
+      - name: Full regression for a version-changing pull request
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          base_version=$(git show HEAD^1:manifest.json | node -p "JSON.parse(require('node:fs').readFileSync(0,'utf8')).version")
+          current_version=$(node -p "require('./manifest.json').version")
+          if [ "$base_version" = "$current_version" ]; then
+            echo "No release version change; standard checks are sufficient for this run."
+            exit 0
+          fi
+          npx --no-install playwright install chromium
+          npm test
 
   windows-node:
     runs-on: windows-latest

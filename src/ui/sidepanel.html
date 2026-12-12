@@ -46,6 +46,9 @@
             <div class="muted small" id="add-target"></div>
             <label>Agent name <input id="add-name" maxlength="60" required data-testid="add-name" /></label>
             <label>Project <input id="add-project" maxlength="60" placeholder="Default" data-testid="add-project" /></label>
+            <label>DRVO project <select id="add-orch-project" data-testid="add-orch-project"><option value="">Not assigned yet</option></select></label>
+            <label>Role <select id="add-role" data-testid="add-role" disabled><option value="executor">Worker</option><option value="supervisor">Supervisor</option></select></label>
+            <p class="small muted">Register an existing ChatGPT conversation. Open it inside the intended ChatGPT Project first; a DRVO project assignment alone does not verify membership.</p>
             <label>Environment <select id="add-env" data-testid="add-env"><option>Test</option><option>Production</option></select></label>
             <div class="row"><button type="submit" class="primary" data-testid="add-submit">Register agent</button><button type="button" class="ghost" id="add-cancel">Cancel</button></div>
           </form>
@@ -248,7 +251,9 @@
       <p id="supervision-import-note" class="small muted"></p>
       <label>Response JSON <textarea rows="12" maxlength="12000" id="supervision-import-text" data-testid="supervision-packet"></textarea></label>
       <div id="supervision-import-error" role="alert" class="small" data-testid="supervision-packet-error"></div>
-      <div class="row"><button type="submit" class="primary" id="supervision-import-submit" data-testid="supervision-import-submit">Import</button><button type="button" class="ghost" id="supervision-import-cancel" data-testid="supervision-import-cancel">Cancel</button></div>
+      <div class="row"><button type="button" class="ghost" id="supervision-open-source" data-testid="supervision-open-source">Open source chat</button></div>
+      <div class="row"><button type="submit" class="primary" id="supervision-import-submit" data-testid="supervision-import-submit">Import</button><button type="submit" id="supervision-import-next" data-testid="supervision-import-next">Import &amp; open next</button><button type="button" class="ghost" id="supervision-import-cancel" data-testid="supervision-import-cancel">Cancel</button></div>
+      <p class="small muted">Copy the response yourself from the source chat. Loading the next instruction never sends it.</p>
     </form>
   </dialog>
   <dialog id="inline-update-dialog" aria-labelledby="inline-update-title">

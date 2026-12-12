@@ -1,5 +1,12 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## Project-chat supervision candidate (verification pending)
+
+Clean build 48934064295 succeeded on a85997860369bc2c7153f42d2fd9e514b8954885: 191 unit tests passed, 29 central/update tests passed and packaged direct-chat registration, linking, reopen, project mismatch and supervised lifecycle passed. The prior modal test incorrectly entered a draft behind a native modal; the corrected fixture enters it before opening. Added supervisor default persistence, version-conflict, project isolation and new mission prefill tests in subsequent commits; final candidate verification pending.
+
+Added unit coverage for stable visible project IDs, renamed slugs, same conversation aliases, different projects and unknown URL forms. Packaged workspace fixture now exercises role registration, linking from the supervisor card, opening the saved supervisor conversation, project-path mismatch refusal and existing operator-mediated mission review. These are intercepted local pages, not actual ChatGPT sessions. Exact candidate CI and full regression still required; no installation or live supervision claim.
+
+
 ## v0.5.7 queue and instruction integrity candidate
 
 Exact branch CI 48927697597 passed before version/docs changes: 188 unit passed, one skipped, zero failed; 29 central/update passed; packaged lifecycle passed including rejection of changed and stale structured command before claim. Earlier CI 48926888203 exposed missing final preparation checkpoint after resume; the corrected test passed in 48927036336. v0.5.6 full suite 48926500149 passed with 187 unit, 11 Auto Continue, 28 browser E2E, release suite 7 recorded passes (0.1.0 fixture absent), and explicit v0.5.5 rollback/v0.5.6 upgrade evidence. Final candidate CI and actual installation pending.
@@ -551,3 +558,18 @@ Added mock unit cases for coalescing, matching, discarded tabs, permission, ambi
 
 ## v0.4.8 candidate — immediate update badge sync
 Manual in-window status checks now synchronize the Agents header immediately and supersede older in-flight background checks. The isolated packaged update fixture asserts the header is updated before installation. No new runtime dependencies, backend version or database changes. This release is also the first real owner-receipt scheduled publisher acceptance candidate; enrollment alone is not proof of automatic publication.
+
+## PR #34 — project isolation at supervised handoff
+The packaged `tests/e2e/workspace-groups.mjs` now moves the exact worker conversation to a conflicting visible project after instruction preparation. It verifies that both engine submission and manual acknowledgement reject `supervisor-chat-project-mismatch`, the step remains awaiting the operator with zero attempts, and the local mock receives zero submissions. Returning to the original path permits the existing operator-mediated lifecycle to continue. On code commit `b724790485de741ec475e8cc13394858aff79b13`, Clean build run `48996389990` recorded successful unit tests, release build, packaged project-card E2E, and Windows-node job. At this observation the remaining extension update-center check was still running. This is isolated fixture evidence, not live ChatGPT integration or installed-version verification. The subsequent documentation-only commits require their own exact-head CI before merge.
+
+## PR #34 — explicit next-chat recovery and staging candidate
+The previous exact head `e0b00ffd165e3a80cd4dac73239b494a3e64d135` passed Clean build `48996546747`. The new packaged fixture covers a closed next chat, event-driven preparation on reconnect, explicit load fallback while the tab is loading, connected next-chat staging, zero local mock submissions, agent-switch clearing of tracked instructions, and protection of unrelated drafts on manual load. The new candidate is not yet verified; exact-head CI and the actual installed workflow are separate gates. No automatic live response transfer is claimed.
+
+## Shared memory and evidence-aware supervision candidate
+Clean build `48998487814` succeeded on exact shared-memory commit `7aa3838027303c52b5745212fcb79d55baa0055d`, including unit tests and packaged extension checks. The next candidate adds unit regressions for repeated rejected claims after checkpoint restoration, whitespace/reference-order normalization, and legitimate corrections with changed commit or test evidence. These tests are added, not yet verified at documentation time. Live output transfer remains operator-mediated; no installed release or independent verification of worker claims is asserted.
+
+## Supervisor team overview candidate
+Clean build `48998723084` succeeded on exact loop-guard commit `6025d5e38a9761ec09b5a42a384599c613f39e46`. Added packaged UI checks for same-project team totals, explicitly assigned workers, held-mission ordering, rejection of foreign-project snapshot data, restored snapshot, and accepted mission progress. The new tests are pending exact-head CI. The dashboard derives recorded orchestration state and does not measure live ChatGPT activity or prove independent evidence verification.
+
+## Multi-worker coordination and Supervisor Inbox candidate
+Exact-head Clean build `48999280773` passed on `b29a344bfb7c1bd074dbe8246de5df9307356b22`, including multi-worker resource and prerequisite tests. The next candidate adds scoped inbox unit tests and packaged UI checks for manual worker/decision routing, invalid identity, duplicate rejection and draft preservation. Exact-head CI is pending. No automatic ChatGPT response extraction, live submissions, or installed version verification occurred.
