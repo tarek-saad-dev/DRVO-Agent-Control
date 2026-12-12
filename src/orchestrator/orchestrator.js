@@ -289,6 +289,34 @@ export class Orchestrator {
     this.#emit('task.subtasks', { taskId: g.id, count: g.children.length });
   }
 
+  /** Explicit owner revision, before any instruction has been prepared or dispatched. */
+  reviseMission(rootId, input, expectedVersion, reason) {
+    const root = this.#rootTask(rootId);
+    if (!root.mission) throw new Error('mission-not-found');
+    if (root.kind !== 'work' || root.parentTaskId) throw new Error('mission-revision-standalone-only');
+    if (root.mission.version !== expectedVersion) throw new Error('mission-version-conflict');
+    const why = typeof reason === 'string' ? reason.trim() : '';
+    if (!why || why.length > 300) throw new Error('mission-revision-reason-required');
+    const units = Object.values(this.state.tasks).filter((u) => u.rootId === rootId);
+    if (root.cancelled || units.some((u) => !['queued', 'blocked', 'awaiting-approval'].includes(u.status) || u.prepared || u.attempts || u.history.some((h) => ['awaiting-operator', 'sending', 'dispatching', 'awaiting-response', 'needs-review', 'completed', 'failed'].includes(h.status))) ||
+        root.criteria.some((c) => c.state !== 'open' || c.evidence.length) || root.commands.length) {
+      throw new Error('mission-revision-after-work-started');
+    }
+    this.#validateAgentSupervisor(this.#agent(root.agentId), root.supervisorId);
+    const next = normalizeMission(input);
+    if (!next) throw new Error('mission-objective-and-scope-required');
+    if (Object.keys(next).filter((k) => k !== 'version').every((k) => next[k] === root.mission[k])) return { ...root.mission };
+    const history = root.missionHistory || [];
+    if (history.length >= 10) throw new Error('mission-revision-limit');
+    history.push({ mission: { ...root.mission }, supersededAt: this.now(), reason: why });
+    root.missionHistory = history;
+    root.mission = { ...next, version: expectedVersion + 1 };
+    this.#emit('mission.revised', { taskId: rootId, projectId: root.projectId, version: root.mission.version, audit: true });
+    this.#checkpoint();
+    this.#pump();
+    return { ...root.mission };
+  }
+
   /** Edit a root task. Criteria edits never touch evidence of kept criteria. */
   updateTask(rootId, patch = {}) {
     const r = this.#rootTask(rootId);
@@ -1040,6 +1068,10 @@ export class Orchestrator {
     const agent = this.state.agents[task.agentId];
     const problems = [];
     if (!agent || agent.session === 'retired') problems.push('agent unavailable (retired) — reassign');
+    if (root?.mission && ['work', 'plan', 'review'].includes(task.kind)) {
+      try { this.#validateAgentSupervisor(this.#agent(root.agentId), root.supervisorId); }
+      catch { problems.push('mission supervisor invalid — reassign'); }
+    }
     if (task.kind === 'work' && root?.blockers?.some((b) => !b.resolvedAt)) problems.push(`blocker: ${root.blockers.find((b) => !b.resolvedAt).text}`);
     problems.push(...task.dependsOn.map((d) => this.#depProblem(d)).filter(Boolean));
     if (problems.length) {
