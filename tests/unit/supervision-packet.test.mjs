@@ -558,3 +558,45 @@ test('owner supervisor defaults are versioned, scoped, persistent and never muta
   restored.updateAgent('unused',{projectId:'other'});
   assert.equal(restored.state.agents.unused.missionDefaults,undefined);
 });
+
+
+test('shared project memory reuses accepted work across agents without sharing other projects or unfinished work',async()=>{
+  const store=new MemoryStore();
+  const {o,transport}=setup(store);
+  const sendResult=(id,result)=>{
+    markSent(o,id);
+    const u=o.state.tasks[id];
+    o.operatorPacket(id,JSON.stringify({...packetIdentity(u,o.state.tasks[u.rootId]),result}));
+  };
+  const complete=(id)=>{
+    const root=o.state.tasks[id];
+    sendResult(id,workerResult(root.criteria.map(c=>c.id)));
+    const review=Object.values(o.state.tasks).find(t=>t.rootId===id&&t.kind==='review'&&t.status==='awaiting-operator');
+    assert.ok(review);
+    sendResult(review.id,{...reviewResult(),action:'COMPLETE'});
+    assert.equal(o.rootStatus(id),'accepted');
+  };
+  complete('t');
+  o.addProject({id:'foreign'});
+  o.addAgent({id:'fw',role:'executor',projectId:'foreign',adapterId:'chrome-chatgpt'});
+  o.addAgent({id:'fs',role:'supervisor',projectId:'foreign',adapterId:'chrome-chatgpt'});
+  o.setAgentSupervisor('fw','fs');
+  o.createTask({id:'foreign-task',projectId:'foreign',executorId:'fw',title:'FOREIGN_SECRET_FIXTURE',criteria:['foreign evidence'],mission});
+  complete('foreign-task');
+  o.addAgent({id:'w2',role:'executor',projectId:'p',adapterId:'chrome-chatgpt'});
+  o.setAgentSupervisor('w2','s');
+  o.createTask({id:'unfinished',projectId:'p',executorId:'w',title:'UNFINISHED_FIXTURE',criteria:['not yet verified'],mission});
+  o.createTask({id:'followup',projectId:'p',executorId:'w2',title:'Integration',criteria:['New integration check'],dependsOn:['t'],mission});
+  const prepared=o.state.tasks.followup.prepared;
+  assert.match(prepared,/Shared project memory/);
+  assert.match(prepared,/"rootId":"t","relation":"dependency"/);
+  assert.match(prepared,/Price verified/);
+  assert.match(prepared,/"independentlyVerified":false/);
+  assert.doesNotMatch(prepared,/FOREIGN_SECRET_FIXTURE|UNFINISHED_FIXTURE/);
+  assert.ok(prepared.length<=4000);
+  assert.equal(o.state.tasks.followup.criteria[0].state,'open');
+  await o.flush();
+  const restored=await Orchestrator.restore({store,transport});
+  assert.equal(restored.state.tasks.followup.prepared,prepared);
+  assert.equal(transport.sent.length,0);
+});
