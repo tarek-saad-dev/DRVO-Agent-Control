@@ -530,6 +530,7 @@ const orchHandlers = {
     const o = await getOrch();
     const oa = o.state.agents[agentId];
     if (oa && (oa.session === 'retired' || Object.values(o.state.tasks).some((t) => t.agentId === agentId && t.status === 'sending'))) throw new Error('agent-busy');
+    if (oa) o.assertMissionReplacementAllowed(agentId);
     const reg = await replaceRegistryConversation(agentId, { url: tab.url, tabId: tab.id, reason });
     let handover = null;
     if (o.state.agents[agentId]) handover = o.replaceConversation(agentId, { key: agentId, url: reg.conversationUrl, reason }).handover;
@@ -590,6 +591,9 @@ const orchHandlers = {
   async setMissionPaused({ taskId, paused }) {
     const o=await getOrch();
     const changed=o.setMissionPaused(taskId,paused);
+    if (changed && paused) {
+      for (const u of Object.values(o.state.tasks)) if (u.rootId===taskId && u.status==='sending') engine.stop(u.agentId);
+    }
     await o.flush();
     return changed;
   },
@@ -779,7 +783,10 @@ const handlers = {
     await o.beginOperatorSend(unitId, agentId); // throws orchestration-paused when global/project/agent is paused
     let r;
     try {
-      r = await engine.submit(agentId, command, { liveConfirmed }, chromeAdapter);
+      const root=o.state.tasks[u.rootId];
+      r = root?.mission && (root.missionPaused || root.cancelled)
+        ? {status:'stopped',code:'mission-paused-or-cancelled-before-submit'}
+        : await engine.submit(agentId, command, { liveConfirmed }, chromeAdapter);
     } catch (e) {
       r = { status: 'unknown', code: 'script-error', message: String(e?.message || e) };
     }
