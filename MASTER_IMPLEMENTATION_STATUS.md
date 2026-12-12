@@ -1,5 +1,9 @@
 # DRVO implementation status
 
+## Supervisor session recovery candidate
+
+v0.5.1 merged at c67e6d300b8157fed67a86047b73e318001363a9 after Clean build 48918419080 success. Main build and publication are separate gates. Session recovery candidate adds mission-scoped pause/resume, pending result and recovery context, and replacement safeguards. No new dependencies, schema or services; live response exchange remains operator-mediated. Next: verify candidate and expand multi-worker scheduling and evidence validation.
+
 ## v0.5.1 supervisor control candidate — PR #26
 
 v0.5.0 tag verified at df63dfeaa71b13ac3b14b7fb8690393143a688a8; installed version not verified. PR #26 adds eight management actions and lifecycle guards (prior Clean build passed), plus primary Agents mission controls and mutual exclusion with standalone Auto Continue. Runtime candidate 0.5.1. Latest combined checks, merge, signed build and installed verification pending. Next: complete supervised session lifecycle, recovery and multi-agent scheduling. Automatic response transfer is still unresolved; no private APIs or automatic response extraction.
