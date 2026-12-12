@@ -1,5 +1,12 @@
 # DRVO implementation status
 
+## v0.5.0 consolidated supervisor mission and communication candidate
+
+- PR #25 passed Clean build (48917001830) and merged into the mission branch at 5adbd3e98c2f2b42f9f95a743349963bb9f68f86. PR #24 combines owner mission contracts, revisions and structured operator-pasted result/decision packets, with per-round supervisor review, including partial results.
+- v0.4.9 tag resolves to its approved main commit 6e3697535bc3a428d53859d170e03b30a759cf71; installation is not independently verified.
+- Runtime version 0.5.0. Existing live transport boundaries, SQL schema and runtime dependencies unchanged. Final combined CI, main build, signed publication and installed verification remain separate gates.
+- Next: explicit supervisor decisions, evidence and completion gates, loop handling, and a supported live response-transfer path. Operator-pasted packets alone do not provide continuous automatic live supervision.
+
 ## Supervisor mission scope candidate (PR #24)
 
 - Added owner mission objective, scope, exclusions, instructions and authority to existing tasks and checkpoints; explicit pre-preparation revisions for standalone tasks retain previous versions. Group/started-task revisions and continuous supervision remain pending. No schema change or live transport change.
