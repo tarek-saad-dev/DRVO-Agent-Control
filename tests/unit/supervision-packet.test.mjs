@@ -475,6 +475,7 @@ test('oversized owner requirements hold work without preparing or dispatching, i
   assert.equal(o.state.tasks.oversized.blockedReason,'mission-instruction-too-long');
   assert.equal(o.state.tasks.oversized.prepared,null);
   assert.equal(o.state.tasks.oversized.attempts,0);
+  assert.match(o.nextAction('oversized').text,/Nothing sent.*split the mission/);
   await assert.rejects(async()=>o.beginOperatorSend('oversized','w'),/not-awaiting-send/);
   await o.flush();
   const restored=await Orchestrator.restore({store,transport});
