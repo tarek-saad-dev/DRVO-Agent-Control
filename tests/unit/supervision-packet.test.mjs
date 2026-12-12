@@ -233,3 +233,26 @@ test('pausing one mission does not pause its worker or shared supervisor session
   assert.equal(o.state.agents.s.session,'active');
   assert.equal(o.state.tasks.t.status,'queued');
 });
+
+test('paused mission refuses conversation replacement until pending result is recorded',()=>{
+  const {o}=setup();markSent(o,'t');o.setMissionPaused('t',true);
+  assert.throws(()=>o.replaceConversation('w',{key:'new-worker',url:'https://chatgpt.com/c/new'}),/mission-result-pending-before-replacement/);
+  assert.equal(o.state.agents.w.conversation.key,'w');
+  o.operatorPacket('t',packet(o,'t',workerResult(['t:c1'])));
+  const r=o.replaceConversation('w',{key:'new-worker',url:'https://chatgpt.com/c/new'});
+  assert.equal(r.agentId,'w');
+  assert.match(r.handover,/Last worker report/);
+  assert.equal(o.state.tasks.t.missionPaused,true);
+  assert.equal(o.state.tasks.t.supervisorId,'s');
+});
+test('claimed send stopped before submission cannot revive a paused or cancelled mission',async()=>{
+  for(const cancel of [false,true]){
+    const {o}=setup();
+    await o.beginOperatorSend('t','w');
+    if(cancel)o.cancelTask('t');else o.setMissionPaused('t',true);
+    o.operatorSent('t',{agentId:'w',outcome:'stopped',code:'fixture'});
+    assert.equal(o.state.tasks.t.status,cancel?'cancelled':'queued');
+    assert.equal(o.state.tasks.t.attempts,0);
+    assert.equal(pending(o,'work'),undefined);
+  }
+});
