@@ -60,7 +60,7 @@ function renderAgents() {
   // Rebuild only when something shown in the list changed (log writes and other updates do not
   // re-create the buttons under the operator's pointer), and never under the operator's cursor.
   const sig = JSON.stringify([state.agents, [...readiness], state.ac, state.settings.selectedAgentId,
-    state.orch ? Object.entries(state.orch.agents || {}).map(([id, x]) => [id, x.name, x.role, x.projectId, x.session, x.defaultSupervisorId, state.orch.agentStates?.[id]]) : null, projectLabels()]);
+    state.orch ? Object.entries(state.orch.agents || {}).map(([id, x]) => [id, x.name, x.role, x.projectId, x.session, x.defaultSupervisorId, state.orch.agentStates?.[id]]) : null, projectLabels(), supervisionCards(state.orch)]);
   if (sig === agentsSig && list.childElementCount) return;
   if (list.contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]), textarea')) { agentsDeferred = true; return; }
   agentsDeferred = false;
@@ -120,6 +120,7 @@ function renderAgentItems(list) {
       a.review ? el('div', { class: 'review small', 'data-testid': 'agent-review' }, a.review.reason) : null,
       el('div', { class: 'meta' }, `${workspaceGroupLabel(a)} · ${a.targetId === 'chatgpt' ? 'ChatGPT' : 'Local mock'}${state.orch?.agents[a.id] && state.orch.agents[a.id].session !== 'retired' ? ` · ${state.orch.agents[a.id].role} · ${state.orch.agentStates?.[a.id] || ''}` : ''} · ${a.conversationUrl}`),
       supervisorSummary(a.id),
+      renderSupervisionCard(a.id),
       reason ? el('div', { class: 'block-reason', 'data-testid': 'block-reason' }, reason) : null,
       last ? el('div', { class: 'last-action', 'data-testid': 'last-action' }, `Last action: ${last}`) : null,
       autoContinueBox(a),
@@ -142,6 +143,70 @@ function supervisorSummary(agentId) {
   }
   const supervisor = state.orch.agents[a.defaultSupervisorId];
   return el('div', { class: 'meta', 'data-testid': 'supervisor-summary' }, 'Default supervisor: ' + (supervisor ? supervisor.name + (supervisor.session === 'retired' ? ' (retired — change required)' : '') : a.defaultSupervisorId ? 'Unavailable — change required' : 'None'));
+}
+
+// Derive the compact primary Agents view from the existing orchestration snapshot.
+function supervisionCards(o) {
+  if (!o) return [];
+  return Object.values(o.tasks || {}).filter(r => r.id === r.rootId && r.kind === 'work' && r.mission && !r.cancelled && o.rootStatus?.[r.id] !== 'accepted').map(r => {
+    const next = o.nextActions?.[r.id] || {};
+    const u = o.tasks[next.unitId];
+    const p = o.progress?.tasks?.[r.id] || {};
+    return { id:r.id, worker:r.agentId, supervisor:r.supervisorId, title:r.title, objective:r.mission.objective,
+      version:r.mission.version, status:o.rootStatus?.[r.id] || r.status, verified:p.verified || 0, total:p.items || 0,
+      decision:r.lastSupervisorDecision?.action || null, notes:r.lastSupervisorDecision?.notes || '',
+      next:next.text || '', unitId:u?.id || null, nextAgent:u?.agentId || null, unitStatus:u?.status || null,
+      blockerId:next.blockerId || null, rereview:!!next.rereview };
+  });
+}
+
+function renderSupervisionCard(agentId) {
+  const o = state.orch;
+  const a = o?.agents?.[agentId];
+  if (!a || a.session === 'retired') return null;
+  const missions = supervisionCards(o).filter(r=>r.worker===agentId || r.supervisor===agentId);
+  const active = missions.slice(0,3);
+  const nodes = active.map(r=>el('div',{class:'taskstep','data-testid':'supervision-mission','data-mission-id':r.id},
+    el('div',null,el('strong',null,r.title),' · v'+r.version),
+    el('div',{class:'small',dir:'auto'},r.objective),
+    el('div',{class:'small muted','data-testid':'mission-progress'},r.verified+' / '+r.total+' criteria verified · '+r.status),
+    el('progress',{value:r.verified,max:Math.max(1,r.total),'aria-label':'Verified acceptance criteria'}),
+    r.decision ? el('div',{class:'small','data-testid':'mission-decision'},'Supervisor: '+r.decision+' — '+r.notes) : null,
+    el('div',{class:'small','data-testid':'mission-next'},r.next),
+    el('div',{class:'row'},
+      r.unitStatus==='awaiting-operator' ? el('button',{class:'primary','data-testid':'mission-load','data-unit-id':r.unitId,onclick:e=>loadInstruction(e.currentTarget.dataset.unitId).catch(showErr)},'Load next instruction') : null,
+      r.unitStatus==='awaiting-response' ? el('button',{class:'primary','data-testid':'mission-import','data-unit-id':r.unitId,onclick:e=>importSupervisionPacket(e.currentTarget.dataset.unitId)},'Import response') : null,
+      r.rereview ? el('button',{'data-testid':'mission-review','data-root-id':r.id,onclick:e=>call('requestReview',{taskId:e.currentTarget.dataset.rootId}).then(ok=>setStatus(ok?'Review requested.':'Review not available.',ok?'ok':'warn')).catch(showErr)},'Request review') : null)));
+  const canCreate = a.role==='executor' && !!a.defaultSupervisorId && o.agents[a.defaultSupervisorId]?.session!=='retired';
+  if (!missions.length && !canCreate) return null;
+  return el('div',{class:'ac','data-testid':'supervision-control'},
+    el('div',null,el('strong',null,'Supervised Execution'),el('div',{class:'muted small'},'Operator-mediated · no automatic conversation reads or sends')),
+    ...nodes, missions.length>active.length ? el('div',{class:'small muted'},(missions.length-active.length)+' more active missions in Projects & tasks') : null,
+    canCreate ? el('div',{class:'row'},el('button',{class:'ghost','data-testid':'new-mission',onclick:()=>createMissionDialog(agentId)},'New mission')) : null);
+}
+
+function createMissionDialog(agentId) {
+  const a=state.orch?.agents?.[agentId];
+  const sup=a && state.orch.agents[a.defaultSupervisorId];
+  if (!a || !sup || sup.session==='retired') return setStatus('Assign a valid supervisor first.','warn');
+  const dlg=$('dlg'), save=$('dlg-ok');
+  if (dlg.open) return;
+  const fields=[
+    ['title','Mission title',120],['objective','Objective',500],['scope','In scope',500],
+    ['outOfScope','Out of scope',500],['instructions','Owner instructions',500],['authority','Supervisor authority',500],
+    ['criteria','Acceptance criteria (one per line)',3000]];
+  const inputs={};
+  $('dlg-body').replaceChildren(el('h3',null,'New supervised mission'),el('p',{class:'small muted'},a.name+' → '+sup.name+'. Creates a task only; does not send any message.'),
+    ...fields.map(([key,label,max])=>{const input=el('textarea',{rows:key==='criteria'?4:2,maxlength:max,dir:'auto','data-testid':'mission-field-'+key});inputs[key]=input;return el('label',null,label,input);}));
+  save.disabled=false;save.textContent='Create mission';
+  dlg.onclose=async()=>{
+    if(dlg.returnValue!=='ok')return;
+    const v=Object.fromEntries(Object.entries(inputs).map(([k,n])=>[k,n.value.trim()]));
+    const criteria=v.criteria.split('\n').map(s=>s.trim()).filter(Boolean);
+    if(!v.title||!v.objective||!v.scope||!criteria.length||criteria.length>30||criteria.some(s=>s.length>200))return setStatus('Title, objective, scope and 1–30 criteria of at most 200 characters are required.','warn');
+    try{await call('createTask',{projectId:a.projectId,executorId:agentId,supervisorId:sup.id,title:v.title,criteria,mission:{objective:v.objective,scope:v.scope,outOfScope:v.outOfScope,instructions:v.instructions,authority:v.authority}});setStatus('Mission created. No message sent.','ok');}catch(err){showErr(err);}
+  };
+  dlg.returnValue='';dlg.showModal();
 }
 
 function configureSupervisor(agentId) {
