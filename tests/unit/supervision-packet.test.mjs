@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Orchestrator, MemoryStore } from '../../src/orchestrator/orchestrator.js';
 import { SimulatedTransport } from '../../src/orchestrator/sim-transport.js';
+import { fitMissionInstruction } from '../../src/orchestrator/work-model.js';
 import { packetIdentity, parseSupervisionPacket } from '../../src/orchestrator/supervision-packet.js';
 
 const mission = { objective: 'Fix booking', scope: 'Pricing and capacity', outOfScope: 'Unrelated infrastructure', instructions: 'Verify before completion' };
@@ -446,5 +447,38 @@ test('named mission rework repeats only affected criteria and reviews all remain
   restored.operatorPacket(finalReview.id,packet(restored,finalReview.id,{...reviewResult(),action:'COMPLETE'}));
   assert.equal(restored.rootStatus('t'),'accepted');
   assert.ok(restored.state.tasks.t.criteria.every(c=>c.state==='verified'));
+  assert.equal(transport.sent.length,0);
+});
+
+test('mission instruction budget keeps required sections whole and explicitly omits secondary sections',()=>{
+  const core='MANDATORY '+ 'x'.repeat(3000);
+  const text=fitMissionInstruction([core,'Criterion: finish all checks'],['oversized '+ 'y'.repeat(2000),'short context']);
+  assert.ok(text.length<=4000);
+  assert.ok(text.includes(core));
+  assert.ok(text.includes('Criterion: finish all checks'));
+  assert.ok(text.includes('short context'));
+  assert.ok(!text.includes('oversized'));
+  assert.match(text,/secondary context omitted/);
+  assert.throws(()=>fitMissionInstruction(['x'.repeat(4001)],[]),/mission-instruction-too-long/);
+});
+
+test('oversized owner requirements hold work without preparing or dispatching, including after restoration',async()=>{
+  const store=new MemoryStore();
+  const {o,transport}=setup(store);
+  o.createTask({id:'oversized',projectId:'p',title:'Large mission',executorId:'w',criteria:['All mandatory criteria'],mission,requirements:'r'.repeat(4000)});
+  markSent(o,'t');
+  o.operatorPacket('t',packet(o,'t',workerResult(['t:c1','t:c2'])));
+  const review=pending(o,'review');
+  markSent(o,review.id);
+  o.operatorPacket(review.id,packet(o,review.id,{...reviewResult(),action:'COMPLETE'}));
+  assert.equal(o.state.tasks.oversized.status,'blocked');
+  assert.equal(o.state.tasks.oversized.blockedReason,'mission-instruction-too-long');
+  assert.equal(o.state.tasks.oversized.prepared,null);
+  assert.equal(o.state.tasks.oversized.attempts,0);
+  await assert.rejects(async()=>o.beginOperatorSend('oversized','w'),/not-awaiting-send/);
+  await o.flush();
+  const restored=await Orchestrator.restore({store,transport});
+  assert.equal(restored.state.tasks.oversized.status,'blocked');
+  assert.equal(restored.state.tasks.oversized.prepared,null);
   assert.equal(transport.sent.length,0);
 });
