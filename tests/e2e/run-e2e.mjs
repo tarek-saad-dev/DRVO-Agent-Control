@@ -499,9 +499,16 @@ async function main() {
     LIVE_PROJECT = proj;
     assert((await msg('assignAgent', { agentId: LE.id, projectId: proj, role: 'executor' })).ok);
     assert((await msg('assignAgent', { agentId: LS.id, projectId: proj, role: 'supervisor' })).ok);
+    const workerCard = panel.locator('[data-testid=agent][data-agent-id="' + LE.id + '"]');
+    await workerCard.locator('[data-testid=supervisor-summary]').waitFor();
+    await workerCard.locator('[data-testid=configure-supervisor]').click();
+    await panel.selectOption('[data-testid=supervisor-picker]', LS.id);
+    await panel.click('[data-testid=dlg-ok]');
+    await panel.waitForFunction((id) => document.querySelector('[data-testid=agent][data-agent-id="' + id + '"] [data-testid=supervisor-summary]')?.textContent.includes('ChatGPT Supervisor'), LE.id);
+    assert((await msg('orchStatus')).data.agents[LE.id].defaultSupervisorId === LS.id, 'primary Agents card persisted supervisor');
     await msg('setSettings', { patch: { liveEnabled: true } });
     await msg('orchStart'); // the previous test ended with "Stop all": nothing new is prepared until started again
-    const task = (await msg('createTask', { projectId: proj, title: 'Checkout page', requirements: 'Card payments', executorId: LE.id, supervisorId: LS.id, criteria: ['card form', 'error states'] })).data.id;
+    const task = (await msg('createTask', { projectId: proj, title: 'Checkout page', requirements: 'Card payments', executorId: LE.id, criteria: ['card form', 'error states'] })).data.id;
     let snap = (await msg('orchStatus')).data;
     assert(snap.tasks[task].status === 'awaiting-operator' && /Checkout page/.test(snap.tasks[task].prepared), 'instruction prepared, nothing sent');
     assert((await mockState(pE)).submitted.length === 0, 'engine sent nothing on its own');
