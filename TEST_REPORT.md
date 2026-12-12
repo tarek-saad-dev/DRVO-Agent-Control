@@ -1,5 +1,9 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## Supervisor session recovery candidate
+
+v0.5.1 PR #26 Clean build 48918419080 passed before merge. New session recovery tests cover mission-scoped pause/resume, late results, restart, shared-agent isolation, unresolved-result replacement refusal and stopped send outcomes; packaged browser test exercises both Agents cards and reload. Latest candidate CI not yet verified. No live sends.
+
 ## v0.5.1 — Supervisor control candidate
 
 Clean build 48917902598 passed for ad405cfd6dbe6e12e217a385e9552139cf159e57 before the Agents control changes. Added isolated packaged browser assertions for mission creation, worker/supervisor visibility, verified progress, persistence, confirmed cancellation and refusal of standalone Auto Continue during active missions. Latest CI and full release verification remain pending. No live message sent.
