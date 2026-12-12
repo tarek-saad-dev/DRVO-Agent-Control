@@ -94,8 +94,8 @@ try {
   assert.match(await mission.locator('[data-testid=mission-progress]').textContent(),/0 \/ 2 criteria verified/);
   await supervisorCard.locator('[data-testid=supervision-mission]').waitFor();
   snapshot=(await request('orchStatus')).data;
-  const root=Object.values(snapshot.tasks).find(t=>t.title==='Supervisor UI mission'&&t.id===t.rootId);
-  assert.ok(root);assert.equal(root.supervisorId,'fixture-two');assert.equal(root.mission.scope,'Booking totals only');
+  const missionRoot=Object.values(snapshot.tasks).find(t=>t.title==='Supervisor UI mission'&&t.id===t.rootId);
+  assert.ok(missionRoot);assert.equal(missionRoot.supervisorId,'fixture-two');assert.equal(missionRoot.mission.scope,'Booking totals only');
   for (const agentId of ['fixture-one','fixture-two']) {
     const start=await request('acStart',{agentId});
     assert.equal(start.ok,false);
@@ -114,7 +114,7 @@ try {
   await page.click('[data-testid=dlg-ok]');
   await mission.waitFor({state:'detached'});
   snapshot=(await request('orchStatus')).data;
-  assert.equal(snapshot.tasks[root.id].cancelled,true);
+  assert.equal(snapshot.tasks[missionRoot.id].cancelled,true);
   assert.equal((await page.evaluate(()=>chrome.storage.local.get('settings'))).settings.liveEnabled,false);
   console.log('PASS packaged primary Agents mission creation, shared progress, reload and explicit cancellation without sends');
 
