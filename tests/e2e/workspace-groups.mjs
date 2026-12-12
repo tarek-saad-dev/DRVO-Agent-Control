@@ -295,11 +295,17 @@ try {
   assert.equal(await page.locator('[data-testid=supervision-packet]').inputValue(),wrong,'opening source preserves pasted text');
   // A single explicit handoff reopens the saved destination and loads, but never submits.
   await s.tab.close();
+  await request('revalidate');
+  assert.equal((await snap()).agents[s.id].availability.ok,false);
   const nextOpened=context.waitForEvent('page',{timeout:15000});
   await paste('```json\n'+await raw(u,workerResult('FAIL'))+'\n```',true);
   s.tab=await nextOpened;await s.tab.waitForURL(s.url);await s.tab.waitForSelector('#composer-input');
   await doneImport();await page.bringToFront();
   assert.equal(await s.tab.evaluate(()=>window.__mock?.submitted?.length),0);
+  // Chrome may still be loading when recovery returns. The reconnect event prepares
+  // the unit; if it was not yet ready, the explicit load button remains the fallback.
+  await importCard.locator('[data-testid=mission-load]').waitFor();
+  if(!(await page.locator('[data-testid=cmd]').inputValue()))await importCard.locator('[data-testid=mission-load]').click();
   await page.waitForFunction(()=>document.querySelector('[data-testid=cmd]').value.includes('Regression'));
   u=await step('review');
   assert.equal(await page.locator('[data-testid=cmd]').inputValue(),u.prepared);
@@ -320,8 +326,11 @@ try {
   await page.locator('[data-testid=detach-task]').click();assert.equal(u.agentId,s.id);await acknowledge(u);await startImport();
   const approve={action:'COMPLETE',verdict:'approved',notes:'Fixture approval',reworkCriteria:[],evidence:'Fixture evidence'};
   await paste(await raw(u,approve));await expectError('mission-reported-tests-failed');
-  await paste(await raw(u,{action:'VERIFY',verdict:'rework',notes:'Rerun Regression',reworkCriteria:[rootId+':c1'],evidence:'Reported failure'}));await doneImport();
-  u=await step('work');assert.match(u.prepared,/Regression/);await acknowledge(u);
+  await paste(await raw(u,{action:'VERIFY',verdict:'rework',notes:'Rerun Regression',reworkCriteria:[rootId+':c1'],evidence:'Reported failure'}),true);await doneImport();await page.bringToFront();
+  u=await step('work');assert.match(u.prepared,/Regression/);
+  assert.equal(await page.locator('[data-testid=cmd]').inputValue(),u.prepared);
+  assert.equal(await w.tab.evaluate(()=>window.__mock?.submitted?.length),0);
+  await page.locator('[data-testid=detach-task]').click();await acknowledge(u);
   // Enter the draft BEFORE opening the modal: the native dialog makes background controls inert.
   await page.locator('[data-testid=cmd]').fill('Preserve unrelated draft');
   assert.equal(await page.locator('[data-testid=cmd]').inputValue(),'Preserve unrelated draft');
