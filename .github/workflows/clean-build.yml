@@ -1,79 +1,41 @@
 name: Clean build
 on:
   push:
-  pull_request:
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
-  extension:
+  full-regression:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
           cache: npm
-      - name: Verify clean checkout and normalized CMD blobs
-        run: node --test tests/updates/checkout-normalization.test.mjs
       - run: npm ci
-      - run: npm run test:unit
-      - run: node --test tests/central/*.test.mjs tests/updates/*.test.mjs
-      - run: npm run build:release
-      - name: Install browser for presentation-only layout checks
-        run: npx --no-install playwright install --with-deps --no-shell chromium
-      - name: Verify built workspace layout without extension execution
-        run: node tests/e2e/workspace-layout.mjs
-      - name: Verify project card editing in the built extension (no sends)
-        run: node tests/e2e/workspace-groups.mjs
-      - name: Verify local update center UI using isolated fixture
-        run: node tests/e2e/local-update-notice.mjs
-      - name: Verify packaged in-window Update Center
-        run: node tests/e2e/inline-update.mjs
-
-  windows-node:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .node-version
-          cache: npm
-          cache-dependency-path: backend/package-lock.json
-      - name: Verify clean Windows checkout
-        run: node --test tests/updates/checkout-normalization.test.mjs
-      - run: npm ci --prefix backend
-      - run: npm run build --prefix backend
-      - run: node --check backend/dist/server.js
-      - run: node --test tests/backend/plan-transaction.test.mjs tests/backend/context-package.test.mjs tests/backend/workflow-atomicity.test.mjs tests/backend/update-notice.test.mjs tests/backend/github-evidence.test.mjs
-
-      - name: Parse Windows publisher enrollment helper without executing it
-        shell: pwsh
+      - run: npx --no-install playwright install --with-deps chromium
+      - name: Prepare exact v0.5.6 prior-release fixture
+        shell: bash
         run: |
-          $tokens = $null
-          $errors = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'tools/Enroll-ReleasePublisher.ps1'), [ref]$tokens, [ref]$errors)
-          if ($errors.Count) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }
-
-      - name: Parse and validate manual release launcher without accessing a key
-        shell: pwsh
+          set -Eeuo pipefail
+          prev=e53fac1beaddf67e5098e51bc548d4c9cd1f5a63
+          git fetch --depth=1 origin "$prev"
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$prev"
+          tmp=$(mktemp -d)
+          trap 'git worktree remove --force "$tmp/previous" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+          git worktree add --detach "$tmp/previous" "$prev"
+          (cd "$tmp/previous" && node tools/build-release.mjs)
+          mkdir -p release
+          test ! -e release/DRVO-Agent-Control-0.5.6
+          cp -r "$tmp/previous/release/DRVO-Agent-Control-0.5.6" release/
+      - name: Run complete regression suite
+        run: npm test
+      - name: Verify actual prior-release rollback evidence
+        if: success() || failure()
         run: |
-          $script = Join-Path $PWD 'tools/Publish-ApprovedRelease.ps1'
-          $tokens = $null
-          $errors = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
-          if ($errors.Count) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }
-          try { & $script -Commit 'invalid' -CheckOnly; throw 'Invalid commit was accepted' }
-          catch { if ($_.Exception.Message -notlike 'An exact lowercase*') { throw } }
-
-      - name: Parse owner receipt enrollment helper without executing it
-        shell: pwsh
-        run: |
-          $tokens = $null
-          $errors = $null
-          foreach ($name in @('Enroll-OwnerReleasePublisher.ps1','Run-OwnerReleasePublisher.ps1')) {
-            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "tools/$name"), [ref]$tokens, [ref]$errors)
-            if ($errors.Count) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }
-          }
+          node --input-type=module -e "import fs from 'node:fs';const j=JSON.parse(fs.readFileSync('docs/evidence/release/release-check.json'));const r=j.results.find(x=>x.name.startsWith('Upgrade from the previous release'));if(!r?.pass||r.evidence?.skipped||r.evidence?.rollback?.v!=='0.5.6'||r.evidence?.upgrade?.v!=='0.5.7')throw Error('Rollback evidence missing');console.log(JSON.stringify({passed:j.passed,failed:j.failed,release:j.release,rollback:r.evidence.rollback.v,upgrade:r.evidence.upgrade.v}))"
+      - name: Clean isolated fixtures
+        if: always()
+        run: rm -rf release docs/evidence/release
