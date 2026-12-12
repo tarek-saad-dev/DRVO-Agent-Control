@@ -1,0 +1,104 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Orchestrator, MemoryStore } from '../../src/orchestrator/orchestrator.js';
+import { SimulatedTransport } from '../../src/orchestrator/sim-transport.js';
+import { packetIdentity, parseSupervisionPacket } from '../../src/orchestrator/supervision-packet.js';
+
+const mission = { objective: 'Fix booking', scope: 'Pricing and capacity', outOfScope: 'Unrelated infrastructure', instructions: 'Verify before completion' };
+const setup = (store = null) => {
+  const transport = new SimulatedTransport();
+  const o = new Orchestrator({ transport, store });
+  o.addProject({ id:'p' });
+  for (const [id,role] of [['w','executor'],['s','supervisor']]) o.addAgent({ id, role, projectId:'p', adapterId:'chrome-chatgpt' });
+  o.setAgentSupervisor('w','s');
+  o.createTask({ id:'t', projectId:'p', title:'Booking', executorId:'w', criteria:['Price verified','Capacity verified'], mission });
+  return { o, transport };
+};
+const workerResult = (claimed=[]) => ({
+  summary:'Price implemented; capacity needs more work.', claimed,
+  refs:{repos:[],files:[],branches:[],commits:['abc123'],prs:[]},
+  tests:[{name:'Price',result:'PASS',note:'reported by worker'}], remaining:'Capacity', proposedNext:'Check capacity',
+});
+const reviewResult = (verdict='approved', reworkCriteria=[]) => ({ verdict, notes:'Check capacity within scope', reworkCriteria, evidence:'Recorded review of the price test' });
+const packet = (o,id,result,overrides={}) => JSON.stringify({...packetIdentity(o.state.tasks[id],o.state.tasks.t),...overrides,result});
+function markSent(o,id) {
+  const u=o.state.tasks[id];
+  assert.equal(u.status,'awaiting-operator');
+  o.operatorSent(id,{agentId:u.agentId,outcome:'verified',code:'manual'});
+}
+const pending = (o,kind) => Object.values(o.state.tasks).find(t=>t.kind===kind && t.status==='awaiting-operator');
+
+test('worker result identity and fields are checked before mutating the live task',()=>{
+  const {o,transport}=setup();
+  markSent(o,'t');
+  const r=workerResult(['t:c1']);
+  for(const overrides of [{projectId:'other'},{rootId:'another'},{unitId:'old'},{agentId:'s'},{round:9},{missionVersion:2}]){
+    assert.throws(()=>o.operatorPacket('t',packet(o,'t',r,overrides)),/packet-identity-mismatch/);
+  }
+  assert.throws(()=>o.operatorPacket('t','not json'),/packet-invalid-json/);
+  assert.throws(()=>o.operatorPacket('t',packet(o,'t',workerResult(['other:c1']))),/packet-invalid-criteria/);
+  assert.throws(()=>o.operatorPacket('t',packet(o,'t',{...r,mission:{scope:'other'}})),/packet-invalid-fields/);
+  assert.throws(()=>o.operatorPacket('t',packet(o,'t',{...r,summary:'x'.repeat(601)})),/packet-invalid-text-length/);
+  assert.equal(o.state.tasks.t.status,'awaiting-response');
+  assert.equal(o.state.tasks.t.criteria[0].state,'open');
+  assert.equal(transport.sent.length,0);
+});
+test('partial work goes to the assigned supervisor before any continuation; duplicate packets are refused',async()=>{
+  const store=new MemoryStore();
+  const {o,transport}=setup(store);
+  assert.match(o.state.tasks.t.prepared,/drvo-supervision\/1/);
+  markSent(o,'t');
+  const raw=packet(o,'t',workerResult(['t:c1']));
+  o.operatorPacket('t',raw);
+  assert.throws(()=>o.operatorPacket('t',raw),/not-awaiting-result/);
+  const review=pending(o,'review');
+  assert.ok(review);
+  assert.equal(review.agentId,'s');
+  assert.match(review.prepared,/Capacity needs more work|capacity needs more work/);
+  assert.match(review.prepared,/Unrelated infrastructure/);
+  assert.equal(pending(o,'work'),undefined);
+  assert.equal(o.state.tasks.t.criteria[0].state,'under-review');
+  await o.flush();
+  const restored=await Orchestrator.restore({store,transport});
+  assert.equal(restored.state.tasks.t.workerReport.proposedNext,'Check capacity');
+  markSent(restored,review.id);
+  restored.operatorPacket(review.id,packet(restored,review.id,reviewResult()));
+  assert.equal(restored.state.tasks.t.criteria[0].state,'verified');
+  assert.equal(restored.state.tasks.t.criteria[1].state,'open');
+  const next=pending(restored,'work');
+  assert.ok(next);
+  assert.match(next.prepared,/Check capacity within scope/);
+  assert.equal(restored.state.tasks[review.id].supervisorDecision.verdict,'approved');
+  markSent(restored,next.id);
+  restored.operatorPacket(next.id,packet(restored,next.id,workerResult(['t:c2'])));
+  const finalReview=pending(restored,'review');
+  markSent(restored,finalReview.id);
+  restored.operatorPacket(finalReview.id,packet(restored,finalReview.id,reviewResult()));
+  assert.equal(restored.rootStatus('t'),'accepted');
+  assert.equal(transport.sent.length,0,'live dispatch remains operator-mediated');
+});
+test('zero claimed criteria still reaches supervisor; rework is bounded and cannot verify work',()=>{
+  const {o}=setup();
+  markSent(o,'t');
+  o.operatorPacket('t',packet(o,'t',workerResult()));
+  let review=pending(o,'review');
+  assert.ok(review);
+  assert.deepEqual(review.reviewCriteria,[]);
+  assert.equal(pending(o,'work'),undefined);
+  markSent(o,review.id);
+  o.operatorPacket(review.id,packet(o,review.id,reviewResult('rework')));
+  const next=pending(o,'work');
+  assert.ok(next);
+  assert.equal(next.checklist.length,2);
+  assert.ok(o.state.tasks.t.criteria.every(c=>c.state==='open'));
+});
+test('review packets cannot approve unreviewed criterion IDs or combine approval and rework',()=>{
+  const {o}=setup();
+  markSent(o,'t');
+  o.operatorPacket('t',packet(o,'t',workerResult(['t:c1'])));
+  const review=pending(o,'review');
+  markSent(o,review.id);
+  assert.throws(()=>o.operatorPacket(review.id,packet(o,review.id,reviewResult('rework',['t:c2']))),/packet-invalid-criteria/);
+  assert.throws(()=>o.operatorPacket(review.id,packet(o,review.id,reviewResult('approved',['t:c1']))),/packet-conflicting-verdict/);
+  assert.equal(o.state.tasks[review.id].status,'awaiting-response');
+});

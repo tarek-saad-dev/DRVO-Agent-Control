@@ -21,6 +21,7 @@
 //   PROGRESS  counts VERIFIED acceptance criteria only (supervisor review or operator verification
 //             with evidence). Messages, turns, time and executor claims never count.
 
+import { parseSupervisionPacket } from './supervision-packet.js';
 import { ADAPTERS, supports } from '../adapters/capabilities.js';
 import { parseMockResponse, buildInstruction, buildHandover, emptyRefs, textHash, normalizeMission } from './work-model.js';
 
@@ -244,6 +245,11 @@ export class Orchestrator {
     if (mission) {
       if (!supervisorId) throw new Error('mission-supervisor-required');
       this.#validateAgentSupervisor(ex, supervisorId);
+      const ensureDistinct = (values) => {
+        if (new Set(values).size !== values.length) throw new Error('mission-duplicate-criteria');
+      };
+      ensureDistinct(criteria);
+      for (const sub of subtasks) ensureDistinct(sub.criteria || []);
     }
     for (const d of dependsOn) if (!this.state.tasks[d]) throw new Error(`unknown dependency ${d}`);
     for (const d of dependsOn) if (this.state.tasks[d].projectId !== p.id) throw new Error('cross-project-dependency');
@@ -717,6 +723,17 @@ export class Orchestrator {
    * comm:   { answer }
    * context:{ }  (acknowledged)
    */
+  /** Import an operator-pasted packet only for the exact awaiting unit. */
+  operatorPacket(unitId, raw) {
+    const u = this.state.tasks[unitId];
+    if (!u) throw new Error('unknown-task');
+    if (u.status !== 'awaiting-response') throw new Error('not-awaiting-result');
+    const root = this.state.tasks[u.rootId];
+    if (this.#autonomous(this.#agent(u.agentId))) throw new Error('packet-operator-only');
+    const packet = parseSupervisionPacket(raw, u, root);
+    return this.operatorResult(unitId, packet.result);
+  }
+
   operatorResult(unitId, result = {}) {
     const u = this.state.tasks[unitId];
     if (!u) throw new Error('unknown-task');
@@ -732,6 +749,7 @@ export class Orchestrator {
       answer: result.answer || null, verdict: result.verdict || null, notes: result.notes || null,
       reworkCriteria: result.reworkCriteria ? result.reworkCriteria.map(toText) : null, summary: result.summary || null,
       evidence: result.evidence || null,
+      remaining: result.remaining || '', proposedNext: result.proposedNext || '',
     };
     this.#applyResult(agent, u, parsed, 'operator-recorded');
     this.#emit('task.operator-result', { taskId: unitId, agentId: u.agentId, kind: u.kind, audit: true });
@@ -1191,6 +1209,7 @@ export class Orchestrator {
       contracts: Object.values(p?.contracts || {}).filter((c) => c.state === 'agreed' && (!root?.needsContracts?.length || root.needsContracts.includes(c.name))),
       decisions: (p?.decisions || []).slice(-8), requester: u.commId ? this.#name(this.state.comms.find((m) => m.id === u.commId)?.from) : null,
       planOwner: u.kind === 'plan',
+      workerReport: u.kind === 'review' ? parent?.workerReport || null : null,
     };
     return buildInstruction(u, ctx);
   }
@@ -1285,12 +1304,22 @@ export class Orchestrator {
     if (task.kind === 'work') {
       for (const item of task.checklist) if (r.claimed.includes(item.text)) item.done = true;
       const allDone = task.checklist.every((i) => i.done);
+      if (root.mission) {
+        task.workerReport = {
+          unitId: task.id, round: task.round, agentId: agent.id, missionVersion: root.mission.version,
+          source, summary: String(r.summary || task.response?.text || r.evidence || 'No summary supplied').slice(0,600),
+          remaining: String(r.remaining || '').slice(0,300), proposedNext: String(r.proposedNext || '').slice(0,300),
+        };
+      }
       for (const c of root.criteria) {
         const item = task.checklist.find((i) => i.text === c.text);
         if (item?.done && c.state !== 'verified') this.#setCriterion(c, 'claimed', { kind: 'executor-claim', by: agent.id, source, note: r.summary || r.evidence || 'claimed complete', ref: task.id });
       }
       this.#set(task, allDone ? 'completed' : 'failed', allDone ? {} : { code: 'checklist-incomplete' });
-      if (allDone) {
+      if (root.mission && task.supervisorId) {
+        // A supervised mission is reviewed even when no criteria were claimed. No blind continuation.
+        if (!root.cancelled) this.#requestReview(task, root.criteria.filter((c) => c.state === 'claimed').map((c) => c.id));
+      } else if (allDone) {
         // review everything claimed so far (covers earlier partial rounds too)
         const claimed = root.criteria.filter((c) => c.state === 'claimed').map((c) => c.id);
         if (task.supervisorId && claimed.length) this.#requestReview(task, claimed);
@@ -1371,6 +1400,12 @@ export class Orchestrator {
     if (!parent || !root) return;
     const reviewed = root.criteria.filter((c) => (reviewTask.reviewCriteria || []).includes(c.id));
     const evidenceNote = r.evidence || r.notes || (source === 'simulated' ? (reviewTask.response?.text || '').split('\n')[0] : '') || r.verdict;
+    if (root.mission) {
+      reviewTask.supervisorDecision = { unitId: reviewTask.id, workerUnitId: parent.id, round: reviewTask.round,
+        agentId: reviewTask.agentId, missionVersion: root.mission.version, verdict: r.verdict,
+        source, notes: String(r.notes || '').slice(0,600), evidence: String(evidenceNote || '').slice(0,500) };
+      if (root.cancelled) return;
+    }
     if (r.verdict === 'approved') {
       parent.approved = true;
       for (const c of reviewed) this.#setCriterion(c, 'verified', { kind: 'supervisor-review', by: reviewTask.agentId, source, note: evidenceNote, ref: reviewTask.id });
@@ -1380,6 +1415,15 @@ export class Orchestrator {
       if (this.#rootAccepted(root.id) && p) for (const c of Object.values(p.contracts)) if (c.taskId === root.id && c.state === 'proposed') this.agreeContract(p.id, c.name, reviewTask.agentId);
       this.#emit('supervisor.approved', { taskId: parent.id, rootId: root.id, audit: true });
       this.#afterAcceptanceChange(root);
+      if (root.mission && !root.cancelled) {
+        const remaining = root.criteria.filter(c => c.state === 'open' || c.state === 'rework').map(c => c.id);
+        if (remaining.length && (root.continuations || 0) < this.limits.maxContinuations) {
+          root.continuations = (root.continuations || 0) + 1;
+          this.#queueRound(root, parent, remaining, r.notes || 'Continue within the owner mission; verify remaining criteria', 'cont');
+        } else if (remaining.length) {
+          this.#emit('task.continuation-limit', { taskId: parent.id, rootId: root.id, audit: true });
+        }
+      }
     } else {
       const notes = r.notes || 'unspecified';
       parent.approved = false;
@@ -1393,7 +1437,8 @@ export class Orchestrator {
       this.#emit('supervisor.rework', { taskId: parent.id, rootId: root.id, notes, criteria: affected.length, audit: true });
       if ((root.reworkRounds || 0) + 1 > this.limits.maxReworkRounds) { this.#emit('supervisor.rework-limit', { taskId: parent.id, audit: true }); return; }
       root.reworkRounds = (root.reworkRounds || 0) + 1;
-      this.#queueRound(root, parent, affected.map((c) => c.id), notes);
+      const retryIds = root.mission ? root.criteria.filter(c => c.state === 'open' || c.state === 'rework').map(c => c.id) : affected.map(c => c.id);
+      this.#queueRound(root, parent, retryIds, notes);
     }
   }
 

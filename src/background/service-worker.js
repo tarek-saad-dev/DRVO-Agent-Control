@@ -566,6 +566,12 @@ const orchHandlers = {
   },
   async orchResolve({ taskId, decision }) { return (await getOrch()).resolveReview(taskId, decision); },
   async orchCancel({ taskId }) { return (await getOrch()).cancel(taskId); },
+  async operatorPacket({ unitId, raw }) {
+    const o = await getOrch();
+    const status = o.operatorPacket(unitId, raw);
+    await o.flush();
+    return status;
+  },
   async operatorResult({ unitId, result }) { return (await getOrch()).operatorResult(unitId, result || {}); },
   /** The operator sent the prepared text themselves (outside DRVO); recorded as such. */
   async operatorSentManually({ unitId, agentId }) {

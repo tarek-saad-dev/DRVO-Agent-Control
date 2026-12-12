@@ -397,6 +397,28 @@ async function loadInstruction(unitId) {
   renderAll();
 }
 
+function importSupervisionPacket(unitId) {
+  const u = state.orch?.tasks?.[unitId];
+  const root = u && state.orch.tasks[u.rootId];
+  if (!u || u.status !== 'awaiting-response' || !root?.mission || !['work','review'].includes(u.kind)) return setStatus('No supervision response is awaiting import.', 'warn');
+  const dlg = $('dlg');
+  const save = $('dlg-ok');
+  const field = el('textarea', { rows: 12, maxlength: 12000, 'data-testid': 'supervision-packet' });
+  $('dlg-body').replaceChildren(
+    el('h3', null, u.kind === 'review' ? 'Import supervisor decision' : 'Import worker result'),
+    el('p', { class: 'small muted' }, 'Paste the exact JSON returned by the assigned conversation for ' + root.title + '. No automatic send.'),
+    el('label', null, 'Response JSON', field));
+  save.disabled = false;
+  save.textContent = 'Import';
+  dlg.onclose = async () => {
+    if (dlg.returnValue !== 'ok') return;
+    try { await call('operatorPacket', { unitId, raw: field.value }); setStatus('Response packet recorded.', 'ok'); }
+    catch (err) { showErr(err); }
+  };
+  dlg.returnValue = '';
+  dlg.showModal();
+}
+
 function renderTaskStep() {
   const a = selected();
   const box = $('task-step');
@@ -416,6 +438,9 @@ function renderTaskStep() {
     box.append(el('div', null, el('strong', null, 'Prepared: '), `${u.kind} · ${rootTitle(u)}`),
       el('div', { class: 'row' }, el('button', { class: 'primary', 'data-testid': 'load-step', onclick: () => loadInstruction(u.id) }, 'Load instruction')));
   } else if (u) {
+    if (state.orch?.tasks?.[u.rootId]?.mission && ['work','review'].includes(u.kind)) {
+      box.append(el('div', { class: 'row' }, el('button', { class: 'primary', 'data-testid': 'import-supervision-packet', onclick: () => importSupervisionPacket(u.id) }, u.kind === 'review' ? 'Import supervisor decision' : 'Import worker result')));
+    }
     box.append(el('div', null, el('strong', null, 'Waiting for you: '), `record the ${u.kind === 'review' ? 'review verdict' : 'result'} of “${rootTitle(u)}” in the workspace.`));
   }
   box.hidden = !box.childNodes.length;
