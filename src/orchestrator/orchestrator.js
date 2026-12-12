@@ -739,7 +739,12 @@ export class Orchestrator {
       this.#needsReview(this.state.agents[agentId], u, 'live send outcome unknown');
     } else {
       // nothing was sent (refused / stopped / failed before the click): the step stays prepared
-      if (u.status === 'sending') this.#set(u, 'awaiting-operator', { notSent: outcome, code });
+      if (u.status === 'sending') {
+        if (root?.mission && (root.cancelled || root.missionPaused)) {
+          u.prepared=null;
+          this.#set(u, root.cancelled ? 'cancelled' : 'queued', {notSent:outcome,code,audit:true});
+        } else this.#set(u, 'awaiting-operator', { notSent: outcome, code });
+      }
       this.#emit('task.send-not-completed', { taskId: unitId, agentId, outcome, code });
     }
     this.#checkpoint();
@@ -1193,7 +1198,8 @@ export class Orchestrator {
   #runnable(t, now = this.now()) {
     const a = this.state.agents[t.agentId];
     const p = t.projectId ? this.state.projects[t.projectId] : null;
-    if (this.state.tasks[t.rootId]?.missionPaused) return false;
+    const root=this.state.tasks[t.rootId];
+    if (root?.mission && (root.missionPaused || root.cancelled)) return false;
     if (!(t.status === 'queued' && !t.waitingOn.length && (!t.requiresApproval || t.approvedToRun) && t.notBefore <= now
       && a && a.session === 'active' && a.availability.ok && !(p && p.paused))) return false;
     const busy = this.#resourceBusy(t);
