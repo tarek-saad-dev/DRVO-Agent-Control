@@ -82,8 +82,19 @@ try {
   assert.equal(snapshot.agents['fixture-one'].defaultSupervisorId, 'fixture-two');
   assert.equal((await page.evaluate(() => chrome.storage.local.get('settings'))).settings.liveEnabled, false);
   console.log('PASS packaged supervisor role assignment, default linking, task inheritance, reload and live sends remain disabled');
+  // Owner configuration lives on the supervisor card and supplies new mission drafts only.
+  await supervisorCard.locator('[data-testid=supervisor-mission-defaults]').click();
+  for(const [key,value] of Object.entries({objective:'Default objective',scope:'Default scope',outOfScope:'Other projects',instructions:'CORE first',authority:'Review only'})) {
+    await page.locator('[data-testid=supervisor-default-'+key+']').fill(value);
+  }
+  await page.click('[data-testid=dlg-ok]');
+  await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-two"] [data-testid=supervisor-mission-defaults]')?.textContent.includes('v1'));
+  await page.reload();
+  await supervisorCard.locator('[data-testid=supervisor-mission-defaults]').waitFor();
   // Primary Agents mission control, synthetic profile, no live sends.
   await card.locator('[data-testid=new-mission]').click();
+  assert.equal(await page.locator('[data-testid=mission-field-objective]').inputValue(),'Default objective');
+  assert.equal(await page.locator('[data-testid=mission-field-instructions]').inputValue(),'CORE first');
   for (const [key,value] of Object.entries({title:'Supervisor UI mission',objective:'Verify booking totals',scope:'Booking totals only',outOfScope:'Infrastructure',instructions:'Keep scope fixed',authority:'Review and request corrections',criteria:'Total is correct\nCapacity is correct'})) {
     await page.locator('[data-testid=mission-field-'+key+']').fill(value);
   }
@@ -96,6 +107,15 @@ try {
   snapshot=(await request('orchStatus')).data;
   const missionRoot=Object.values(snapshot.tasks).find(t=>t.title==='Supervisor UI mission'&&t.id===t.rootId);
   assert.ok(missionRoot);assert.equal(missionRoot.supervisorId,'fixture-two');assert.equal(missionRoot.mission.scope,'Booking totals only');
+  await supervisorCard.locator('[data-testid=supervisor-mission-defaults]').click();
+  assert.equal(await page.locator('[data-testid=supervisor-default-scope]').inputValue(),'Default scope');
+  await page.locator('[data-testid=supervisor-default-scope]').fill('New future scope');
+  await page.click('[data-testid=dlg-ok]');
+  await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-two"] [data-testid=supervisor-mission-defaults]')?.textContent.includes('v2'));
+  snapshot=(await request('orchStatus')).data;
+  assert.equal(snapshot.tasks[missionRoot.id].mission.scope,'Booking totals only');
+  assert.equal(snapshot.agents['fixture-two'].missionDefaults.scope,'New future scope');
+  console.log('PASS supervisor defaults persisted, prefilled and isolated from existing missions');
   // Presentation fixture: exercise bounded review queue rendering without sending to any chat.
   const queueCard=supervisorCard.locator('[data-testid=supervisor-review-queue]');
   await queueCard.waitFor();
