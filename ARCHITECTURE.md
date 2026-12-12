@@ -2,6 +2,8 @@
 
 ## Existing ChatGPT project supervision
 
+Owner-authored per-supervisor mission defaults are versioned in the existing agent checkpoint, scoped to its project and role, and used only to prefill new mission forms. Owner review is required to create each mission; existing missions are immutable. Import & load next uses the same mission's authoritative next prepared step, with explicit user action, no automatic sends and preservation of an existing controller draft. Source chat navigation never reads response content.
+
 Workers and supervisors remain distinct registered ChatGPT conversations in the owner's browser. Agents can register a role with an existing DRVO project, link an unassigned worker from a supervisor card, open linked chats and open the conversation for the next mission step. The existing exact-conversation recovery path is reused. Visible project-style URL IDs (`g-p-` plus 32 hex digits) are compared without reading any assistant response. Matching paths are URL evidence only; ordinary or unrecognized URLs are explicitly unconfirmed. Known different project paths refuse new default links, mission assignment/reassignment and task-associated sends. Existing assignments are not silently changed; unknown membership must be checked by the owner. No automatic chat creation, reading, sending, API calls, extra services or DB migration. The experimental API branch is not part of this architecture.
 
 
