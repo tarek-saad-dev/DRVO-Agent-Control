@@ -527,6 +527,12 @@ const orchHandlers = {
     await audit('agent.assigned', `${reg.name} → ${(await getOrch()).state.projects[projectId].name} as ${role}`, { agentId, projectId });
     return a;
   },
+  async setSupervisorMissionDefaults({agentId,mission,expectedVersion}) {
+    const o=await getOrch();
+    const result=o.setSupervisorMissionDefaults(agentId,mission,expectedVersion);
+    await o.flush();
+    return result;
+  },
   async setAgentSupervisor({ agentId, supervisorId = null }) {
     const o = await getOrch();
     await assertRegisteredChatPair(agentId,supervisorId);
