@@ -1808,7 +1808,8 @@ export class Orchestrator {
       const closed = r.cancelled || this.#rootAccepted(r.id);
       if (!closed) continue;
       const steps = units.filter((u) => u.rootId === r.id && u.id !== r.id);
-      if (!steps.length || steps.some((u) => !TERMINAL.has(u.status))) continue;
+      // An unresolved outcome is not safe to compact away: it may still hold a resource.
+      if (!steps.length || steps.some((u) => !TERMINAL.has(u.status) || u.status === 'needs-review')) continue;
       r.compacted = (r.compacted || 0) + steps.length;
       for (const u of steps) { delete this.state.tasks[u.id]; removed += 1; }
     }
