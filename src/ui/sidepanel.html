@@ -113,6 +113,14 @@
               <form id="task-form" class="grid2" data-testid="task-form">
                 <label class="span2">Title <input id="tf-title" maxlength="120" required data-testid="tf-title" /></label>
                 <label class="span2">Original requirements <textarea id="tf-req" rows="3" maxlength="8000" data-testid="tf-req"></textarea></label>
+                <details class="span2"><summary>Supervisor mission (optional)</summary>
+                  <p class="small muted">Fixed owner scope for this task. Requires a separate supervisor. Maximum 1,400 characters across these fields.</p>
+                  <label>Objective <textarea id="tf-objective" rows="2" maxlength="500" data-testid="tf-objective"></textarea></label>
+                  <label>In scope <textarea id="tf-scope" rows="2" maxlength="500" data-testid="tf-scope"></textarea></label>
+                  <label>Out of scope <textarea id="tf-out-scope" rows="2" maxlength="500" data-testid="tf-out-scope"></textarea></label>
+                  <label>Owner instructions <textarea id="tf-instructions" rows="2" maxlength="500" data-testid="tf-instructions"></textarea></label>
+                  <label>Supervisor authority <textarea id="tf-authority" rows="2" maxlength="500" data-testid="tf-authority"></textarea></label>
+                </details>
                 <label>Executor <select id="tf-exec" required data-testid="tf-exec"></select></label>
                 <label>Supervisor <select id="tf-sup" data-testid="tf-sup"></select></label>
                 <label class="span2">Acceptance criteria (one per line) <textarea id="tf-crit" rows="3" data-testid="tf-crit"></textarea></label>

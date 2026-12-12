@@ -190,6 +190,11 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
       el('div', { class: 'small muted' }, `Executor: ${agentName(root.agentId)}${root.supervisorId ? ` · Supervisor: ${agentName(root.supervisorId)}` : ' · no supervisor (you verify)'}${root.dependsOn?.length ? ` · depends on: ${root.dependsOn.map((d) => s.tasks[d]?.title || d).join(', ')}` : ''}${root.writes?.length ? ` · changes: ${root.writes.join(', ')}` : ''}${root.needsContracts?.length ? ` · needs: ${root.needsContracts.join(', ')}` : ''}`),
       el('div', { class: 'next', 'data-testid': 'next-action' }, el('span', { class: 'muted' }, 'Next: '), next.text, ...actionButtons(s, root, next)));
     if (!expanded) return card;
+    if (root.mission) card.append(el('details', { class: 'small', 'data-testid': 'mission-contract' },
+      el('summary', null, 'Owner mission v' + root.mission.version),
+      ...Object.entries(root.mission).filter(([key]) => key !== 'version').map(([key, value]) => el('div', { class: 'pre' }, key + ': ' + value)),
+      ...(root.missionHistory || []).map((r) => el('details', null, el('summary', null, 'Previous v' + r.mission.version + ' — ' + r.reason), el('div', { class: 'pre' }, JSON.stringify(r.mission, null, 2)))),
+      !isGroup && !root.parentTaskId ? el('button', { class: 'ghost', 'data-testid': 'revise-mission', onclick: () => reviseMissionDialog(root) }, 'Revise before work starts…') : null));
     if (root.requirements) card.append(el('details', { class: 'small' }, el('summary', null, 'Original requirements'), el('div', { class: 'pre' }, root.requirements)));
     if (!isGroup) {
       card.append(el('ul', { class: 'list small crit', 'data-testid': 'criteria' }, ...root.criteria.map((c) => {
@@ -255,6 +260,15 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
 
   const parseTests = (txt) => lines(txt).map((l) => { const m = l.match(/^(.+?):\s*(PASS|FAIL)/i); return m ? { name: m[1].trim(), result: m[2].toUpperCase() } : null; }).filter(Boolean);
 
+  function reviseMissionDialog(root) {
+    const fields = [['objective', 'Objective'], ['scope', 'In scope'], ['outOfScope', 'Out of scope'], ['instructions', 'Owner instructions'], ['authority', 'Supervisor authority']];
+    dialog('Revise mission v' + root.mission.version, [
+      { type: 'note', label: 'Only before any instruction is prepared or sent. After work starts, create a new task for scope changes. Prior versions are retained.' },
+      ...fields.map(([name, label]) => ({ name, label, type: 'textarea', value: root.mission[name] })),
+      { name: 'reason', label: 'Reason for change (required)' },
+    ], (v) => act(call('reviseMission', { taskId: root.id, mission: Object.fromEntries(fields.map(([name]) => [name, v[name]])), expectedVersion: root.mission.version, reason: v.reason }), 'Mission revised.'));
+  }
+
   function editDialog(s, root) {
     const team = Object.values(s.agents).filter((a) => a.projectId === root.projectId && a.session !== 'retired');
     dialog(`Edit — ${root.title}`, [
@@ -276,6 +290,12 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
   function recordResult(u) {
     const s = snap();
     const root = s.tasks[u.rootId];
+    if (root.mission && ['work','review'].includes(u.kind)) {
+      return dialog(`Import ${u.kind === 'review' ? 'supervisor decision' : 'worker result'} — ${root.title}`, [
+        { type: 'note', label: 'Copy the JSON returned by the assigned conversation. The packet must match this task, round, agent and mission version. Nothing is sent automatically.' },
+        { name: 'packet', label: 'Response JSON', type: 'textarea', rows: 12 },
+      ], (v) => act(call('operatorPacket', { unitId: u.id, raw: v.packet }), 'Response packet recorded.'));
+    }
     if (u.kind === 'review') {
       const crit = root.criteria.filter((c) => (u.reviewCriteria || []).includes(c.id));
       return dialog(`Review verdict from ${agentName(u.agentId)} — ${root.title}`, [
@@ -542,6 +562,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     e.preventDefault();
     const spec = {
       projectId: selProject, title: $('tf-title').value, requirements: $('tf-req').value, executorId: $('tf-exec').value, supervisorId: $('tf-sup').value === '@default' ? undefined : ($('tf-sup').value || null),
+      mission: { objective: $('tf-objective').value, scope: $('tf-scope').value, outOfScope: $('tf-out-scope').value, instructions: $('tf-instructions').value, authority: $('tf-authority').value },
       criteria: lines($('tf-crit').value), subtasks: parseSubtasks($('tf-sub').value), plan: $('tf-plan').checked,
       dependsOn: [...$('tf-deps').selectedOptions].map((o) => o.value), writes: csv($('tf-writes').value), needsContracts: csv($('tf-needs').value), requiresApproval: $('tf-approval').checked,
     };

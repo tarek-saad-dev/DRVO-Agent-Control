@@ -21,8 +21,9 @@
 //   PROGRESS  counts VERIFIED acceptance criteria only (supervisor review or operator verification
 //             with evidence). Messages, turns, time and executor claims never count.
 
+import { parseSupervisionPacket } from './supervision-packet.js';
 import { ADAPTERS, supports } from '../adapters/capabilities.js';
-import { parseMockResponse, buildInstruction, buildHandover, emptyRefs, textHash } from './work-model.js';
+import { parseMockResponse, buildInstruction, buildHandover, emptyRefs, textHash, normalizeMission } from './work-model.js';
 
 export const LIVE_ORCHESTRATION_ENABLED = false;
 export const SCHEMA = 2;
@@ -112,6 +113,7 @@ export class Orchestrator {
   }
 
   #validateAgentSupervisor(worker, supervisorId) {
+    if (worker.role !== 'executor' || worker.session === 'retired') throw new Error('invalid-worker');
     const supervisor = this.#agent(supervisorId);
     if (worker.id === supervisor.id) throw new Error('supervisor-must-differ');
     if (!worker.projectId || supervisor.projectId !== worker.projectId) throw new Error('cross-project-assignment');
@@ -175,7 +177,7 @@ export class Orchestrator {
   // ======================= tasks =======================
   /** Low-level: queue one unit (root work task when rootId is omitted). Idempotent on id. */
   enqueue(agentId, { id, command, title = null, checklist = [], parentId = null, round = 0, kind = 'work', rootId = null,
-    dependsOn = [], supervisorId = undefined, requiresApproval = false, projectId = null, requirements = null,
+    dependsOn = [], supervisorId = undefined, requiresApproval = false, projectId = null, requirements = null, mission = null,
     writes = [], needsContracts = [], parentTaskId = null, reviewCriteria = null, commBody = null, commId = null, first = false } = {}) {
     const agent = this.state.agents[agentId];
     if (!agent) throw new Error(`unknown agent ${agentId}`);
@@ -206,7 +208,7 @@ export class Orchestrator {
     if (reviewCriteria) t.reviewCriteria = reviewCriteria;
     if (commBody) { t.commBody = commBody; t.commId = commId; }
     if (isRoot && kind === 'work') {
-      Object.assign(t, rootFields({ requirements, writes, needsContracts, parentTaskId }));
+      Object.assign(t, rootFields({ requirements, mission, writes, needsContracts, parentTaskId }));
       t.criteria = checklist.map((text, i) => ({ id: `${id}:c${i + 1}`, text, state: 'open', evidence: [], updatedAt: this.now() }));
     }
     this.state.tasks[id] = t;
@@ -223,7 +225,7 @@ export class Orchestrator {
    *   subtasks   [{ key, title, criteria[], after[] (sibling keys), writes[], needsContracts[] }]
    *   plan       true → a planning unit produces the subtasks (planner = supervisor, else executor)
    */
-  createTask({ id, projectId, title, requirements = '', executorId, supervisorId = undefined, criteria = [], subtasks = [], plan = false,
+  createTask({ id, projectId, title, requirements = '', mission = null, executorId, supervisorId = undefined, criteria = [], subtasks = [], plan = false,
     dependsOn = [], writes = [], needsContracts = [], requiresApproval = false }) {
     if (!id) throw new Error('task id required');
     if (this.state.tasks[id]) return { accepted: false, reason: 'duplicate-id' };
@@ -239,11 +241,21 @@ export class Orchestrator {
       if (sv.projectId !== p.id) throw new Error('cross-project-assignment');
       if (supervisorId === executorId) throw new Error('supervisor-must-differ');
     }
+    mission = normalizeMission(mission);
+    if (mission) {
+      if (!supervisorId) throw new Error('mission-supervisor-required');
+      this.#validateAgentSupervisor(ex, supervisorId);
+      const ensureDistinct = (values) => {
+        if (new Set(values).size !== values.length) throw new Error('mission-duplicate-criteria');
+      };
+      ensureDistinct(criteria);
+      for (const sub of subtasks) ensureDistinct(sub.criteria || []);
+    }
     for (const d of dependsOn) if (!this.state.tasks[d]) throw new Error(`unknown dependency ${d}`);
     for (const d of dependsOn) if (this.state.tasks[d].projectId !== p.id) throw new Error('cross-project-dependency');
     if (!subtasks.length && !plan) {
       if (!criteria.length) throw new Error('acceptance-criteria-required');
-      return this.enqueue(executorId, { id, title, command: title, requirements, checklist: criteria, supervisorId, dependsOn, writes, needsContracts, requiresApproval, projectId: p.id });
+      return this.enqueue(executorId, { id, title, command: title, requirements, mission, checklist: criteria, supervisorId, dependsOn, writes, needsContracts, requiresApproval, projectId: p.id });
     }
     // group (major task with subtasks)
     const g = {
@@ -251,7 +263,7 @@ export class Orchestrator {
       supervisorId, dependsOn: [...dependsOn], requiresApproval: false, approvedToRun: true, checklist: [],
       status: 'queued', blockedReason: null, waitingOn: [], attempts: 0, seq: ++this.state.seq, history: [], response: null,
       approved: null, notBefore: 0, prepared: null, createdAt: this.now(), children: [], childRequiresApproval: !!requiresApproval,
-      ...rootFields({ requirements, writes, needsContracts }), criteria: [],
+      ...rootFields({ requirements, mission, writes, needsContracts }), criteria: [],
     };
     this.state.tasks[id] = g;
     this.state.order.push(id);
@@ -273,7 +285,7 @@ export class Orchestrator {
       if (this.state.tasks[sid]) continue;
       const deps = [...g.dependsOn, ...(s.after || []).map((k) => keyToId[k]).filter(Boolean)]; // sibling keys only
       this.enqueue(g.agentId, {
-        id: sid, title: s.title, command: s.title, requirements: g.requirements, checklist: s.criteria?.length ? s.criteria : [s.title],
+        id: sid, title: s.title, command: s.title, requirements: g.requirements, mission: g.mission, checklist: s.criteria?.length ? s.criteria : [s.title],
         supervisorId: g.supervisorId, dependsOn: deps, writes: [...(g.writes || []), ...(s.writes || [])],
         needsContracts: [...(g.needsContracts || []), ...(s.needsContracts || [])], requiresApproval: g.childRequiresApproval,
         projectId: g.projectId, parentTaskId: g.id,
@@ -283,9 +295,44 @@ export class Orchestrator {
     this.#emit('task.subtasks', { taskId: g.id, count: g.children.length });
   }
 
+  /** Explicit owner revision, before any instruction has been prepared or dispatched. */
+  reviseMission(rootId, input, expectedVersion, reason) {
+    const root = this.#rootTask(rootId);
+    if (!root.mission) throw new Error('mission-not-found');
+    if (root.kind !== 'work' || root.parentTaskId) throw new Error('mission-revision-standalone-only');
+    if (root.mission.version !== expectedVersion) throw new Error('mission-version-conflict');
+    const why = typeof reason === 'string' ? reason.trim() : '';
+    if (!why || why.length > 300) throw new Error('mission-revision-reason-required');
+    const units = Object.values(this.state.tasks).filter((u) => u.rootId === rootId);
+    if (root.cancelled || units.some((u) => !['queued', 'blocked', 'awaiting-approval'].includes(u.status) || u.prepared || u.attempts || u.history.some((h) => ['awaiting-operator', 'sending', 'dispatching', 'awaiting-response', 'needs-review', 'completed', 'failed'].includes(h.status))) ||
+        root.criteria.some((c) => c.state !== 'open' || c.evidence.length) || root.commands.length) {
+      throw new Error('mission-revision-after-work-started');
+    }
+    this.#validateAgentSupervisor(this.#agent(root.agentId), root.supervisorId);
+    const next = normalizeMission(input);
+    if (!next) throw new Error('mission-objective-and-scope-required');
+    if (Object.keys(next).filter((k) => k !== 'version').every((k) => next[k] === root.mission[k])) return { ...root.mission };
+    const history = root.missionHistory || [];
+    if (history.length >= 10) throw new Error('mission-revision-limit');
+    history.push({ mission: { ...root.mission }, supersededAt: this.now(), reason: why });
+    root.missionHistory = history;
+    root.mission = { ...next, version: expectedVersion + 1 };
+    this.#emit('mission.revised', { taskId: rootId, projectId: root.projectId, version: root.mission.version, audit: true });
+    this.#checkpoint();
+    this.#pump();
+    return { ...root.mission };
+  }
+
   /** Edit a root task. Criteria edits never touch evidence of kept criteria. */
   updateTask(rootId, patch = {}) {
     const r = this.#rootTask(rootId);
+    if (Object.prototype.hasOwnProperty.call(patch, 'mission')) throw new Error('mission-contract-immutable');
+    if (r.mission && (patch.executorId || patch.supervisorId !== undefined)) {
+      const worker = this.#agent(patch.executorId || r.agentId);
+      const supervisorId = patch.supervisorId === undefined ? r.supervisorId : patch.supervisorId;
+      if (!supervisorId) throw new Error('mission-supervisor-required');
+      this.#validateAgentSupervisor(worker, supervisorId);
+    }
     if (patch.title) r.title = String(patch.title).slice(0, 120);
     if (patch.requirements !== undefined) r.requirements = String(patch.requirements).slice(0, 8000);
     if (patch.requiresApproval !== undefined && r.kind === 'work') r.requiresApproval = !!patch.requiresApproval;
@@ -676,6 +723,17 @@ export class Orchestrator {
    * comm:   { answer }
    * context:{ }  (acknowledged)
    */
+  /** Import an operator-pasted packet only for the exact awaiting unit. */
+  operatorPacket(unitId, raw) {
+    const u = this.state.tasks[unitId];
+    if (!u) throw new Error('unknown-task');
+    if (u.status !== 'awaiting-response') throw new Error('not-awaiting-result');
+    const root = this.state.tasks[u.rootId];
+    if (this.#autonomous(this.#agent(u.agentId))) throw new Error('packet-operator-only');
+    const packet = parseSupervisionPacket(raw, u, root);
+    return this.operatorResult(unitId, packet.result);
+  }
+
   operatorResult(unitId, result = {}) {
     const u = this.state.tasks[unitId];
     if (!u) throw new Error('unknown-task');
@@ -691,6 +749,7 @@ export class Orchestrator {
       answer: result.answer || null, verdict: result.verdict || null, notes: result.notes || null,
       reworkCriteria: result.reworkCriteria ? result.reworkCriteria.map(toText) : null, summary: result.summary || null,
       evidence: result.evidence || null,
+      remaining: result.remaining || '', proposedNext: result.proposedNext || '',
     };
     this.#applyResult(agent, u, parsed, 'operator-recorded');
     this.#emit('task.operator-result', { taskId: unitId, agentId: u.agentId, kind: u.kind, audit: true });
@@ -751,6 +810,7 @@ export class Orchestrator {
       return {
         rootId: r.id, title: group ? `${group.title} › ${r.title}` : r.title, role: r.agentId === agentId ? 'executor' : 'supervisor',
         status: this.rootStatus(r.id), requirements: r.requirements || (group?.requirements ?? ''),
+        ...(r.mission ? { mission: { ...r.mission } } : {}),
         checklist: group ? group.children.map((c) => ({ title: this.state.tasks[c].title, status: this.rootStatus(c) })) : [],
         criteria: r.criteria.map((c) => ({ id: c.id, text: c.text, state: c.state, evidence: c.evidence.filter((e) => !e.superseded).slice(-1)[0] || null })),
         verifiedWork: r.criteria.filter((c) => c.state === 'verified').map((c) => c.text),
@@ -1026,6 +1086,10 @@ export class Orchestrator {
     const agent = this.state.agents[task.agentId];
     const problems = [];
     if (!agent || agent.session === 'retired') problems.push('agent unavailable (retired) — reassign');
+    if (root?.mission && ['work', 'plan', 'review'].includes(task.kind)) {
+      try { this.#validateAgentSupervisor(this.#agent(root.agentId), root.supervisorId); }
+      catch { problems.push('mission supervisor invalid — reassign'); }
+    }
     if (task.kind === 'work' && root?.blockers?.some((b) => !b.resolvedAt)) problems.push(`blocker: ${root.blockers.find((b) => !b.resolvedAt).text}`);
     problems.push(...task.dependsOn.map((d) => this.#depProblem(d)).filter(Boolean));
     if (problems.length) {
@@ -1145,6 +1209,7 @@ export class Orchestrator {
       contracts: Object.values(p?.contracts || {}).filter((c) => c.state === 'agreed' && (!root?.needsContracts?.length || root.needsContracts.includes(c.name))),
       decisions: (p?.decisions || []).slice(-8), requester: u.commId ? this.#name(this.state.comms.find((m) => m.id === u.commId)?.from) : null,
       planOwner: u.kind === 'plan',
+      workerReport: u.kind === 'review' ? parent?.workerReport || null : null,
     };
     return buildInstruction(u, ctx);
   }
@@ -1239,12 +1304,22 @@ export class Orchestrator {
     if (task.kind === 'work') {
       for (const item of task.checklist) if (r.claimed.includes(item.text)) item.done = true;
       const allDone = task.checklist.every((i) => i.done);
+      if (root.mission) {
+        task.workerReport = {
+          unitId: task.id, round: task.round, agentId: agent.id, missionVersion: root.mission.version,
+          source, summary: String(r.summary || task.response?.text || r.evidence || 'No summary supplied').slice(0,600),
+          remaining: String(r.remaining || '').slice(0,300), proposedNext: String(r.proposedNext || '').slice(0,300),
+        };
+      }
       for (const c of root.criteria) {
         const item = task.checklist.find((i) => i.text === c.text);
         if (item?.done && c.state !== 'verified') this.#setCriterion(c, 'claimed', { kind: 'executor-claim', by: agent.id, source, note: r.summary || r.evidence || 'claimed complete', ref: task.id });
       }
       this.#set(task, allDone ? 'completed' : 'failed', allDone ? {} : { code: 'checklist-incomplete' });
-      if (allDone) {
+      if (root.mission && task.supervisorId) {
+        // A supervised mission is reviewed even when no criteria were claimed. No blind continuation.
+        if (!root.cancelled) this.#requestReview(task, root.criteria.filter((c) => c.state === 'claimed').map((c) => c.id));
+      } else if (allDone) {
         // review everything claimed so far (covers earlier partial rounds too)
         const claimed = root.criteria.filter((c) => c.state === 'claimed').map((c) => c.id);
         if (task.supervisorId && claimed.length) this.#requestReview(task, claimed);
@@ -1325,6 +1400,12 @@ export class Orchestrator {
     if (!parent || !root) return;
     const reviewed = root.criteria.filter((c) => (reviewTask.reviewCriteria || []).includes(c.id));
     const evidenceNote = r.evidence || r.notes || (source === 'simulated' ? (reviewTask.response?.text || '').split('\n')[0] : '') || r.verdict;
+    if (root.mission) {
+      reviewTask.supervisorDecision = { unitId: reviewTask.id, workerUnitId: parent.id, round: reviewTask.round,
+        agentId: reviewTask.agentId, missionVersion: root.mission.version, verdict: r.verdict,
+        source, notes: String(r.notes || '').slice(0,600), evidence: String(evidenceNote || '').slice(0,500) };
+      if (root.cancelled) return;
+    }
     if (r.verdict === 'approved') {
       parent.approved = true;
       for (const c of reviewed) this.#setCriterion(c, 'verified', { kind: 'supervisor-review', by: reviewTask.agentId, source, note: evidenceNote, ref: reviewTask.id });
@@ -1334,6 +1415,15 @@ export class Orchestrator {
       if (this.#rootAccepted(root.id) && p) for (const c of Object.values(p.contracts)) if (c.taskId === root.id && c.state === 'proposed') this.agreeContract(p.id, c.name, reviewTask.agentId);
       this.#emit('supervisor.approved', { taskId: parent.id, rootId: root.id, audit: true });
       this.#afterAcceptanceChange(root);
+      if (root.mission && !root.cancelled) {
+        const remaining = root.criteria.filter(c => c.state === 'open' || c.state === 'rework').map(c => c.id);
+        if (remaining.length && (root.continuations || 0) < this.limits.maxContinuations) {
+          root.continuations = (root.continuations || 0) + 1;
+          this.#queueRound(root, parent, remaining, r.notes || 'Continue within the owner mission; verify remaining criteria', 'cont');
+        } else if (remaining.length) {
+          this.#emit('task.continuation-limit', { taskId: parent.id, rootId: root.id, audit: true });
+        }
+      }
     } else {
       const notes = r.notes || 'unspecified';
       parent.approved = false;
@@ -1347,7 +1437,8 @@ export class Orchestrator {
       this.#emit('supervisor.rework', { taskId: parent.id, rootId: root.id, notes, criteria: affected.length, audit: true });
       if ((root.reworkRounds || 0) + 1 > this.limits.maxReworkRounds) { this.#emit('supervisor.rework-limit', { taskId: parent.id, audit: true }); return; }
       root.reworkRounds = (root.reworkRounds || 0) + 1;
-      this.#queueRound(root, parent, affected.map((c) => c.id), notes);
+      const retryIds = root.mission ? root.criteria.filter(c => c.state === 'open' || c.state === 'rework').map(c => c.id) : affected.map(c => c.id);
+      this.#queueRound(root, parent, retryIds, notes);
     }
   }
 
@@ -1490,8 +1581,9 @@ function newProject(id, name, mock, at) {
   return { id, name, mock, paused: false, createdAt: at, decisions: [], contracts: {} };
 }
 
-function rootFields({ requirements = null, writes = [], needsContracts = [], parentTaskId = null }) {
-  return { requirements: requirements ? String(requirements).slice(0, 8000) : '', writes: [...writes], needsContracts: [...needsContracts], parentTaskId, blockers: [], refs: emptyRefs(), tests: [], commands: [] };
+function rootFields({ requirements = null, mission = null, writes = [], needsContracts = [], parentTaskId = null }) {
+  const contract = normalizeMission(mission);
+  return { ...(contract ? { mission: contract } : {}), requirements: requirements ? String(requirements).slice(0, 8000) : '', writes: [...writes], needsContracts: [...needsContracts], parentTaskId, blockers: [], refs: emptyRefs(), tests: [], commands: [] };
 }
 
 function mergeRefs(into, refs) {

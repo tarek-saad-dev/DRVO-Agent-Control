@@ -535,7 +535,7 @@ const orchHandlers = {
     const id = newId('t');
     const r = o.createTask({
       id, projectId: spec.projectId, title: String(spec.title || '').trim().slice(0, 120) || 'Untitled task',
-      requirements: String(spec.requirements || '').slice(0, 8000), executorId: spec.executorId, supervisorId: spec.supervisorId === undefined ? undefined : (spec.supervisorId || null),
+      requirements: String(spec.requirements || '').slice(0, 8000), mission: spec.mission ?? null, executorId: spec.executorId, supervisorId: spec.supervisorId === undefined ? undefined : (spec.supervisorId || null),
       criteria: (spec.criteria || []).map(String).map((s) => s.trim()).filter(Boolean).slice(0, 30),
       subtasks: (spec.subtasks || []).slice(0, 20), plan: !!spec.plan, dependsOn: spec.dependsOn || [],
       writes: (spec.writes || []).map(String).filter(Boolean), needsContracts: (spec.needsContracts || []).map(String).filter(Boolean),
@@ -544,6 +544,12 @@ const orchHandlers = {
     if (!r.accepted) throw new Error(r.reason);
     await audit('task.created', `Task “${o.state.tasks[id].title}” created`, { taskId: id, projectId: spec.projectId });
     return { id };
+  },
+  async reviseMission({ taskId, mission, expectedVersion, reason }) {
+    const o = await getOrch();
+    const revised = o.reviseMission(taskId, mission, expectedVersion, reason);
+    await o.flush();
+    return revised;
   },
   async updateTask({ taskId, patch }) { (await getOrch()).updateTask(taskId, patch); },
   async addBlocker({ taskId, text }) { return (await getOrch()).addBlocker(taskId, text); },
@@ -560,6 +566,12 @@ const orchHandlers = {
   },
   async orchResolve({ taskId, decision }) { return (await getOrch()).resolveReview(taskId, decision); },
   async orchCancel({ taskId }) { return (await getOrch()).cancel(taskId); },
+  async operatorPacket({ unitId, raw }) {
+    const o = await getOrch();
+    const status = o.operatorPacket(unitId, raw);
+    await o.flush();
+    return status;
+  },
   async operatorResult({ unitId, result }) { return (await getOrch()).operatorResult(unitId, result || {}); },
   /** The operator sent the prepared text themselves (outside DRVO); recorded as such. */
   async operatorSentManually({ unitId, agentId }) {
