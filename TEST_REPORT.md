@@ -1,5 +1,9 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## Supervisor evidence and import candidate
+
+v0.5.2 combined Clean build 48919486857 and main Clean build 48919638012 passed. Evidence gate Clean build 48919781499 passed before fenced-packet/import-dialog changes. Added regression coverage for whole fenced JSON and identity mismatch. Latest CI and packaged dialog-specific verification remain pending. No real ChatGPT messages sent.
+
 ## Shared supervisor review queue candidate
 
 Session recovery PR #27 Clean build 48918874560 passed at 244618e6dca4642be257d696a3fdee7d068e6c40. Multi-worker candidate adds an isolated three-worker test for FIFO, paused queue entries, restart, packet mismatch rejection and independent acceptance. Final combined CI and packaged review queue UI verification pending. No live sends.
