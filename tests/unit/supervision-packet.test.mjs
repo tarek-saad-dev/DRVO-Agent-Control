@@ -374,7 +374,7 @@ test('exact commit evidence belongs to the active round and does not approve cri
   result.refs.repos=['owner/repo'];result.refs.commits=['a'.repeat(40)];
   o.operatorPacket('t',packet(o,'t',result));
   const target=o.commitEvidenceTarget('t');
-  const receipt={status:'commit-exists',source:'github-api',repo:'owner/repo',sha:'a'.repeat(40),checkedAt:'2026-12-12T00:00:00.000Z'};
+  const receipt={status:'commit-exists',source:'github-api',repo:'owner/repo',sha:'a'.repeat(40),checkedAt:'2026-12-12T00:00:00.000Z',ci:{status:'runs-observed',total:12,runs:[{id:42,name:'Clean build',status:'completed',conclusion:'failure'}]}};
   assert.throws(()=>o.recordCommitEvidence(target,{...receipt,sha:'b'.repeat(40)}),/mission-unverified-commit/);
   assert.throws(()=>o.recordCommitEvidence({...target,unitId:'stale'},receipt),/mission-stale-evidence/);
   const preparedReview=pending(o,'review');
@@ -383,6 +383,8 @@ test('exact commit evidence belongs to the active round and does not approve cri
   assert.notEqual(preparedReview.prepared,before);
   assert.match(preparedReview.prepared,/Independent GitHub commit existence check/);
   assert.match(preparedReview.prepared,new RegExp(receipt.sha));
+  assert.match(preparedReview.prepared,/Clean build/);
+  assert.deepEqual(o.commitEvidenceTarget('t').existing.ci,receipt.ci);
   assert.equal(preparedReview.evidenceRefreshRequired,true);
   assert.equal(o.commitEvidenceTarget('t').existing.source,'github-api');
   assert.equal(o.state.tasks.t.criteria[0].state,'under-review');
