@@ -22,7 +22,7 @@
 //             with evidence). Messages, turns, time and executor claims never count.
 
 import { ADAPTERS, supports } from '../adapters/capabilities.js';
-import { parseMockResponse, buildInstruction, buildHandover, emptyRefs, textHash } from './work-model.js';
+import { parseMockResponse, buildInstruction, buildHandover, emptyRefs, textHash, normalizeMission } from './work-model.js';
 
 export const LIVE_ORCHESTRATION_ENABLED = false;
 export const SCHEMA = 2;
@@ -175,7 +175,7 @@ export class Orchestrator {
   // ======================= tasks =======================
   /** Low-level: queue one unit (root work task when rootId is omitted). Idempotent on id. */
   enqueue(agentId, { id, command, title = null, checklist = [], parentId = null, round = 0, kind = 'work', rootId = null,
-    dependsOn = [], supervisorId = undefined, requiresApproval = false, projectId = null, requirements = null,
+    dependsOn = [], supervisorId = undefined, requiresApproval = false, projectId = null, requirements = null, mission = null,
     writes = [], needsContracts = [], parentTaskId = null, reviewCriteria = null, commBody = null, commId = null, first = false } = {}) {
     const agent = this.state.agents[agentId];
     if (!agent) throw new Error(`unknown agent ${agentId}`);
@@ -206,7 +206,7 @@ export class Orchestrator {
     if (reviewCriteria) t.reviewCriteria = reviewCriteria;
     if (commBody) { t.commBody = commBody; t.commId = commId; }
     if (isRoot && kind === 'work') {
-      Object.assign(t, rootFields({ requirements, writes, needsContracts, parentTaskId }));
+      Object.assign(t, rootFields({ requirements, mission, writes, needsContracts, parentTaskId }));
       t.criteria = checklist.map((text, i) => ({ id: `${id}:c${i + 1}`, text, state: 'open', evidence: [], updatedAt: this.now() }));
     }
     this.state.tasks[id] = t;
@@ -223,7 +223,7 @@ export class Orchestrator {
    *   subtasks   [{ key, title, criteria[], after[] (sibling keys), writes[], needsContracts[] }]
    *   plan       true → a planning unit produces the subtasks (planner = supervisor, else executor)
    */
-  createTask({ id, projectId, title, requirements = '', executorId, supervisorId = undefined, criteria = [], subtasks = [], plan = false,
+  createTask({ id, projectId, title, requirements = '', mission = null, executorId, supervisorId = undefined, criteria = [], subtasks = [], plan = false,
     dependsOn = [], writes = [], needsContracts = [], requiresApproval = false }) {
     if (!id) throw new Error('task id required');
     if (this.state.tasks[id]) return { accepted: false, reason: 'duplicate-id' };
@@ -239,11 +239,16 @@ export class Orchestrator {
       if (sv.projectId !== p.id) throw new Error('cross-project-assignment');
       if (supervisorId === executorId) throw new Error('supervisor-must-differ');
     }
+    mission = normalizeMission(mission);
+    if (mission) {
+      if (!supervisorId) throw new Error('mission-supervisor-required');
+      this.#validateAgentSupervisor(ex, supervisorId);
+    }
     for (const d of dependsOn) if (!this.state.tasks[d]) throw new Error(`unknown dependency ${d}`);
     for (const d of dependsOn) if (this.state.tasks[d].projectId !== p.id) throw new Error('cross-project-dependency');
     if (!subtasks.length && !plan) {
       if (!criteria.length) throw new Error('acceptance-criteria-required');
-      return this.enqueue(executorId, { id, title, command: title, requirements, checklist: criteria, supervisorId, dependsOn, writes, needsContracts, requiresApproval, projectId: p.id });
+      return this.enqueue(executorId, { id, title, command: title, requirements, mission, checklist: criteria, supervisorId, dependsOn, writes, needsContracts, requiresApproval, projectId: p.id });
     }
     // group (major task with subtasks)
     const g = {
@@ -251,7 +256,7 @@ export class Orchestrator {
       supervisorId, dependsOn: [...dependsOn], requiresApproval: false, approvedToRun: true, checklist: [],
       status: 'queued', blockedReason: null, waitingOn: [], attempts: 0, seq: ++this.state.seq, history: [], response: null,
       approved: null, notBefore: 0, prepared: null, createdAt: this.now(), children: [], childRequiresApproval: !!requiresApproval,
-      ...rootFields({ requirements, writes, needsContracts }), criteria: [],
+      ...rootFields({ requirements, mission, writes, needsContracts }), criteria: [],
     };
     this.state.tasks[id] = g;
     this.state.order.push(id);
@@ -273,7 +278,7 @@ export class Orchestrator {
       if (this.state.tasks[sid]) continue;
       const deps = [...g.dependsOn, ...(s.after || []).map((k) => keyToId[k]).filter(Boolean)]; // sibling keys only
       this.enqueue(g.agentId, {
-        id: sid, title: s.title, command: s.title, requirements: g.requirements, checklist: s.criteria?.length ? s.criteria : [s.title],
+        id: sid, title: s.title, command: s.title, requirements: g.requirements, mission: g.mission, checklist: s.criteria?.length ? s.criteria : [s.title],
         supervisorId: g.supervisorId, dependsOn: deps, writes: [...(g.writes || []), ...(s.writes || [])],
         needsContracts: [...(g.needsContracts || []), ...(s.needsContracts || [])], requiresApproval: g.childRequiresApproval,
         projectId: g.projectId, parentTaskId: g.id,
@@ -286,6 +291,13 @@ export class Orchestrator {
   /** Edit a root task. Criteria edits never touch evidence of kept criteria. */
   updateTask(rootId, patch = {}) {
     const r = this.#rootTask(rootId);
+    if (Object.prototype.hasOwnProperty.call(patch, 'mission')) throw new Error('mission-contract-immutable');
+    if (r.mission && (patch.executorId || patch.supervisorId !== undefined)) {
+      const worker = this.#agent(patch.executorId || r.agentId);
+      const supervisorId = patch.supervisorId === undefined ? r.supervisorId : patch.supervisorId;
+      if (!supervisorId) throw new Error('mission-supervisor-required');
+      this.#validateAgentSupervisor(worker, supervisorId);
+    }
     if (patch.title) r.title = String(patch.title).slice(0, 120);
     if (patch.requirements !== undefined) r.requirements = String(patch.requirements).slice(0, 8000);
     if (patch.requiresApproval !== undefined && r.kind === 'work') r.requiresApproval = !!patch.requiresApproval;
@@ -751,6 +763,7 @@ export class Orchestrator {
       return {
         rootId: r.id, title: group ? `${group.title} › ${r.title}` : r.title, role: r.agentId === agentId ? 'executor' : 'supervisor',
         status: this.rootStatus(r.id), requirements: r.requirements || (group?.requirements ?? ''),
+        ...(r.mission ? { mission: { ...r.mission } } : {}),
         checklist: group ? group.children.map((c) => ({ title: this.state.tasks[c].title, status: this.rootStatus(c) })) : [],
         criteria: r.criteria.map((c) => ({ id: c.id, text: c.text, state: c.state, evidence: c.evidence.filter((e) => !e.superseded).slice(-1)[0] || null })),
         verifiedWork: r.criteria.filter((c) => c.state === 'verified').map((c) => c.text),
@@ -1490,8 +1503,9 @@ function newProject(id, name, mock, at) {
   return { id, name, mock, paused: false, createdAt: at, decisions: [], contracts: {} };
 }
 
-function rootFields({ requirements = null, writes = [], needsContracts = [], parentTaskId = null }) {
-  return { requirements: requirements ? String(requirements).slice(0, 8000) : '', writes: [...writes], needsContracts: [...needsContracts], parentTaskId, blockers: [], refs: emptyRefs(), tests: [], commands: [] };
+function rootFields({ requirements = null, mission = null, writes = [], needsContracts = [], parentTaskId = null }) {
+  const contract = normalizeMission(mission);
+  return { ...(contract ? { mission: contract } : {}), requirements: requirements ? String(requirements).slice(0, 8000) : '', writes: [...writes], needsContracts: [...needsContracts], parentTaskId, blockers: [], refs: emptyRefs(), tests: [], commands: [] };
 }
 
 function mergeRefs(into, refs) {
