@@ -779,6 +779,13 @@ export class Orchestrator {
     if(result?.status!=='commit-exists'||result.source!=='github-api'||result.repo!==current.repo||result.sha!==current.sha||!Number.isFinite(Date.parse(result.checkedAt))) throw new Error('mission-unverified-commit');
     const evidence={status:'commit-exists',source:'github-api',repo:current.repo,sha:current.sha,checkedAt:result.checkedAt};
     this.state.tasks[current.unitId].workerReport.commitEvidence=evidence;
+    // Only refresh unsent reviews. A sent or armed command is immutable.
+    for (const u of Object.values(this.state.tasks)) {
+      if (u.kind==='review' && u.parentId===current.unitId && u.status==='awaiting-operator') {
+        u.prepared=this.#instructionFor(u);
+        u.evidenceRefreshRequired=true;
+      }
+    }
     this.#emit('supervisor.commit-checked',{taskId:current.unitId,rootId:current.rootId,projectId:current.projectId,repo:evidence.repo,sha:evidence.sha,audit:true});
     this.#checkpoint();
     return evidence;
