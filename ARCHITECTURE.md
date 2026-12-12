@@ -1,5 +1,9 @@
 # Architecture — DRVO Agent Control 0.2.5 (Phase 02 + readiness and Auto Continue)
 
+## Primary Agents supervision controls
+
+The primary Agents view derives its mission cards from the existing orchestration snapshot: both the worker and supervisor see verified criteria, current status, latest decision and next step. Workers can create a standalone mission with their assigned supervisor; import a response, load a prepared instruction, resolve a hold, request review and cancel with explicit confirmation. The cards show up to three open work missions per agent; additional tasks remain in Advanced Workspace. The service-worker serializes mission creation/reassignment and Auto Continue start/resume commands, refusing active Auto Continue or busy agents at assignment and refusing standalone Auto Continue while a mission is active. The signed Auto Continue policy is unchanged. This is operator-mediated execution, not unattended supervision.
+
 ## Supervised Execution foundation (v0.4.9 candidate)
 
 The existing orchestrator agent record now supports an optional `defaultSupervisorId`. The worker and supervisor must be distinct, active identities with executor/supervisor roles in the same project and different conversation identities. Role/project changes are refused while linked. A retired supervisor remains visible and its default assignment cannot silently fall back to unsupervised execution. Existing task assignments are not rewritten when the default changes. The primary Agents card provides Supervisor settings (including project/role assignment for unassigned conversations), and the Workspace team card provides Set supervisor; task creation can use the worker default or explicitly override it. The optional field travels with the existing schema-2 checkpoint; no SQL migration, second engine, polling or runtime dependencies.
