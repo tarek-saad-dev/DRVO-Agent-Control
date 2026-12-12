@@ -641,3 +641,44 @@ for(const change of ['commit','test']){
     assert.equal(transport.sent.length,0);
   });
 }
+
+
+test('one supervisor coordinates three workers with prerequisites and resource locks across an unknown outcome',async()=>{
+  const store=new MemoryStore();
+  const {o,transport}=setup(store);
+  for(const id of ['w2','w3','w4']){
+    o.addAgent({id,role:'executor',projectId:'p',adapterId:'chrome-chatgpt'});
+    o.setAgentSupervisor(id,'s');
+  }
+  const create=(id,executorId,extra={})=>o.createTask({id,executorId,projectId:'p',title:id,criteria:['Check '+id],mission,...extra});
+  create('writer','w2',{writes:['db:booking']});
+  create('competing','w3',{writes:['db:booking']});
+  create('dependent','w4',{dependsOn:['writer']});
+  assert.equal(o.state.tasks.writer.status,'awaiting-operator');
+  assert.equal(o.state.tasks.competing.status,'queued');
+  assert.equal(o.state.tasks.competing.waitingOnResource,'db:booking');
+  assert.equal(o.state.tasks.dependent.status,'queued');
+  await o.beginOperatorSend('writer','w2');
+  o.operatorSent('writer',{agentId:'w2',outcome:'unknown'});
+  assert.equal(o.state.tasks.writer.status,'needs-review');
+  assert.equal(o.state.tasks.competing.status,'queued');
+  await o.flush();
+  const restored=await Orchestrator.restore({store,transport});
+  assert.equal(restored.state.tasks.competing.status,'queued');
+  assert.equal(restored.state.tasks.writer.status,'needs-review');
+  assert.equal(restored.resolveReview('writer','completed'),true);
+  assert.equal(restored.state.tasks.competing.status,'queued');
+  const submit=(id,result)=>{
+    const u=restored.state.tasks[id];
+    restored.operatorPacket(id,JSON.stringify({...packetIdentity(u,restored.state.tasks[u.rootId]),result}));
+  };
+  submit('writer',workerResult(['writer:c1']));
+  assert.equal(restored.state.tasks.dependent.status,'queued');
+  const review=Object.values(restored.state.tasks).find(t=>t.rootId==='writer'&&t.kind==='review'&&t.status==='awaiting-operator');
+  assert.ok(review);markSent(restored,review.id);
+  submit(review.id,{...reviewResult(),action:'COMPLETE'});
+  assert.equal(restored.rootStatus('writer'),'accepted');
+  assert.equal(restored.state.tasks.dependent.status,'awaiting-operator');
+  assert.equal(restored.state.tasks.competing.status,'awaiting-operator');
+  assert.equal(transport.sent.length,0);
+});
