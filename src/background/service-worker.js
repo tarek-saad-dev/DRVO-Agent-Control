@@ -608,7 +608,6 @@ const orchHandlers = {
   async orchCancel({ taskId }) { return (await getOrch()).cancel(taskId); },
   async checkMissionCommit({ taskId }) {
     const o=await getOrch(), target=o.commitEvidenceTarget(taskId);
-    if(target.existing)return target.existing;
     const key=target.unitId;
     if(commitChecks.has(key))return commitChecks.get(key);
     const check=(async()=>{
