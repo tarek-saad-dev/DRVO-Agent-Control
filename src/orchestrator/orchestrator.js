@@ -327,7 +327,15 @@ export class Orchestrator {
   updateTask(rootId, patch = {}) {
     const r = this.#rootTask(rootId);
     if (Object.prototype.hasOwnProperty.call(patch, 'mission')) throw new Error('mission-contract-immutable');
+    // The scope and completion criteria form one contract. Generic edits must not
+    // silently change the work a supervisor is being asked to review.
+    if (r.mission && ((patch.title && patch.title !== r.title) ||
+      (patch.requirements !== undefined && patch.requirements !== r.requirements) ||
+      patch.addCriteria?.length || patch.removeCriteria?.length)) throw new Error('mission-contract-immutable');
     if (r.mission && (patch.executorId || patch.supervisorId !== undefined)) {
+      const affectedRoots = new Set([r.id, ...(r.children || [])]);
+      if (Object.values(this.state.tasks).some(u=>affectedRoots.has(u.rootId) && ['sending','dispatching','awaiting-response','needs-review'].includes(u.status))) throw new Error('mission-assignment-in-flight');
+      if (r.kind === 'group') throw new Error('mission-group-reassignment-unsupported');
       const worker = this.#agent(patch.executorId || r.agentId);
       const supervisorId = patch.supervisorId === undefined ? r.supervisorId : patch.supervisorId;
       if (!supervisorId) throw new Error('mission-supervisor-required');
@@ -432,6 +440,8 @@ export class Orchestrator {
   reopenCriteria(rootId, ids, { note = 'reopened', by = 'operator', queueRework = true } = {}) {
     if (!Array.isArray(ids)) throw new Error('ids must be an array');
     const r = this.#rootTask(rootId);
+    if (r.mission && Object.values(this.state.tasks).some(u=>u.rootId===rootId && !TERMINAL.has(u.status))) throw new Error('mission-review-or-work-pending');
+    if (r.mission && r.blockers.some(b=>!b.resolvedAt)) throw new Error('mission-hold-active');
     const affected = r.criteria.filter((c) => ids.includes(c.id));
     for (const c of affected) this.#setCriterion(c, 'rework', { kind: 'reopen', by, source: by === 'operator' ? 'operator-recorded' : 'simulated', note: String(note).slice(0, 1000) });
     this.#emit('criteria.reopened', { taskId: rootId, count: affected.length, by, audit: true });
@@ -732,10 +742,16 @@ export class Orchestrator {
     const root = this.state.tasks[u.rootId];
     if (this.#autonomous(this.#agent(u.agentId))) throw new Error('packet-operator-only');
     const packet = parseSupervisionPacket(raw, u, root);
-    return this.operatorResult(unitId, packet.result);
+    return this.#recordOperatorResult(unitId, packet.result);
   }
 
   operatorResult(unitId, result = {}) {
+    const u = this.state.tasks[unitId];
+    if (u && this.state.tasks[u.rootId]?.mission && ['work','review'].includes(u.kind)) throw new Error('mission-packet-required');
+    return this.#recordOperatorResult(unitId, result);
+  }
+
+  #recordOperatorResult(unitId, result) {
     const u = this.state.tasks[unitId];
     if (!u) throw new Error('unknown-task');
     if (u.status !== 'awaiting-response') throw new Error('not-awaiting-result');
@@ -970,7 +986,7 @@ export class Orchestrator {
     const claimed = r.criteria.filter((c) => c.state === 'claimed' || c.state === 'under-review');
     if (claimed.length && !r.supervisorId) return { actor: 'operator', text: `Verify ${claimed.length} claimed criteria with evidence (no supervisor)`, criteria: claimed.map((c) => c.id) };
     if (claimed.length && r.supervisorId) return { actor: 'operator', text: 'Request a supervisor review', rereview: true };
-    if (r.mission && HOLD_ACTIONS.includes(r.lastSupervisorDecision?.action) && !this.#rootAccepted(rootId)) return { actor: 'operator', text: 'Request supervisor review after resolving the hold', rereview: true };
+    if (r.mission && (HOLD_ACTIONS.includes(r.lastSupervisorDecision?.action) || (r.criteria.every(c=>c.state==='verified') && r.lastSupervisorDecision?.action !== 'COMPLETE')) && !this.#rootAccepted(rootId)) return { actor: 'operator', text: 'Request supervisor review after resolving the hold', rereview: true };
     if (r.criteria.some((c) => c.state === 'rework')) return { actor: 'operator', text: 'Rework limit reached — decide: reopen, reassign or cancel' };
     const latest = this.#latestWork(rootId);
     if (latest?.status === 'failed') return { actor: 'operator', text: `Last attempt failed (${latest.history.at(-1)?.code || 'see history'}) — reopen criteria or cancel` };
@@ -1061,7 +1077,7 @@ export class Orchestrator {
     const latest = this.#latestWork(rootId);
     if (!latest || latest.status !== 'completed') return false;
     if (!r.criteria?.length) return !latest.supervisorId || latest.approved === true;
-    return (!r.mission || latest.approved === true) && r.criteria.every((c) => c.state === 'verified');
+    return (!r.mission || (latest.approved === true && (!r.lastSupervisorDecision || (r.lastSupervisorDecision.action === 'COMPLETE' && r.lastSupervisorDecision.workerUnitId === latest.id)))) && r.criteria.every((c) => c.state === 'verified');
   }
 
   #dependsTransitively(from, target, seen = new Set()) {
@@ -1481,6 +1497,7 @@ export class Orchestrator {
     this.enqueue(root.agentId, {
       id: `${root.id}#${label}${round}`, kind: 'work', parentId: prev.id, rootId: root.id, round,
       projectId: root.projectId, supervisorId: root.supervisorId, title: root.title,
+      dependsOn: root.mission ? root.dependsOn : [],
       command: `${root.command}\nREWORK NOTES: ${notes}`, checklist: crit.map((c) => c.text),
     });
   }
