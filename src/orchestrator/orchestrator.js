@@ -1647,12 +1647,13 @@ export class Orchestrator {
     const evidenceNote = r.evidence || r.notes || (source === 'simulated' ? (reviewTask.response?.text || '').split('\n')[0] : '') || r.verdict;
     if (root.mission) {
       let action = r.action || (r.verdict === 'approved' ? (root.criteria.every(c=>c.state === 'verified' || reviewed.includes(c)) && parent.status === 'completed' ? 'COMPLETE' : 'CONTINUE') : 'REWORK');
-      // Count identical no-progress reports only across distinct work rounds. Do not mistake
-      // repeated review of the same report or a newly verified criterion for a loop.
+      // Compare substantive report content and evidence, not just prose. A repeated
+      // rejected claim is not progress; a changed test, reference, or verified criterion is.
+      // Re-reviewing the same work round is never counted as a new loop.
       const report = parent.workerReport;
-      const fingerprint = report ? JSON.stringify([report.summary, report.remaining, report.proposedNext, root.criteria.filter(c=>c.state==='verified').map(c=>c.id), reviewed.map(c=>c.id)]) : null;
+      const fingerprint = report ? supervisionFingerprint(report, root.criteria, reviewed) : null;
       const prior = root.supervisionProgress;
-      const noProgress = fingerprint && reviewed.length === 0 && prior?.fingerprint === fingerprint && prior.round !== parent.round;
+      const noProgress = !!(fingerprint && prior?.fingerprint === fingerprint && prior.round !== parent.round);
       if (noProgress && !HOLD_ACTIONS.includes(action) && action !== 'COMPLETE') action = 'STOP_LOOP';
       if (fingerprint) root.supervisionProgress = { round: parent.round, fingerprint };
       reviewTask.supervisorDecision = { action, requestedAction: r.action || null, unitId: reviewTask.id, workerUnitId: parent.id, round: reviewTask.round,
@@ -1841,6 +1842,21 @@ export class Orchestrator {
 }
 
 // ======================= helpers =======================
+// Canonicalize harmless formatting and ordering differences. Keep evidence values exact
+// (including case-sensitive paths); do not infer semantic equivalence of different reports.
+function supervisionFingerprint(report, criteria, reviewed) {
+  const normalize = value => String(value || '').trim().replace(/\s+/g, ' ');
+  const refs = Object.keys(emptyRefs()).map(key => [key, [...new Set(report.refs?.[key] || [])].sort()]);
+  const tests = (report.tests || []).map(t => JSON.stringify([normalize(t.name).toLowerCase(), t.result, normalize(t.note)])).sort();
+  const observed = report.commitEvidence;
+  const independent = observed ? [observed.repo, observed.sha, observed.status,
+    observed.ci?.status || null, (observed.ci?.runs || []).map(r => JSON.stringify([r.id,r.status,r.conclusion])).sort()] : null;
+  // The canonical report is bounded by the existing packet limits. Retain one exact
+  // comparison string per root, avoiding hash collisions and duplicate history.
+  return JSON.stringify([2, normalize(report.summary), normalize(report.remaining), normalize(report.proposedNext),
+    criteria.filter(c=>c.state==='verified').map(c=>c.id).sort(), reviewed.map(c=>c.id).sort(), refs, tests, independent]);
+}
+
 function emptyState() {
   return { schema: SCHEMA, run: 'idle', stopReason: null, startedAt: null, dispatches: 0, seq: 0, projects: {}, agents: {}, tasks: {}, order: [], contexts: {}, comms: [], conflicts: {}, supervisorId: null };
 }
