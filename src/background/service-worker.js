@@ -6,7 +6,7 @@
 // results / reviews are entered by the operator. ChatGPT output is never read.
 import { autoContinueSendPolicy } from '../lib/auto-continue-policy.js';
 import { classifyUrl, sameConversation, LIMITS } from '../lib/policy.js';
-import { assertChatProjectPair } from '../lib/chat-project.js';
+import { assertChatProjectPair, visibleChatProject } from '../lib/chat-project.js';
 import { getAgents, getAgent, addAgent, removeAgent, updateAgent, setAgentWorkspaceGroup, replaceConversation as replaceRegistryConversation } from '../lib/registry.js';
 import { Orchestrator, ChromeStorageStore, RoutingTransport } from '../orchestrator/orchestrator.js';
 import { MockPageTransport } from '../orchestrator/mock-page-transport.js';
@@ -520,9 +520,15 @@ const orchHandlers = {
   async orchResumeProject({ projectId }) { (await getOrch()).resumeProject(projectId); },
 
   // ----- agents -----
-  async assignAgent({ agentId, projectId, role }) {
+  async assignAgent({ agentId, projectId, role, expectedUnassigned = false, expectedChatProject = null }) {
     const reg = await getAgent(agentId);
     if (!reg) throw new Error('agent-not-found');
+    if (expectedUnassigned) {
+      const o = await getOrch();
+      const current = o.state.agents[agentId];
+      if (current && current.session !== 'retired') throw new Error('Agent already assigned; reopen team setup.');
+      if (!expectedChatProject || visibleChatProject(reg.conversationUrl) !== expectedChatProject) throw new Error('Chat project changed; reopen team setup.');
+    }
     const a = await ensureOrchAgent(reg, { projectId, role });
     await audit('agent.assigned', `${reg.name} → ${(await getOrch()).state.projects[projectId].name} as ${role}`, { agentId, projectId });
     return a;

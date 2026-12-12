@@ -576,3 +576,5 @@ Exact-head Clean build `48999280773` passed on `b29a344bfb7c1bd074dbe8246de5df93
 
 ## v0.5.9 candidate
 Added project cockpit model tests (exact project isolation, distinct conversations, existing assignments, board states). Full regression and packaged layout checks pending; no installed verification claimed.
+
+Cockpit follow-up adds resumable existing-team setup, no silent role reassignment, a guarded existing assignment route, live inline feedback and packaged regression for setup/completion, board and inbox. The first candidate's two GitHub Actions attempts failed before recording runner steps; no test result was obtained. Follow-up checks pending.

@@ -3,7 +3,7 @@
 // through the service worker. One project is shown at a time — information is never mixed.
 import { ADAPTERS, CAPABILITIES, capabilityCell } from '../adapters/capabilities.js';
 import { STOP_TEXT } from '../lib/auto-continue.js';
-import { discoverProjectTeams, validateNewTeam, boardLane } from '../lib/project-cockpit.js';
+import { discoverProjectTeams, teamSetupOptions, validateTeamSetup, boardLane } from '../lib/project-cockpit.js';
 
 const AGENT_CONN_LABEL = {
   connected: 'connected', 'tab-closed': 'tab closed', 'url-changed': 'conversation changed',
@@ -93,39 +93,68 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     $('project-name').scrollIntoView({block:'center'});
     $('project-name').focus();
   }
-  function openSetup(key) {
+  function openSetup(key, preferredWorker = null) {
     const group = discoverProjectTeams(state.agents, snap()).find(g=>g.key===key);
-    if (!group || group.projectIds.length || setupBusy) return;
-    const chats=group.chats.filter(a=>!a.assigned);
-    if (chats.length<2) return setStatus('Register a separate supervisor chat inside this ChatGPT Project first.', 'warn');
+    if (!group || group.projectIds.length>1 || setupBusy) return false;
+    const options=teamSetupOptions(group);
+    if (!options.supervisors.length || !options.workers.length || group.chats.length<2) return false;
+    const currentName=snap()?.projects?.[options.projectId]?.name;
+    const preferredSupervisor=options.supervisors.find(a=>a.assigned && a.id!==preferredWorker)?.id||'';
     dialog('Set up project team', [
-      {type:'note',label:'Choose existing conversations. DRVO creates one local project and links the selected workers to the supervisor. No message is sent.'},
-      {name:'name',label:'Project name',value:group.name==='Default'?'':group.name},
-      {name:'supervisor',label:'Supervisor chat',type:'select',options:[['','Choose supervisor'],...chats.map(a=>[a.id,a.name])]},
-      {name:'workers',label:'Worker chats (do not select the supervisor)',type:'checks',options:chats.map(a=>[a.id,a.name,false])},
+      {type:'note',label:options.projectId?'Add missing team links to '+currentName+'. Existing roles and other supervisor links are preserved.':'Choose existing chats. DRVO creates one local project and links its workers. No messages are sent.'},
+      ...(!options.projectId?[{name:'name',label:'Project name',value:group.name==='Default'?'':group.name}]:[]),
+      {name:'supervisor',label:'Supervisor chat',type:'select',options:[['','Choose supervisor'],...options.supervisors.filter(a=>a.id!==preferredWorker).map(a=>[a.id,a.name+(a.assigned?' · assigned':'')])],value:preferredSupervisor},
+      {name:'workers',label:'Worker chats',type:'checks',options:options.workers.map(a=>[a.id,a.name,a.id===preferredWorker])},
     ],async v=>{
       if(setupBusy)return;
       setupBusy=true;
-      let created=null;
+      let projectId=options.projectId;
+      const feedback=$('cockpit-feedback');
+      feedback.textContent='Saving team setup…';
       try {
         const current=discoverProjectTeams(state.agents,await call('orchStatus')).find(g=>g.key===key);
-        const team=validateNewTeam(current,v.supervisor,v.workers);
-        const name=v.name.trim();
-        if(!name || name.length>80)throw Error('Enter a project name of 1–80 characters.');
-        created=await call('createProject',{name});
-        await call('assignAgent',{agentId:team.supervisor.id,projectId:created.id,role:'supervisor'});
-        for(const worker of team.workers){
-          await call('assignAgent',{agentId:worker.id,projectId:created.id,role:'executor'});
-          await call('setAgentSupervisor',{agentId:worker.id,supervisorId:team.supervisor.id});
+        const team=validateTeamSetup(current,v.supervisor,v.workers);
+        if(team.projectId!==options.projectId)throw Error('Project assignment changed. Reopen setup.');
+        if(!projectId){
+          const name=v.name.trim();
+          if(!name || name.length>80)throw Error('Enter a project name of 1–80 characters.');
+          projectId=(await call('createProject',{name})).id;
         }
-        setStatus('Project team created. No messages sent.','ok');
-      }catch(e){showErr(e);if(created)setStatus('Project created but setup was interrupted. Open its team to complete missing links; nothing was sent.','warn');}
-      finally{
+        const assign=async(a,role)=>{
+          if(!a.assigned)await call('assignAgent',{agentId:a.id,projectId,role,expectedUnassigned:true,expectedChatProject:key});
+        };
+        await assign(team.supervisor,'supervisor');
+        for(const worker of team.workers){
+          await assign(worker,'executor');
+          if(worker.defaultSupervisorId!==team.supervisor.id)await call('setAgentSupervisor',{agentId:worker.id,supervisorId:team.supervisor.id});
+        }
+        feedback.textContent='Team saved. No messages sent.';
+        setStatus(feedback.textContent,'ok');
+      }catch(e){
+        feedback.textContent=(projectId?'Setup not completed. Review the existing team and retry missing links. ':'Setup not completed. ')+e.message;
+        showErr(e);
+      }finally{
         setupBusy=false;
-        if(created){try{state.orch=await call('orchStatus');openProject(created.id,'h-team');}catch(e){showErr(e);}}
-        else render();
+        try{state.orch=await call('orchStatus');render();}catch(e){showErr(e);}
+        if(projectId && feedback.textContent==='Team saved. No messages sent.')openProject(projectId,'h-team');
+        else $('project-cockpit').scrollIntoView({block:'start'});
       }
     });
+    const picker=document.querySelector('[data-testid="dlg-supervisor"]');
+    const checks=[...document.querySelectorAll('[data-testid="dlg-workers"] input[type="checkbox"]')];
+    function updateChoices(){
+      const sv=picker.value;
+      for(const input of checks){
+        const worker=options.workers.find(a=>a.id===input.value);
+        input.disabled=input.value===sv || !!(worker.defaultSupervisorId && worker.defaultSupervisorId!==sv);
+        if(input.disabled)input.checked=false;
+      }
+      $('dlg-ok').disabled=!sv || !checks.some(input=>input.checked&&!input.disabled);
+    }
+    picker.addEventListener('change',updateChoices);
+    for(const input of checks)input.addEventListener('change',updateChoices);
+    updateChoices();
+    return true;
   }
   function renderCockpit(s) {
     const projects=Object.values(s.projects).filter(p=>!p.mock);
@@ -152,13 +181,12 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
         el('div',{class:'row'},el('button',{class:'primary',onclick:()=>openProject(p.id)},'Open project'),el('button',{class:'ghost',onclick:()=>openProject(p.id,'h-team')},'Team'),el('button',{class:'ghost',onclick:()=>{openProject(p.id);$('task-form-box').open=true;$('tf-title').focus();}},'New task')));
     });
     $('cockpit-projects').replaceChildren(...(cards.length?cards:[el('p',{class:'muted small'},'No managed projects yet. Set up an existing ChatGPT team below, or create a project manually.')]));
-    const suggestions=discoverProjectTeams(state.agents,s).filter(g=>g.chats.some(a=>!a.assigned));
+    const suggestions=discoverProjectTeams(state.agents,s).filter(g=>g.chats.some(a=>!a.assigned || a.role==='executor'&&!a.defaultSupervisorId));
     $('cockpit-discovery').replaceChildren(...(suggestions.length?suggestions.map(g=>el('article',{class:'cockpit-item','data-testid':'cockpit-discovered'},
       el('h3',null,g.name),el('div',{class:'small muted'},g.chats.length+' registered chats · '+g.chats.filter(a=>!a.assigned).length+' not assigned'),
       el('div',{class:'small'},g.chats.slice(0,5).map(a=>a.name).join(' · ')),
-      g.projectIds.length===1?el('button',{class:'ghost',onclick:()=>{openProject(g.projectIds[0],'h-team');$('assign-box').open=true;}},'Open existing team'):
       g.projectIds.length>1?el('p',{class:'small warn-text'},'Chats already assigned to different local projects. Review manually.'):
-      g.chats.length>=2?el('button',{class:'primary',onclick:()=>openSetup(g.key)},'Set up team'):
+      g.chats.length>=2&&teamSetupOptions(g).supervisors.length&&teamSetupOptions(g).workers.length?el('button',{class:'primary',onclick:()=>openSetup(g.key)},g.projectIds.length?'Complete team':'Set up team'):
       el('button',{class:'ghost',onclick:()=>{$('add-box').open=true;$('add-box').scrollIntoView({block:'start'});}},'Register supervisor chat')
     )):[el('p',{class:'muted small'},'No unassigned chats with a visible ChatGPT Project path. Register chats inside their actual project, or assign manually.')]));
     const supervisors=agents.filter(a=>a.role==='supervisor'&&registry.has(a.id)&&projects.some(p=>p.id===a.projectId));
@@ -728,7 +756,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
   render();
   return { render, openSetupForAgent(agentId) {
     const group=discoverProjectTeams(state.agents,snap()).find(g=>g.chats.some(a=>a.id===agentId));
-    if(group && !group.projectIds.length && group.chats.length>=2){openSetup(group.key);return;}
-    $('project-cockpit').scrollIntoView({block:'start'});
+    if(group && openSetup(group.key,agentId))return true;
+    return false;
   } };
 }

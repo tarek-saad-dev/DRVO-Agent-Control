@@ -10,19 +10,35 @@ export function discoverProjectTeams(registry, snapshot) {
     if (!groups.has(key)) groups.set(key, { key, name: workspaceGroupLabel(a), chats: [], projectIds: new Set() });
     const group = groups.get(key);
     const managed = snapshot?.agents?.[a.id];
-    group.chats.push({ ...a, assigned: !!managed && managed.session !== 'retired', role: managed?.role });
+    group.chats.push({ ...a, assigned: !!managed && managed.session !== 'retired', role: managed?.role, managedProjectId: managed?.projectId, defaultSupervisorId: managed?.defaultSupervisorId });
     if (managed && managed.session !== 'retired') group.projectIds.add(managed.projectId);
   }
   return [...groups.values()].map(g => ({ ...g, projectIds: [...g.projectIds], chats: g.chats.sort((a,b)=>a.name.localeCompare(b.name)) }));
 }
 
+export function teamSetupOptions(group) {
+  if (!group || group.projectIds.length > 1) return { supervisors: [], workers: [], projectId: null };
+  const projectId = group.projectIds[0] || null;
+  const eligible = a => !a.assigned || a.managedProjectId === projectId;
+  return { projectId,
+    supervisors: group.chats.filter(a => eligible(a) && (!a.assigned || a.role === 'supervisor')),
+    workers: group.chats.filter(a => eligible(a) && (!a.assigned || a.role === 'executor')) };
+}
+
+export function validateTeamSetup(group, supervisorId, workerIds) {
+  const {projectId, supervisors, workers: choices} = teamSetupOptions(group);
+  const supervisor = supervisors.find(a => a.id === supervisorId);
+  if (!supervisor || !workerIds.length || new Set(workerIds).size !== workerIds.length) throw Error('Choose a supervisor and at least one distinct worker.');
+  const workers = workerIds.map(id => choices.find(a => a.id === id));
+  if (workers.some(a => !a || chatProjectRelation(a.conversationUrl, supervisor.conversationUrl) !== 'matching-path')) throw Error('Every worker must be a different chat in the same ChatGPT Project.');
+  if (workers.some(a => a.assigned && a.defaultSupervisorId && a.defaultSupervisorId !== supervisor.id)) throw Error('A worker already has another supervisor. Change that link explicitly.');
+  if (workers.some((a,i) => workers.slice(0,i).some(b => chatProjectRelation(a.conversationUrl,b.conversationUrl) === 'same-chat'))) throw Error('Duplicate worker conversation.');
+  return { projectId, supervisor, workers };
+}
+
 export function validateNewTeam(group, supervisorId, workerIds) {
-  const supervisor = group?.chats.find(a=>a.id===supervisorId && !a.assigned);
-  if (!group || group.projectIds.length || !supervisor || !workerIds.length || new Set(workerIds).size!==workerIds.length) throw Error('Choose an unassigned supervisor and at least one distinct worker in a new project.');
-  const workers = workerIds.map(id=>group.chats.find(a=>a.id===id && !a.assigned));
-  if (workers.some(a=>!a || chatProjectRelation(a.conversationUrl,supervisor.conversationUrl)!=='matching-path')) throw Error('Every worker must be a different chat in the same ChatGPT Project.');
-  if (workers.some((a,i)=>workers.slice(0,i).some(b=>chatProjectRelation(a.conversationUrl,b.conversationUrl)==='same-chat'))) throw Error('Duplicate worker conversation.');
-  return { supervisor, workers };
+  if (group?.projectIds.length) throw Error('Project already assigned.');
+  return validateTeamSetup(group, supervisorId, workerIds);
 }
 
 export function boardLane(status, units = []) {

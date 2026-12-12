@@ -410,8 +410,8 @@ function configureSupervisor(agentId) {
   body.replaceChildren(el('h3', null, 'Supervisor settings'));
   if (!a || a.session === 'retired') {
     const projects = Object.values(snapshot.projects).filter((p) => !p.mock);
+    if(ws?.openSetupForAgent(agentId))return;
     if (!projects.length) {
-      if(ws) {ws.openSetupForAgent(agentId);return;}
       body.append(el('p', { class: 'small muted' }, 'Open Workspace → Dashboard to set up a team from existing chats.'));
       save.disabled = true;
     } else {

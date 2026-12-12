@@ -388,6 +388,50 @@ try {
   await w.tab.close();await s.tab.close();
   console.log('PASS packaged supervised lifecycle: exact next-chat recovery, draft and agent-switch protection, identity rejection, failed evidence refusal, correction, acceptance; no live sends');
 
+  // Project cockpit: discover only exact project URLs, explicit setup, no real chat or send.
+  const cockpitPath='https://chatgpt.com/g/g-p-'+'c'.repeat(32)+'-cockpit/c/';
+  const cockpitAgents=['21','22','23'].map((suffix,i)=>({
+    id:'cockpit-'+suffix,name:['Cockpit supervisor','Cockpit worker','Cockpit additional'][i],project:'Cockpit fixture',
+    targetId:'chatgpt',environment:'Test',conversationId:'00000000-0000-4000-8000-0000000000'+suffix,
+    conversationUrl:cockpitPath+'00000000-0000-4000-8000-0000000000'+suffix,tabId:null,connection:'unknown',review:null
+  }));
+  await page.evaluate(async extra=>{const {agents}=await chrome.storage.local.get('agents');await chrome.storage.local.set({agents:[...agents,...extra]});},cockpitAgents);
+  const discovered=page.locator('[data-testid=cockpit-discovered]').filter({hasText:'Cockpit fixture'});
+  await discovered.getByRole('button',{name:'Set up team',exact:true}).click();
+  await page.selectOption('[data-testid=dlg-supervisor]','cockpit-21');
+  assert.equal(await page.locator('[data-testid=dlg-workers] input[value=cockpit-21]').isDisabled(),true);
+  await page.locator('[data-testid=dlg-workers] input[value=cockpit-22]').check();
+  await page.click('[data-testid=dlg-ok]');
+  await page.waitForFunction(()=>document.getElementById('cockpit-feedback')?.textContent==='Team saved. No messages sent.');
+  let cockpit=(await request('orchStatus')).data;
+  const cockpitProject=cockpit.agents['cockpit-21'].projectId;
+  assert.equal(cockpit.agents['cockpit-22'].defaultSupervisorId,'cockpit-21');
+  assert.equal(cockpit.agents['cockpit-23'],undefined);
+  await discovered.getByRole('button',{name:'Complete team',exact:true}).click();
+  await page.selectOption('[data-testid=dlg-supervisor]','cockpit-21');
+  await page.locator('[data-testid=dlg-workers] input[value=cockpit-23]').check();
+  await page.click('[data-testid=dlg-ok]');
+  await page.waitForFunction(()=>document.getElementById('cockpit-feedback')?.textContent==='Team saved. No messages sent.');
+  cockpit=(await request('orchStatus')).data;
+  assert.equal(cockpit.agents['cockpit-23'].projectId,cockpitProject);
+  assert.equal(cockpit.agents['cockpit-23'].defaultSupervisorId,'cockpit-21');
+  const rejected=await request('assignAgent',{agentId:'cockpit-23',projectId,role:'executor',expectedUnassigned:true,expectedChatProject:'g-p-'+'c'.repeat(32)});
+  assert.equal(rejected.ok,false);
+  assert.equal((await request('orchStatus')).data.agents['cockpit-23'].projectId,cockpitProject);
+  const cockpitTask=await request('createTask',{projectId:cockpitProject,title:'Cockpit task',executorId:'cockpit-22',criteria:['evidence']});
+  assert.equal(cockpitTask.ok,true,JSON.stringify(cockpitTask));
+  await page.locator('[data-testid=cockpit-project]').filter({hasText:'Cockpit fixture'}).getByRole('button',{name:'Open project',exact:true}).click();
+  await page.locator('#cockpit-board-toggle').click();
+  await page.locator('#cockpit-board').getByRole('button',{name:/Cockpit task/}).click();
+  assert.equal(await page.locator('[data-task-id="'+cockpitTask.data.id+'"][data-testid=task]').isVisible(),true);
+  assert.equal(await page.locator('#cockpit-board').isHidden(),true);
+  await page.locator('#cockpit-supervisors article').filter({hasText:'Cockpit supervisor'}).getByRole('button',{name:'Open inbox'}).click();
+  await page.locator('#supervision-import-title').waitFor({state:'visible'});
+  assert.equal(await page.locator('#supervision-import-title').textContent(),'Supervisor Inbox');
+  assert.equal((await page.evaluate(()=>chrome.storage.local.get('settings'))).settings.liveEnabled,false);
+  console.log('PASS cockpit discovery, setup, completion, assignment guard, board navigation and inbox shortcut without live sends');
+
+
 
 
 } finally { await context?.close(); await rm(profile,{recursive:true,force:true}); }
