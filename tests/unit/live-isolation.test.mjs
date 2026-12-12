@@ -63,16 +63,19 @@ test('static scan: engine.submit has exactly four call sites, all guarded', () =
   const sw = readFileSync(path.join(root, 'src/background/service-worker.js'), 'utf8');
   // 1) operator 'send' from the extension's own pages (live gates in policy.checkSubmissionPolicy);
   //    a prepared task instruction cannot be sent untracked
-  assert.match(sw, /async send\(\{ agentId, command, liveConfirmed, unitId = null, executionRequestId = null \}\) \{\s*await storageGuard\(\);/);
+  assert.match(sw, /async send\(\{ agentId, command, liveConfirmed, unitId = null, executionRequestId = null, preparedText = null \}\) \{\s*await storageGuard\(\);/);
   assert.match(sw, /if \(prepared\) throw new Error\('task-step-not-associated'\);\s*const r = await engine\.submit\(agentId, command, \{ liveConfirmed \}, chromeAdapter\);/);
   assert.match(sw, /sender\.id !== chrome\.runtime\.id \|\| !sender\.url\?\.startsWith\(`chrome-extension:\/\/\$\{chrome\.runtime\.id\}\/`\)/);
   // 2) task-associated operator send: association + single-send claim BEFORE the engine, same per-send confirmation,
   //    and the outcome is always recorded
   const taskStart = sw.indexOf('// Task-associated send');
-  const block = sw.slice(taskStart, sw.indexOf('r = await engine.submit(agentId, command, { liveConfirmed }, chromeAdapter);', taskStart));
+  const taskSubmit = sw.indexOf('await engine.submit(agentId, command, { liveConfirmed }, chromeAdapter);', taskStart);
+  assert.ok(taskStart >= 0 && taskSubmit > taskStart, 'task send call site exists');
+  const block = sw.slice(taskStart, taskSubmit);
   assert.ok(block.length > 100);
   assert.match(block, /if \(u\.agentId !== agentId\)[^\n]*throw new Error\('wrong-task-association'\)/);
   assert.match(block, /if \(u\.status !== 'awaiting-operator'\) throw new Error\('not-awaiting-send'\)/);
+  assert.match(block, /if \(u\.evidenceRefreshRequired && preparedText!==u\.prepared\) throw new Error\('mission-reload-updated-instruction'\);/);
   assert.match(block, /await o\.beginOperatorSend\(unitId, agentId\);/);
   assert.match(sw, /\} catch \(e\) \{\s*r = \{ status: 'unknown'[^\n]*\n\s*\}\s*o\.operatorSent\(unitId,/);
   // 3) mock-page transport: liveConfirmed is never passed, so a live target would also fail policy (live-not-confirmed)
