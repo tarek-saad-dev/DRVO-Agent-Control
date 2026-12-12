@@ -46,6 +46,9 @@
             <div class="muted small" id="add-target"></div>
             <label>Agent name <input id="add-name" maxlength="60" required data-testid="add-name" /></label>
             <label>Project <input id="add-project" maxlength="60" placeholder="Default" data-testid="add-project" /></label>
+            <label>DRVO project <select id="add-orch-project" data-testid="add-orch-project"><option value="">Not assigned yet</option></select></label>
+            <label>Role <select id="add-role" data-testid="add-role" disabled><option value="executor">Worker</option><option value="supervisor">Supervisor</option></select></label>
+            <p class="small muted">Register an existing ChatGPT conversation. Open it inside the intended ChatGPT Project first; a DRVO project assignment alone does not verify membership.</p>
             <label>Environment <select id="add-env" data-testid="add-env"><option>Test</option><option>Production</option></select></label>
             <div class="row"><button type="submit" class="primary" data-testid="add-submit">Register agent</button><button type="button" class="ghost" id="add-cancel">Cancel</button></div>
           </form>
