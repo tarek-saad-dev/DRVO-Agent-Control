@@ -682,3 +682,25 @@ test('one supervisor coordinates three workers with prerequisites and resource l
   assert.equal(restored.state.tasks.competing.status,'awaiting-operator');
   assert.equal(transport.sent.length,0);
 });
+
+
+test('supervisor inbox routes exact pending reports and rejects foreign assignments, stale packets and forged identity',()=>{
+  const {o,transport}=setup();
+  o.addAgent({id:'other-s',role:'supervisor',projectId:'p',adapterId:'chrome-chatgpt'});
+  o.addProject({id:'foreign'});
+  o.addAgent({id:'foreign-s',role:'supervisor',projectId:'foreign',adapterId:'chrome-chatgpt'});
+  markSent(o,'t');
+  const raw=packet(o,'t',workerResult(['t:c1','t:c2']));
+  for(const id of ['other-s','foreign-s'])assert.throws(()=>o.supervisorInboxPacket(id,raw),/packet-outside-supervisor-inbox/);
+  assert.throws(()=>o.supervisorInboxPacket('w',raw),/invalid-supervisor/);
+  assert.throws(()=>o.supervisorInboxPacket('s',packet(o,'t',workerResult(['t:c1']),{agentId:'s'})),/packet-identity-mismatch/);
+  assert.throws(()=>o.supervisorInboxPacket('s','invalid JSON'),/packet-invalid-json/);
+  assert.equal(o.state.tasks.t.status,'awaiting-response');
+  assert.deepEqual(o.supervisorInboxPacket('s',raw),{unitId:'t',rootId:'t',status:'completed'});
+  assert.throws(()=>o.supervisorInboxPacket('s',raw),/not-awaiting-result/);
+  const review=pending(o,'review');markSent(o,review.id);
+  const decision=packet(o,review.id,{...reviewResult(),action:'COMPLETE'});
+  assert.equal(o.supervisorInboxPacket('s',decision).rootId,'t');
+  assert.equal(o.rootStatus('t'),'accepted');
+  assert.equal(transport.sent.length,0);
+});
