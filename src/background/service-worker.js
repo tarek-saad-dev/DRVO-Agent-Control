@@ -649,6 +649,12 @@ const orchHandlers = {
     commitChecks.set(key,check);
     try{return await check;}finally{commitChecks.delete(key);}
   },
+  async supervisorInboxPacket({ supervisorId, raw }) {
+    const o = await getOrch();
+    const result = o.supervisorInboxPacket(supervisorId, raw);
+    await o.flush();
+    return result;
+  },
   async operatorPacket({ unitId, raw }) {
     const o = await getOrch();
     const status = o.operatorPacket(unitId, raw);
