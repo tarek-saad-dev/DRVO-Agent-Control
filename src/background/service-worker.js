@@ -490,7 +490,9 @@ async function assertRegisteredChatPair(workerId, supervisorId) {
   if (!supervisorId) return;
   const worker=await getAgent(workerId), supervisor=await getAgent(supervisorId);
   if (worker?.targetId==='chatgpt' && supervisor?.targetId==='chatgpt') {
-    assertChatProjectPair(worker.conversationUrl,supervisor.conversationUrl);
+    // Refresh visible path when the exact conversation is open; otherwise use its saved binding.
+    const wb=await resolveBinding(worker,chromeAdapter), sb=await resolveBinding(supervisor,chromeAdapter);
+    assertChatProjectPair(wb.ok?wb.canonicalUrl:worker.conversationUrl,sb.ok?sb.canonicalUrl:supervisor.conversationUrl);
   }
 }
 
@@ -741,6 +743,10 @@ async function finishRecoveredTab(a) {
 // ---------- messages from the side panel ----------
 const handlers = {
   async addAgent({ tabId, name, project, environment, projectId = null, role = null }) {
+    if (projectId!==null || role!==null) {
+      if (!projectId || !['executor','supervisor'].includes(role)) throw new Error('invalid-role');
+      if (!(await getOrch()).state.projects[projectId]) throw new Error('unknown-project');
+    }
     const tab = await chromeAdapter.getTab(tabId);
     if (!tab) throw new Error('tab-closed');
     const agent = await addAgent({ name, project, environment, url: tab.url, tabId: tab.id });
@@ -816,8 +822,10 @@ const handlers = {
     if (!u) throw new Error('unknown-task');
     if (u.agentId !== agentId) { await log('command.rejected', `Instruction ${unitId} belongs to another agent`, { agentId, level: 'warn' }); throw new Error('wrong-task-association'); }
     if (u.status !== 'awaiting-operator') throw new Error('not-awaiting-send');
+    const missionRoot=o.state.tasks[u.rootId];
+    const structuredMission = missionRoot?.mission && ['work','review'].includes(u.kind);
+    if (structuredMission) await assertRegisteredChatPair(missionRoot.agentId,missionRoot.supervisorId);
     if (u.evidenceRefreshRequired && preparedText!==u.prepared) throw new Error('mission-reload-updated-instruction');
-    const structuredMission = o.state.tasks[u.rootId]?.mission && ['work','review'].includes(u.kind);
     if (structuredMission && (!u.prepared || preparedText !== u.prepared || command !== u.prepared)) throw new Error('mission-instruction-modified');
     await o.beginOperatorSend(unitId, agentId); // throws orchestration-paused when global/project/agent is paused
     let r;
