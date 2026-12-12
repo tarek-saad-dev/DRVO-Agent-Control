@@ -1,5 +1,11 @@
 # Architecture — DRVO Agent Control 0.2.5 (Phase 02 + readiness and Auto Continue)
 
+## Supervised Execution foundation (v0.4.9 candidate)
+
+The existing orchestrator agent record now supports an optional `defaultSupervisorId`. The worker and supervisor must be distinct, active identities with executor/supervisor roles in the same project and different conversation identities. Role/project changes are refused while linked. A retired supervisor remains visible and its default assignment cannot silently fall back to unsupervised execution. Existing task assignments are not rewritten when the default changes. The Workspace team card provides Set supervisor; task creation can use the worker default or explicitly override it. The optional field travels with the existing schema-2 checkpoint; no SQL migration, second engine, polling or runtime dependencies.
+
+This is a foundation, not continuous supervision: current Chrome conversations remain operator-mediated, with explicit confirmation for sends and operator-entered results. Independent continuous decision cycles require a supported result-transfer path; local mock transports can validate the proposed protocol without reading live conversation text. The legacy explicit per-task supervisor workflow remains compatible. Agent settings in the primary Agents UI and mission/scope contracts are subsequent work.
+
 ## Conversation state monitoring
 
 The mock-page transport asks a separate observer for readiness before dispatch and after an acknowledged send. Each attempt is bound to one registered agent, task, tab, origin, canonical path, and mock document identity. The monitor assigns a unique cycle ID. Wrong-agent and stale-cycle events cannot advance another cycle.
