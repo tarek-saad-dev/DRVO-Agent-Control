@@ -651,8 +651,16 @@ async function main() {
     await ws.click('[data-testid=tab-delivery]');
     await ws.waitForFunction(() => document.querySelector('[data-testid=delivery-state]')?.dataset.ready === 'true');
     await ws.click('[data-testid=tab-history]');
-    await ws.fill('[data-testid=hist-text]', 'rewards-ledger-api');
-    await ws.click('[data-testid=hist-search]');
+    // Two overlapping requests: an empty search and the intended filtered search.
+    // A response for the first must not repopulate or mix into the second.
+    await ws.evaluate(() => {
+      const field=document.querySelector('[data-testid=hist-text]');
+      const form=document.querySelector('[data-testid=hist-form]');
+      field.value='';
+      form.requestSubmit();
+      field.value='rewards-ledger-api';
+      form.requestSubmit();
+    });
     await ws.waitForSelector('[data-testid=hist-item]');
     const hits = await ws.$$eval('[data-testid=hist-item]', (els) => els.map((e) => e.dataset.cls + ' ' + e.textContent));
     assert(hits.length >= 1 && hits.every((h) => /rewards-ledger-api/i.test(h)), `history search: ${hits.length}`);
