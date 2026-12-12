@@ -256,3 +256,48 @@ test('claimed send stopped before submission cannot revive a paused or cancelled
     assert.equal(pending(o,'work'),undefined);
   }
 });
+
+
+test('shared supervisor serializes worker reviews in FIFO order and rejects cross-worker packets',async()=>{
+  const store=new MemoryStore();const {o,transport}=setup(store);
+  o.addAgent({id:'w2',projectId:'p',role:'executor',adapterId:'chrome-chatgpt'});
+  o.addAgent({id:'w3',projectId:'p',role:'executor',adapterId:'chrome-chatgpt'});
+  for(const id of ['w2','w3']){
+    o.setAgentSupervisor(id,'s');
+    o.createTask({id:'task-'+id,projectId:'p',title:'Mission '+id,executorId:id,criteria:['Independent check'],mission});
+  }
+  const pkg=(engine,id,result)=>JSON.stringify({...packetIdentity(engine.state.tasks[id],engine.state.tasks[engine.state.tasks[id].rootId]),result});
+  markSent(o,'t');
+  o.operatorPacket('t',packet(o,'t',workerResult(['t:c1'])));
+  markSent(o,'task-w2');
+  o.operatorPacket('task-w2',pkg(o,'task-w2',workerResult(['task-w2:c1'])));
+  markSent(o,'task-w3');
+  o.operatorPacket('task-w3',pkg(o,'task-w3',workerResult(['task-w3:c1'])));
+  let q=o.supervisorQueues().s;
+  assert.equal(q.current.rootId,'t');
+  assert.deepEqual(q.waiting.map(x=>x.rootId),['task-w2','task-w3']);
+  o.setMissionPaused('task-w2',true);
+  q=o.supervisorQueues().s;
+  assert.deepEqual(q.waiting.map(x=>x.rootId),['task-w3']);
+  assert.deepEqual(q.held.map(x=>x.rootId),['task-w2']);
+  await o.flush();
+  const restored=await Orchestrator.restore({store,transport});
+  q=restored.supervisorQueues().s;
+  assert.equal(q.current.rootId,'t');
+  assert.equal(q.held[0].rootId,'task-w2');
+  const first=q.current.unitId;
+  markSent(restored,first);
+  assert.throws(()=>restored.operatorPacket(first,pkg(restored,q.waiting[0].unitId,{...reviewResult(),action:'COMPLETE'})),/packet-identity-mismatch/);
+  restored.operatorPacket(first,pkg(restored,first,{...reviewResult(),action:'CONTINUE'}));
+  q=restored.supervisorQueues().s;
+  assert.equal(q.current.rootId,'task-w3');
+  assert.equal(restored.state.tasks['task-w2'].criteria[0].state,'under-review');
+  assert.equal(restored.state.tasks['task-w3'].criteria[0].state,'under-review');
+  restored.setMissionPaused('task-w2',false);
+  assert.equal(restored.supervisorQueues().s.current.rootId,'task-w3');
+  markSent(restored,q.current.unitId);
+  restored.operatorPacket(q.current.unitId,pkg(restored,q.current.unitId,{...reviewResult(),action:'COMPLETE'}));
+  assert.equal(restored.rootStatus('task-w3'),'accepted');
+  assert.equal(restored.supervisorQueues().s.current.rootId,'task-w2');
+  assert.equal(transport.sent.length,0);
+});

@@ -917,12 +917,38 @@ export class Orchestrator {
   // ======================= queries =======================
   busy() { return this.inflight.size > 0; }
 
+  /** Derived queue only. The existing scheduler order remains the single source of truth. */
+  supervisorQueues() {
+    const queues={};
+    for (const id of this.state.order) {
+      const u=this.state.tasks[id];
+      const root=u && this.state.tasks[u.rootId];
+      if (u?.kind!=='review' || !root?.mission || root.cancelled ||
+          (TERMINAL.has(u.status) && u.status!=='needs-review')) continue;
+      const sv=this.state.agents[u.agentId];
+      if (!sv || sv.role!=='supervisor' || sv.projectId!==root.projectId || root.supervisorId!==sv.id) continue;
+      const q=queues[sv.id] ||= {current:null,waiting:[],held:[]};
+      const row={unitId:u.id,rootId:root.id,workerId:root.agentId,projectId:root.projectId,
+        title:root.title,round:u.round,status:u.status};
+      if (['sending','dispatching','awaiting-response','awaiting-operator','needs-review'].includes(u.status)) {
+        if (!q.current) q.current=row;
+        else q.held.push({...row,reason:'Another review is outstanding'});
+      } else if (root.missionPaused || u.status==='blocked' || u.status==='awaiting-approval' ||
+          sv.session!=='active' || !sv.availability.ok || this.state.projects[root.projectId]?.paused ||
+          root.blockers?.some(b=>!b.resolvedAt) || u.waitingOn?.length) {
+        q.held.push({...row,reason:root.missionPaused?'Mission paused':u.blockedReason || 'Waiting for approval or availability'});
+      } else q.waiting.push(row);
+    }
+    return queues;
+  }
+
   status() {
     const s = JSON.parse(JSON.stringify(this.state));
     // the UI needs only a summary of stored checkpoints (full ones via checkpoint()/handover())
     for (const c of Object.values(s.contexts)) c.checkpoints = (c.checkpoints || []).map((x) => ({ at: x.at, reason: x.reason, tasks: x.checkpoint.tasks.length }));
     s.progress = this.progress();
     s.agentStates = this.agentStates();
+    s.supervisorQueues = this.supervisorQueues();
     s.pendingApprovals = Object.values(this.state.tasks).filter((t) => t.status === 'awaiting-approval' || t.status === 'needs-review').map((t) => ({ taskId: t.id, kind: t.status }));
     s.pendingReviews = Object.values(this.state.tasks).filter((t) => t.kind === 'review' && !TERMINAL.has(t.status)).map((t) => ({ taskId: t.id, rootId: t.rootId, agentId: t.agentId, status: t.status }));
     s.awaitingOperator = Object.values(this.state.tasks).filter((t) => t.status === 'awaiting-operator' || (t.status === 'awaiting-response' && !this.#autonomous(this.state.agents[t.agentId]))).map((t) => ({ taskId: t.id, agentId: t.agentId, status: t.status, kind: t.kind }));
@@ -1081,7 +1107,7 @@ export class Orchestrator {
     const raw = store ? await store.load() : null;
     if (!raw) return o;
     const snap = migrate(raw, o.now());
-    for (const k of ['progress', 'agentStates', 'pendingApprovals', 'pendingReviews', 'awaitingOperator', 'blocked', 'nextActions', 'rootStatus', 'delivery']) delete snap[k];
+    for (const k of ['progress', 'agentStates', 'pendingApprovals', 'pendingReviews', 'awaitingOperator', 'blocked', 'nextActions', 'rootStatus', 'delivery', 'supervisorQueues']) delete snap[k];
     o.state = { ...emptyState(), ...snap };
     let changed = (raw.schema || 1) !== SCHEMA || snap.run === 'running';
     o.state.run = snap.run === 'running' ? 'paused' : snap.run; // never auto-resume after a restart
@@ -1263,10 +1289,19 @@ export class Orchestrator {
   #prepareOperatorUnits() {
     if (this.state.run === 'paused' || this.state.run === 'stopped') return;
     const now = this.now();
+    // Index the existing order once per pump, not once per agent. Keep FIFO
+    // among runnable units, including first-position handovers.
+    const byAgent = new Map();
+    for (const id of this.state.order) {
+      const t=this.state.tasks[id];
+      if (!t || t.kind==='group') continue;
+      if (!byAgent.has(t.agentId)) byAgent.set(t.agentId,[]);
+      byAgent.get(t.agentId).push(t);
+    }
     for (const agent of Object.values(this.state.agents)) {
       if (this.#autonomous(agent) || agent.session !== 'active') continue;
-      const mine = this.state.order.map((id) => this.state.tasks[id]).filter((t) => t && t.agentId === agent.id && t.kind !== 'group');
-      if (mine.some((t) => t.status === 'awaiting-operator' || t.status === 'awaiting-response' || t.status === 'sending')) continue;
+      const mine = byAgent.get(agent.id) || [];
+      if (mine.some((t) => t.status === 'awaiting-operator' || t.status === 'awaiting-response' || t.status === 'sending' || (t.status==='needs-review' && this.state.tasks[t.rootId]?.mission))) continue;
       const next = mine.find((t) => this.#runnable(t, now));
       if (!next) continue;
       next.prepared = this.#instructionFor(next);

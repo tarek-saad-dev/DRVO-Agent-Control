@@ -1,5 +1,9 @@
 # DRVO implementation status
 
+## Shared supervisor review queue candidate
+
+v0.5.1 main builds and artifacts succeeded; owner receipt 7642306917 recorded for c67e6d300b8157fed67a86047b73e318001363a9, publication not yet verified. PR #27 session recovery passed CI. Stacked review-queue candidate derives current/waiting/held reviews and exposes them in Agents, with one-pass preparation indexing and three-worker isolation tests. Automatic live reply transfer and independent evidence validation remain unresolved.
+
 ## Supervisor session recovery candidate
 
 v0.5.1 merged at c67e6d300b8157fed67a86047b73e318001363a9 after Clean build 48918419080 success. Main build and publication are separate gates. Session recovery candidate adds mission-scoped pause/resume, pending result and recovery context, and replacement safeguards. No new dependencies, schema or services; live response exchange remains operator-mediated. Next: verify candidate and expand multi-worker scheduling and evidence validation.

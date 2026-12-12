@@ -1,5 +1,9 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## Shared supervisor review queue candidate
+
+Session recovery PR #27 Clean build 48918874560 passed at 244618e6dca4642be257d696a3fdee7d068e6c40. Multi-worker candidate adds an isolated three-worker test for FIFO, paused queue entries, restart, packet mismatch rejection and independent acceptance. Final combined CI and packaged review queue UI verification pending. No live sends.
+
 ## Supervisor session recovery candidate
 
 v0.5.1 PR #26 Clean build 48918419080 passed before merge. New session recovery tests cover mission-scoped pause/resume, late results, restart, shared-agent isolation, unresolved-result replacement refusal and stopped send outcomes; packaged browser test exercises both Agents cards and reload. Latest candidate CI not yet verified. No live sends.

@@ -60,7 +60,7 @@ function renderAgents() {
   // Rebuild only when something shown in the list changed (log writes and other updates do not
   // re-create the buttons under the operator's pointer), and never under the operator's cursor.
   const sig = JSON.stringify([state.agents, [...readiness], state.ac, state.settings.selectedAgentId,
-    state.orch ? Object.entries(state.orch.agents || {}).map(([id, x]) => [id, x.name, x.role, x.projectId, x.session, x.defaultSupervisorId, state.orch.agentStates?.[id]]) : null, projectLabels(), supervisionCards(state.orch)]);
+    state.orch ? Object.entries(state.orch.agents || {}).map(([id, x]) => [id, x.name, x.role, x.projectId, x.session, x.defaultSupervisorId, state.orch.agentStates?.[id]]) : null, projectLabels(), supervisionCards(state.orch), state.orch?.supervisorQueues]);
   if (sig === agentsSig && list.childElementCount) return;
   if (list.contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]), textarea')) { agentsDeferred = true; return; }
   agentsDeferred = false;
@@ -165,7 +165,9 @@ function renderSupervisionCard(agentId) {
   const a = o?.agents?.[agentId];
   if (!a || a.session === 'retired') return null;
   const missions = supervisionCards(o).filter(r=>r.worker===agentId || r.supervisor===agentId);
-  const active = missions.slice(0,3);
+  const queue=o.supervisorQueues?.[agentId];
+  const ordered=queue?.current ? [...missions].sort((x,y)=>Number(y.id===queue.current.rootId)-Number(x.id===queue.current.rootId)) : missions;
+  const active = ordered.slice(0,3);
   const nodes = active.map(r=>el('div',{class:'taskstep','data-testid':'supervision-mission','data-mission-id':r.id},
     el('div',null,el('strong',null,r.title),' · v'+r.version),
     el('div',{class:'small',dir:'auto'},r.objective),
@@ -185,8 +187,23 @@ function renderSupervisionCard(agentId) {
   if (!missions.length && !canCreate) return null;
   return el('div',{class:'ac','data-testid':'supervision-control'},
     el('div',null,el('strong',null,'Supervised Execution'),el('div',{class:'muted small'},'Operator-mediated · no automatic conversation reads or sends')),
+    a.role==='supervisor' ? renderReviewQueue(queue, o.agents) : null,
     ...nodes, missions.length>active.length ? el('div',{class:'small muted'},(missions.length-active.length)+' more active missions in Projects & tasks') : null,
     canCreate ? el('div',{class:'row'},el('button',{class:'ghost','data-testid':'new-mission',onclick:()=>createMissionDialog(agentId)},'New mission')) : null);
+}
+
+function renderReviewQueue(queue, agents) {
+  const q=queue || {current:null,waiting:[],held:[]};
+  const item=(r,label)=>el('div',{class:'small','data-testid':'supervisor-queue-item','data-review-id':r.unitId},
+    el('strong',null,label+' · '),agents[r.workerId]?.name || r.workerId,' — '+r.title+' · round '+r.round+' · '+r.status,
+    r.reason ? el('div',{class:'muted small'},r.reason) : null);
+  return el('div',{class:'taskstep','data-testid':'supervisor-review-queue'},
+    el('strong',null,'Review queue'),
+    el('div',{class:'small','data-testid':'supervisor-queue-count'},(q.current?1:0)+' current · '+q.waiting.length+' waiting · '+q.held.length+' held'),
+    q.current ? item(q.current,'Current') : el('div',{class:'small muted'},'No outstanding review'),
+    ...q.waiting.slice(0,5).map((r,i)=>item(r,'#'+(i+1))),
+    ...q.held.slice(0,3).map(r=>item(r,'Held')),
+    q.waiting.length>5 || q.held.length>3 ? el('div',{class:'small muted'},'Additional reviews in Projects & tasks') : null);
 }
 
 function missionActionDialog(rootId, action, blockerId=null) {
