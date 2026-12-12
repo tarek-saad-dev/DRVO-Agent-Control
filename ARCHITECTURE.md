@@ -6,6 +6,10 @@ The existing orchestrator agent record now supports an optional `defaultSupervis
 
 This is a foundation, not continuous supervision: current Chrome conversations remain operator-mediated, with explicit confirmation for sends and operator-entered results. Independent continuous decision cycles require a supported result-transfer path; local mock transports can validate the proposed protocol without reading live conversation text. The legacy explicit per-task supervisor workflow remains compatible. Mission/scope contracts are subsequent work.
 
+## Supervisor mission scope (next increment)
+
+An optional owner-authored mission v1 is stored on the existing root task and inherited by its subtasks. It contains the objective, in-scope and out-of-scope boundaries, owner instructions, and supervisor authority. Existing task acceptance criteria remain the definition of done. A mission requires a distinct valid supervisor; it is immutable after creation in this increment. A new task is required to change the mission until an explicit revision workflow is implemented. Work, planning and review prompts and the recovery checkpoint carry the same contract. This is prompt context, not semantic enforcement or continuous automatic response transfer. Existing live send and response boundaries remain unchanged.
+
 ## Conversation state monitoring
 
 The mock-page transport asks a separate observer for readiness before dispatch and after an acknowledged send. Each attempt is bound to one registered agent, task, tab, origin, canonical path, and mock document identity. The monitor assigns a unique cycle ID. Wrong-agent and stale-cycle events cannot advance another cycle.
