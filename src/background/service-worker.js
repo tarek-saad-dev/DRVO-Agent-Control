@@ -545,6 +545,12 @@ const orchHandlers = {
     await audit('task.created', `Task “${o.state.tasks[id].title}” created`, { taskId: id, projectId: spec.projectId });
     return { id };
   },
+  async reviseMission({ taskId, mission, expectedVersion, reason }) {
+    const o = await getOrch();
+    const revised = o.reviseMission(taskId, mission, expectedVersion, reason);
+    await o.flush();
+    return revised;
+  },
   async updateTask({ taskId, patch }) { (await getOrch()).updateTask(taskId, patch); },
   async addBlocker({ taskId, text }) { return (await getOrch()).addBlocker(taskId, text); },
   async resolveBlocker({ taskId, blockerId, resolution }) { return (await getOrch()).resolveBlocker(taskId, blockerId, resolution); },
