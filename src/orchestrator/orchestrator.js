@@ -821,7 +821,7 @@ export class Orchestrator {
       return {
         rootId: r.id, title: group ? `${group.title} › ${r.title}` : r.title, role: r.agentId === agentId ? 'executor' : 'supervisor',
         status: this.rootStatus(r.id), requirements: r.requirements || (group?.requirements ?? ''),
-        ...(r.mission ? { mission: { ...r.mission } } : {}),
+        ...(r.mission ? { mission: { ...r.mission }, lastSupervisorDecision: r.lastSupervisorDecision || null } : {}),
         checklist: group ? group.children.map((c) => ({ title: this.state.tasks[c].title, status: this.rootStatus(c) })) : [],
         criteria: r.criteria.map((c) => ({ id: c.id, text: c.text, state: c.state, evidence: c.evidence.filter((e) => !e.superseded).slice(-1)[0] || null })),
         verifiedWork: r.criteria.filter((c) => c.state === 'verified').map((c) => c.text),
@@ -1414,8 +1414,16 @@ export class Orchestrator {
     const reviewed = root.criteria.filter((c) => (reviewTask.reviewCriteria || []).includes(c.id));
     const evidenceNote = r.evidence || r.notes || (source === 'simulated' ? (reviewTask.response?.text || '').split('\n')[0] : '') || r.verdict;
     if (root.mission) {
-      const action = r.action || (r.verdict === 'approved' ? (root.criteria.every(c=>c.state === 'verified' || reviewed.includes(c)) && parent.status === 'completed' ? 'COMPLETE' : 'CONTINUE') : 'REWORK');
-      reviewTask.supervisorDecision = { action, unitId: reviewTask.id, workerUnitId: parent.id, round: reviewTask.round,
+      let action = r.action || (r.verdict === 'approved' ? (root.criteria.every(c=>c.state === 'verified' || reviewed.includes(c)) && parent.status === 'completed' ? 'COMPLETE' : 'CONTINUE') : 'REWORK');
+      // Count identical no-progress reports only across distinct work rounds. Do not mistake
+      // repeated review of the same report or a newly verified criterion for a loop.
+      const report = parent.workerReport;
+      const fingerprint = report ? JSON.stringify([report.summary, report.remaining, report.proposedNext, root.criteria.filter(c=>c.state==='verified').map(c=>c.id), reviewed.map(c=>c.id)]) : null;
+      const prior = root.supervisionProgress;
+      const noProgress = fingerprint && reviewed.length === 0 && prior?.fingerprint === fingerprint && prior.round !== parent.round;
+      if (noProgress && !HOLD_ACTIONS.includes(action) && action !== 'COMPLETE') action = 'STOP_LOOP';
+      if (fingerprint) root.supervisionProgress = { round: parent.round, fingerprint };
+      reviewTask.supervisorDecision = { action, requestedAction: r.action || null, unitId: reviewTask.id, workerUnitId: parent.id, round: reviewTask.round,
         agentId: reviewTask.agentId, missionVersion: root.mission.version, verdict: r.verdict,
         source, notes: String(r.notes || '').slice(0,600), evidence: String(evidenceNote || '').slice(0,500) };
       root.lastSupervisorDecision = { ...reviewTask.supervisorDecision };
@@ -1424,7 +1432,7 @@ export class Orchestrator {
       if (HOLD_ACTIONS.includes(action)) {
         parent.approved = false;
         for (const c of reviewed) if (c.state === 'under-review') this.#setCriterion(c, 'claimed', { kind: 'supervisor-hold', by: reviewTask.agentId, source, note: r.notes, ref: reviewTask.id });
-        this.addBlocker(root.id, action + ': ' + (r.notes || 'Owner decision required'));
+        this.addBlocker(root.id, action + ': ' + (noProgress ? 'Repeated worker report with no new criteria. Owner decision required.' : (r.notes || 'Owner decision required')));
         return;
       }
     }
@@ -1444,6 +1452,7 @@ export class Orchestrator {
           this.#queueRound(root, parent, remaining, r.notes || 'Continue within the owner mission; verify remaining criteria', 'cont');
         } else if (remaining.length) {
           this.#emit('task.continuation-limit', { taskId: parent.id, rootId: root.id, audit: true });
+          this.addBlocker(root.id, 'Supervisor continuation limit reached. Owner decision required.');
         }
       }
     } else {
@@ -1457,7 +1466,7 @@ export class Orchestrator {
       for (const c of affected) this.#setCriterion(c, 'rework', { kind: 'supervisor-rework', by: reviewTask.agentId, source, note: notes, ref: reviewTask.id });
       for (const c of ok) this.#setCriterion(c, root.mission ? 'rework' : 'verified', { kind: root.mission ? 'supervisor-rework' : 'supervisor-review', by: reviewTask.agentId, source, note: root.mission ? 'Not verified during correction: ' + notes : `accepted in partial review: ${notes}`, ref: reviewTask.id });
       this.#emit('supervisor.rework', { taskId: parent.id, rootId: root.id, notes, criteria: affected.length, audit: true });
-      if ((root.reworkRounds || 0) + 1 > this.limits.maxReworkRounds) { this.#emit('supervisor.rework-limit', { taskId: parent.id, audit: true }); return; }
+      if ((root.reworkRounds || 0) + 1 > this.limits.maxReworkRounds) { this.#emit('supervisor.rework-limit', { taskId: parent.id, audit: true }); if (root.mission) this.addBlocker(root.id, 'Supervisor correction limit reached. Owner decision required.'); return; }
       root.reworkRounds = (root.reworkRounds || 0) + 1;
       const retryIds = root.mission ? root.criteria.filter(c => c.state === 'open' || c.state === 'rework').map(c => c.id) : affected.map(c => c.id);
       this.#queueRound(root, parent, retryIds, root.mission ? (reviewTask.supervisorDecision.action + ': ' + notes) : notes);
