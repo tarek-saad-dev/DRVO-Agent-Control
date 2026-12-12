@@ -186,14 +186,15 @@ try {
     return JSON.stringify({protocol:'drvo-supervision/1',kind:u.kind==='work'?'worker-result':'supervisor-decision',projectId,rootId,unitId:u.id,agentId:u.agentId,round:u.round,missionVersion:root.mission.version,result,...override});
   };
   const importCard=page.locator('[data-agent-id="'+w.id+'"] [data-mission-id="'+rootId+'"]');
+  await page.bringToFront();
   const startImport=async()=>{
     await importCard.locator('[data-testid=mission-import]').click();
     await page.locator('[data-testid=supervision-packet]').waitFor();
   };
-  const paste=async value=>{await page.locator('[data-testid=supervision-packet]').fill(value);await page.click('[data-testid=dlg-ok]');};
+  const paste=async value=>{await page.locator('[data-testid=supervision-packet]').fill(value);await page.click('[data-testid=supervision-import-submit]');};
   const error=page.locator('[data-testid=supervision-packet-error]');
-  const expectError=async code=>{await page.waitForFunction(code=>document.querySelector('[data-testid=supervision-packet-error]')?.textContent.includes(code),code);assert.equal(await page.locator('#dlg').evaluate(d=>d.open),true);};
-  const doneImport=async()=>page.waitForFunction(()=>!document.getElementById('dlg').open);
+  const expectError=async code=>{await page.waitForFunction(code=>document.querySelector('[data-testid=supervision-packet-error]')?.textContent.includes(code),code);assert.equal(await page.locator('#supervision-import-dialog').evaluate(d=>d.open),true);};
+  const doneImport=async()=>page.waitForFunction(()=>!document.getElementById('supervision-import-dialog').open);
   const workerResult=(result)=>({summary:'Regression run',claimed:[rootId+':c1'],refs:{repos:[],files:[],branches:[],commits:[],prs:[]},tests:[{name:'Regression',result,note:'Fixture result'}],remaining:'',proposedNext:'Review'});
   let u=await step('work');await acknowledge(u);await startImport();
   const wrong=await raw(u,workerResult('FAIL'),{agentId:s.id});
