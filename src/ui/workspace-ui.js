@@ -190,6 +190,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
       el('div', { class: 'small muted' }, `Executor: ${agentName(root.agentId)}${root.supervisorId ? ` · Supervisor: ${agentName(root.supervisorId)}` : ' · no supervisor (you verify)'}${root.dependsOn?.length ? ` · depends on: ${root.dependsOn.map((d) => s.tasks[d]?.title || d).join(', ')}` : ''}${root.writes?.length ? ` · changes: ${root.writes.join(', ')}` : ''}${root.needsContracts?.length ? ` · needs: ${root.needsContracts.join(', ')}` : ''}`),
       el('div', { class: 'next', 'data-testid': 'next-action' }, el('span', { class: 'muted' }, 'Next: '), next.text, ...actionButtons(s, root, next)));
     if (!expanded) return card;
+    if (root.mission) card.append(el('details', { class: 'small', 'data-testid': 'mission-contract' }, el('summary', null, 'Owner mission v' + root.mission.version), ...Object.entries(root.mission).filter(([key]) => key !== 'version').map(([key, value]) => el('div', { class: 'pre' }, key + ': ' + value))));
     if (root.requirements) card.append(el('details', { class: 'small' }, el('summary', null, 'Original requirements'), el('div', { class: 'pre' }, root.requirements)));
     if (!isGroup) {
       card.append(el('ul', { class: 'list small crit', 'data-testid': 'criteria' }, ...root.criteria.map((c) => {
@@ -542,6 +543,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     e.preventDefault();
     const spec = {
       projectId: selProject, title: $('tf-title').value, requirements: $('tf-req').value, executorId: $('tf-exec').value, supervisorId: $('tf-sup').value === '@default' ? undefined : ($('tf-sup').value || null),
+      mission: { objective: $('tf-objective').value, scope: $('tf-scope').value, outOfScope: $('tf-out-scope').value, instructions: $('tf-instructions').value, authority: $('tf-authority').value },
       criteria: lines($('tf-crit').value), subtasks: parseSubtasks($('tf-sub').value), plan: $('tf-plan').checked,
       dependsOn: [...$('tf-deps').selectedOptions].map((o) => o.value), writes: csv($('tf-writes').value), needsContracts: csv($('tf-needs').value), requiresApproval: $('tf-approval').checked,
     };
