@@ -159,7 +159,10 @@ function supervisionCards(o) {
     const report=reports.get(r.id)?.workerReport;
     const assessment=assessWorkerEvidence(report,r.tests || []);
     const failed=assessment.failed;
-    return { evidenceStatus:report?(failed.length?'Reported failing tests: '+failed.join(', '):(assessment.status==='no-structured-evidence'?'No structured evidence supplied':'Worker evidence reported; external verification not established')):'No worker report yet', id:r.id, worker:r.agentId, supervisor:r.supervisorId, title:r.title, objective:r.mission.objective,
+    const repo=report?.refs?.repos || [], commits=report?.refs?.commits || [];
+    const canCheckCommit=repo.length===1&&commits.length===1&&/^[a-f0-9]{40}$/.test(commits[0])&&!report.commitEvidence;
+    const commitEvidence=report?.commitEvidence || null;
+    return { canCheckCommit, commitEvidence, evidenceStatus:report?(failed.length?'Reported failing tests: '+failed.join(', '):(assessment.status==='no-structured-evidence'?'No structured evidence supplied':'Worker evidence reported; external verification not established')):'No worker report yet', id:r.id, worker:r.agentId, supervisor:r.supervisorId, title:r.title, objective:r.mission.objective,
       version:r.mission.version, paused:!!r.missionPaused, status:o.rootStatus?.[r.id] || r.status, verified:p.verified || 0, total:p.items || 0,
       decision:r.lastSupervisorDecision?.action || null, notes:r.lastSupervisorDecision?.notes || '',
       next:next.text || '', unitId:u?.id || null, nextAgent:u?.agentId || null, unitStatus:u?.status || null,
@@ -181,9 +184,11 @@ function renderSupervisionCard(agentId) {
     el('div',{class:'small muted','data-testid':'mission-progress'},r.verified+' / '+r.total+' criteria verified · '+r.status),
     el('progress',{value:r.verified,max:Math.max(1,r.total),'aria-label':'Verified acceptance criteria'}),
     el('div',{class:'small muted','data-testid':'mission-evidence-status'},r.evidenceStatus),
+    r.commitEvidence ? el('div',{class:'small','data-testid':'mission-commit-verified'},'GitHub confirmed commit exists: '+r.commitEvidence.repo+' @ '+r.commitEvidence.sha.slice(0,12)+' (not CI or deployment verification)') : null,
     r.decision ? el('div',{class:'small','data-testid':'mission-decision'},'Supervisor: '+r.decision+' — '+r.notes) : null,
     el('div',{class:'small','data-testid':'mission-next'},r.next),
     el('div',{class:'row'},
+      r.canCheckCommit ? el('button',{'data-testid':'mission-check-commit','data-root-id':r.id,onclick:e=>checkMissionCommit(e.currentTarget.dataset.rootId)},'Check GitHub commit') : null,
       r.unitStatus==='awaiting-operator' ? el('button',{class:'primary','data-testid':'mission-load','data-unit-id':r.unitId,onclick:e=>loadInstruction(e.currentTarget.dataset.unitId).catch(showErr)},'Load next instruction') : null,
       r.unitStatus==='awaiting-response' ? el('button',{class:'primary','data-testid':'mission-import','data-unit-id':r.unitId,onclick:e=>importSupervisionPacket(e.currentTarget.dataset.unitId)},'Import response') : null,
       el('button',{'data-testid':'mission-pause-toggle','data-root-id':r.id,'data-paused':String(r.paused),onclick:e=>call('setMissionPaused',{taskId:e.currentTarget.dataset.rootId,paused:e.currentTarget.dataset.paused!=='true'}).then(()=>setStatus('Mission state updated. No message sent.','ok')).catch(showErr)},r.paused?'Resume mission':'Pause mission'),
@@ -198,6 +203,14 @@ function renderSupervisionCard(agentId) {
     a.role==='supervisor' ? renderReviewQueue(queue, o.agents) : null,
     ...nodes, missions.length>active.length ? el('div',{class:'small muted'},(missions.length-active.length)+' more active missions in Projects & tasks') : null,
     canCreate ? el('div',{class:'row'},el('button',{class:'ghost','data-testid':'new-mission',onclick:()=>createMissionDialog(agentId)},'New mission')) : null);
+}
+
+async function checkMissionCommit(taskId) {
+  try {
+    setStatus('Checking exact reported commit via the paired local backend…','warn');
+    const r=await call('checkMissionCommit',{taskId});
+    setStatus(r.status==='commit-exists'?'GitHub confirms the commit exists; CI and deployment remain unverified.':'Commit unverified: '+r.reason,r.status==='commit-exists'?'ok':'warn');
+  } catch(err){showErr(err);}
 }
 
 function renderReviewQueue(queue, agents) {
