@@ -2,7 +2,7 @@
 
 ## Independent GitHub commit evidence candidate
 
-An operator may explicitly check one unambiguous exact 40-character GitHub commit and one owner/repository reference reported by the latest mission work round. The paired local backend checks project repository registration and uses the existing public read-only GitHub API integration. No new credentials, polling, database schema or service. A matching API result records commit existence only against the exact current round; it never verifies a criterion, CI result, deployment, or conversation content. A prepared review is not rewritten after the check; the recorded evidence is visible in Agents and included in subsequently prepared reviews. Private or inaccessible repositories remain unverified.
+An operator may explicitly check one unambiguous exact 40-character GitHub commit and one owner/repository reference reported by the latest mission work round. The paired local backend checks project repository registration and uses the existing public read-only GitHub API integration. No new credentials, polling, database schema or service. A matching API result records commit existence only against the exact current round; it never verifies a criterion, CI result, deployment, or conversation content. An unsent prepared review is refreshed after a successful check; a stale loaded draft must be explicitly reloaded and confirmed before submission. Already armed/sent reviews are not rewritten. The recorded evidence is visible in Agents and included in subsequently prepared reviews. Private or inaccessible repositories remain unverified.
 
 ## Supervisor evidence and import candidate
 
