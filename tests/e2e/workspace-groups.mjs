@@ -96,6 +96,24 @@ try {
   snapshot=(await request('orchStatus')).data;
   const missionRoot=Object.values(snapshot.tasks).find(t=>t.title==='Supervisor UI mission'&&t.id===t.rootId);
   assert.ok(missionRoot);assert.equal(missionRoot.supervisorId,'fixture-two');assert.equal(missionRoot.mission.scope,'Booking totals only');
+  // Presentation fixture: exercise bounded review queue rendering without sending to any chat.
+  const queueCard=supervisorCard.locator('[data-testid=supervisor-review-queue]');
+  await queueCard.waitFor();
+  assert.match(await queueCard.textContent(),/No outstanding review/);
+  const synthetic={...snapshot,supervisorQueues:{'fixture-two':{
+    current:{unitId:'review-current',rootId:missionRoot.id,workerId:'fixture-one',title:'Current fixture',round:1,status:'awaiting-response'},
+    waiting:[{unitId:'review-next',rootId:'fixture-next',workerId:'fixture-one',title:'Waiting fixture',round:2,status:'queued'}],
+    held:[{unitId:'review-held',rootId:'fixture-held',workerId:'fixture-one',title:'Held fixture',round:1,status:'queued',reason:'Mission paused'}]
+  }}};
+  await page.evaluate(s=>chrome.storage.session.set({orchestrator:s}),synthetic);
+  await page.waitForFunction(()=>document.querySelector('[data-testid=supervisor-queue-count]')?.textContent==='1 current · 1 waiting · 1 held');
+  assert.match(await queueCard.textContent(),/Current fixture/);
+  assert.match(await queueCard.textContent(),/Waiting fixture/);
+  assert.match(await queueCard.textContent(),/Mission paused/);
+  await page.evaluate(s=>chrome.storage.session.set({orchestrator:s}),snapshot);
+  await page.waitForFunction(()=>document.querySelector('[data-testid=supervisor-queue-count]')?.textContent==='0 current · 0 waiting · 0 held');
+  console.log('PASS packaged supervisor queue presentation fixture (no sends, engine tested separately)');
+
   for (const agentId of ['fixture-one','fixture-two']) {
     const start=await request('acStart',{agentId});
     assert.equal(start.ok,false);
