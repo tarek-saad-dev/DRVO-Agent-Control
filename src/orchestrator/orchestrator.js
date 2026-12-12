@@ -112,6 +112,7 @@ export class Orchestrator {
   }
 
   #validateAgentSupervisor(worker, supervisorId) {
+    if (worker.role !== 'executor' || worker.session === 'retired') throw new Error('invalid-worker');
     const supervisor = this.#agent(supervisorId);
     if (worker.id === supervisor.id) throw new Error('supervisor-must-differ');
     if (!worker.projectId || supervisor.projectId !== worker.projectId) throw new Error('cross-project-assignment');
