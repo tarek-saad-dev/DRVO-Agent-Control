@@ -76,6 +76,8 @@ test('static scan: engine.submit has exactly four call sites, all guarded', () =
   assert.match(block, /if \(u\.agentId !== agentId\)[^\n]*throw new Error\('wrong-task-association'\)/);
   assert.match(block, /if \(u\.status !== 'awaiting-operator'\) throw new Error\('not-awaiting-send'\)/);
   assert.match(block, /if \(u\.evidenceRefreshRequired && preparedText!==u\.prepared\) throw new Error\('mission-reload-updated-instruction'\);/);
+  assert.match(block, /const structuredMission = o\.state\.tasks\[u\.rootId\]\?\.mission && \['work','review'\]\.includes\(u\.kind\);/);
+  assert.match(block, /if \(structuredMission && \(!u\.prepared \|\| preparedText !== u\.prepared \|\| command !== u\.prepared\)\) throw new Error\('mission-instruction-modified'\);\s*await o\.beginOperatorSend\(unitId, agentId\);/);
   assert.match(block, /await o\.beginOperatorSend\(unitId, agentId\);/);
   assert.match(sw, /\} catch \(e\) \{\s*r = \{ status: 'unknown'[^\n]*\n\s*\}\s*o\.operatorSent\(unitId,/);
   // 3) mock-page transport: liveConfirmed is never passed, so a live target would also fail policy (live-not-confirmed)

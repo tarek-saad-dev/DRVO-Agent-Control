@@ -584,14 +584,15 @@ function renderTaskStep() {
   box.replaceChildren();
   if (state.taskRef) {
     const t = state.orch.tasks[state.taskRef.unitId];
-    const stale=t.evidenceRefreshRequired && state.taskRef.text!==t.prepared;
+    const structured=!!(state.orch.tasks[t.rootId]?.mission && ['work','review'].includes(t.kind));
+    const stale=(t.evidenceRefreshRequired || structured) && state.taskRef.text!==t.prepared;
     if(stale){
       $('live-confirm').checked=false;
-      box.append(el('div',{class:'warn-text small','data-testid':'mission-stale-instruction'},'New independent evidence is available. Reload the instruction before sending.'),el('button',{'data-testid':'reload-mission-instruction',onclick:()=>loadInstruction(t.id)},'Reload instruction'));
+      box.append(el('div',{class:'warn-text small','data-testid':'mission-stale-instruction'},'The prepared instruction has changed. Reload it before sending.'),el('button',{'data-testid':'reload-mission-instruction',onclick:()=>loadInstruction(t.id)},'Reload instruction'));
     }
     box.append(el('div', null, el('strong', null, 'Task step: '), `${t.kind} · ${rootTitle(t)}`),
-      el('div', { class: 'muted small' }, `Step ${t.id}. You may edit the text; the sent version is fingerprinted and recorded with the task.`),
-      el('div', { class: 'row' }, el('button', { class: 'ghost', 'data-testid': 'detach-task', onclick: () => { if ($('cmd').value === state.taskRef.text) $('cmd').value = ''; state.taskRef = null; renderAll(); } }, 'Detach from task')));
+      el('div', { class: 'muted small' }, structured ? `Step ${t.id}. Mission instructions are locked to preserve the owner scope and evidence. Detach to enter a separate command.` : `Step ${t.id}. You may edit the text; the sent version is fingerprinted and recorded with the task.`),
+      el('div', { class: 'row' }, el('button', { class: 'ghost', 'data-testid': 'detach-task', onclick: () => { if (structured || $('cmd').value === state.taskRef.text) $('cmd').value = ''; $('live-confirm').checked = false; state.taskRef = null; renderAll(); } }, 'Detach from task')));
   } else if (u && u.status === 'awaiting-operator') {
     box.append(el('div', null, el('strong', null, 'Prepared: '), `${u.kind} · ${rootTitle(u)}`),
       el('div', { class: 'row' }, el('button', { class: 'primary', 'data-testid': 'load-step', onclick: () => loadInstruction(u.id) }, 'Load instruction')));
@@ -613,8 +614,11 @@ function renderController() {
   const live = a?.targetId === 'chatgpt';
   $('live-confirm-row').hidden = !live;
   const loaded=state.taskRef && state.orch?.tasks[state.taskRef.unitId];
-  const stale=loaded?.evidenceRefreshRequired && state.taskRef.text!==loaded.prepared;
-  $('btn-send').disabled = !!stale || !a || phase !== 'idle' || !!a.review || !$('cmd').value.trim() || (live && (!state.settings.liveEnabled || !$('live-confirm').checked));
+  const structured=!!(loaded && state.orch?.tasks[loaded.rootId]?.mission && ['work','review'].includes(loaded.kind));
+  const stale=loaded && (loaded.evidenceRefreshRequired || structured) && state.taskRef.text!==loaded.prepared;
+  $('cmd').readOnly = structured;
+  $('btn-testmsg').disabled = structured;
+  $('btn-send').disabled = !!stale || (structured && $('cmd').value!==loaded.prepared) || !a || phase !== 'idle' || !!a.review || !$('cmd').value.trim() || (live && (!state.settings.liveEnabled || !$('live-confirm').checked));
   $('btn-stop').disabled = !a || phase === 'idle' || phase === 'submitting';
   const cmd = $('cmd').value.trim();
   $('preview').hidden = !(a && cmd);

@@ -1341,6 +1341,7 @@ export class Orchestrator {
     const now = this.now();
     // Index the existing order once per pump, not once per agent. Keep FIFO
     // among runnable units, including first-position handovers.
+    let preparedAny = false;
     const byAgent = new Map();
     for (const id of this.state.order) {
       const t=this.state.tasks[id];
@@ -1352,11 +1353,17 @@ export class Orchestrator {
       if (this.#autonomous(agent) || agent.session !== 'active') continue;
       const mine = byAgent.get(agent.id) || [];
       if (mine.some((t) => t.status === 'awaiting-operator' || t.status === 'awaiting-response' || t.status === 'sending' || (t.status==='needs-review' && this.state.tasks[t.rootId]?.mission))) continue;
-      const next = mine.find((t) => this.#runnable(t, now));
-      if (!next) continue;
-      if(!this.#prepareInstruction(next)) continue;
-      this.#set(next, 'awaiting-operator', { preparedHash: textHash(next.prepared) });
+      // A preparation hold is local to that mission, not to the shared agent.
+      // Continue in FIFO order in this same event; do not wait for another pump.
+      for (const next of mine) {
+        if (!this.#runnable(next, now) || !this.#prepareInstruction(next)) continue;
+        this.#set(next, 'awaiting-operator', { preparedHash: textHash(next.prepared) });
+        preparedAny = true;
+        break;
+      }
     }
+    // Save the final prepared state once for the entire pump, not once per agent.
+    if (preparedAny) this.#checkpoint();
   }
 
   // Overflow is an explicit, recoverable hold, not a partial command or a failed send.

@@ -196,7 +196,17 @@ try {
   const expectError=async code=>{await page.waitForFunction(code=>document.querySelector('[data-testid=supervision-packet-error]')?.textContent.includes(code),code);assert.equal(await page.locator('#supervision-import-dialog').evaluate(d=>d.open),true);};
   const doneImport=async()=>page.waitForFunction(()=>!document.getElementById('supervision-import-dialog').open);
   const workerResult=(result)=>({summary:'Regression run',claimed:[rootId+':c1'],refs:{repos:[],files:[],branches:[],commits:[],prs:[]},tests:[{name:'Regression',result,note:'Fixture result'}],remaining:'',proposedNext:'Review'});
-  let u=await step('work');await acknowledge(u);await startImport();
+  let u=await step('work');
+  // An edited or stale structured command must fail before claiming the step or reaching the adapter.
+  for (const [command,preparedText] of [[u.prepared+' changed',u.prepared],[u.prepared,'stale']]) {
+    const denied=await request('send',{agentId:u.agentId,unitId:u.id,command,preparedText,liveConfirmed:false});
+    assert.equal(denied.ok,false,JSON.stringify(denied));
+    assert.match(JSON.stringify(denied),/mission-instruction-modified/);
+    const unchanged=(await snap()).tasks[u.id];
+    assert.equal(unchanged.status,'awaiting-operator');
+    assert.equal(unchanged.attempts,0);
+  }
+  await acknowledge(u);await startImport();
   const wrong=await raw(u,workerResult('FAIL'),{agentId:s.id});
   await paste(wrong);await expectError('packet-identity-mismatch');
   assert.equal(await page.locator('[data-testid=supervision-packet]').inputValue(),wrong);

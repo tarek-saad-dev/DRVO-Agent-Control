@@ -505,3 +505,33 @@ test('oversized latest worker report cannot disappear from a supervisor review',
   assert.equal(restored.state.tasks.t.workerReport.summary,report.summary);
   assert.equal(transport.sent.length,0);
 });
+
+test('oversized review cannot strand the next eligible worker at a shared supervisor',async()=>{
+  const store=new MemoryStore();
+  const {o,transport}=setup(store,'r'.repeat(2000));
+  o.addAgent({id:'w2',projectId:'p',role:'executor',adapterId:'chrome-chatgpt'});
+  o.setAgentSupervisor('w2','s');
+  o.createTask({id:'second',projectId:'p',title:'Short mission',executorId:'w2',criteria:['Independent check'],mission});
+  const pkg=(id,result)=>JSON.stringify({...packetIdentity(o.state.tasks[id],o.state.tasks[o.state.tasks[id].rootId]),result});
+  // Pause the supervisor so both reviews queue before a single resume event.
+  o.pause('s','test');
+  markSent(o,'t');
+  o.operatorPacket('t',packet(o,'t',{...workerResult(['t:c1','t:c2']),summary:'s'.repeat(600),remaining:'r'.repeat(300),proposedNext:'n'.repeat(300)}));
+  markSent(o,'second');
+  o.operatorPacket('second',pkg('second',workerResult(['second:c1'])));
+  o.resume('s');
+  const q=o.supervisorQueues().s;
+  assert.equal(q.current.rootId,'second');
+  assert.equal(q.held.length,1);
+  assert.equal(q.held[0].rootId,'t');
+  assert.equal(q.held[0].reason,'mission-instruction-too-long');
+  const first=o.state.tasks[q.held[0].unitId];
+  assert.equal(first.prepared,null);
+  assert.equal(first.attempts,0);
+  assert.equal(o.state.tasks[q.current.unitId].status,'awaiting-operator');
+  await o.flush();
+  const restored=await Orchestrator.restore({store,transport});
+  assert.equal(restored.supervisorQueues().s.current.rootId,'second');
+  assert.equal(restored.supervisorQueues().s.held[0].rootId,'t');
+  assert.equal(transport.sent.length,0);
+});
