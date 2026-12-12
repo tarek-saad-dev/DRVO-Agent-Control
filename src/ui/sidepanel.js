@@ -643,19 +643,43 @@ packetSource.addEventListener('click',()=>{
 });
 async function loadNextAfterImport(rootId) {
   // Refresh authoritative state after the import, not a possibly stale UI snapshot.
-  const snapshot=await call('orchStatus');
-  const next=snapshot.tasks?.[snapshot.nextActions?.[rootId]?.unitId];
-  if(!next||next.rootId!==rootId||next.status!=='awaiting-operator'||!next.prepared){
+  let snapshot=await call('orchStatus');
+  let next=snapshot.tasks?.[snapshot.nextActions?.[rootId]?.unitId];
+  if(!next||next.rootId!==rootId){
     setStatus('Response recorded. '+(snapshot.nextActions?.[rootId]?.text||'No next instruction is ready.'),'ok');
-    return;
+    return null;
   }
   if($('cmd').value.trim()){
-    setStatus('Response recorded. Next instruction is ready on the mission card. Existing controller draft was preserved.','warn');
-    return;
+    setStatus('Response recorded. Check the mission card for the next step. Existing controller draft was preserved.','warn');
+    return null;
+  }
+  // A closed destination cannot prepare a step until Chrome reconnects it. Only recover
+  // an otherwise eligible queued unit, never bypass a pause, dependency or review hold.
+  let opened=false;
+  const agent=snapshot.agents?.[next.agentId], root=snapshot.tasks[rootId];
+  if(next.status==='queued' && agent?.session==='active' && !agent.availability?.ok &&
+    ['tab-closed','tab-loading','tab-discarded','unknown'].includes(agent.availability?.reason) &&
+    !['paused','stopped'].includes(snapshot.run) && !root.missionPaused && !root.cancelled &&
+    !snapshot.projects?.[next.projectId]?.paused && !next.waitingOn?.length && !next.waitingOnResource &&
+    (!next.requiresApproval||next.approvedToRun) &&
+    !Object.values(snapshot.tasks).some(t=>t.agentId===next.agentId&&['awaiting-operator','awaiting-response','sending','dispatching','needs-review'].includes(t.status))) {
+    const expected=next.id;
+    await call('focusAgentTab',{agentId:next.agentId});
+    opened=true;
+    snapshot=await call('orchStatus');
+    next=snapshot.tasks?.[snapshot.nextActions?.[rootId]?.unitId];
+    if(next?.id!==expected || next.status!=='awaiting-operator'||!next.prepared){
+      setStatus('Response recorded. Next chat opened. Load the instruction from the mission card once it is ready. Nothing sent.','ok');
+      return null;
+    }
+  }
+  if(next.status!=='awaiting-operator'||!next.prepared){
+    setStatus('Response recorded. '+(snapshot.nextActions?.[rootId]?.text||'No next instruction is ready.'),'ok');
+    return null;
   }
   state.orch=snapshot;
   if (!await loadInstruction(next.id)) return null;
-  return next.agentId;
+  return opened ? null : next.agentId;
 }
 $('supervision-import-form').addEventListener('submit',async e=>{
   e.preventDefault();
