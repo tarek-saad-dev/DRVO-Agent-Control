@@ -193,3 +193,43 @@ test('mission cannot change scope or start competing work while awaiting supervi
   assert.match(review.prepared,/reported by worker/);
   assert.equal(o.state.tasks.t.supervisorId,'s');
 });
+
+
+test('mission pause persists, refuses new sends and resumes without duplicate work',async()=>{
+  const store=new MemoryStore();const {o,transport}=setup(store);
+  assert.equal(o.state.tasks.t.status,'awaiting-operator');
+  assert.equal(o.setMissionPaused('t',true),true);
+  assert.equal(o.rootStatus('t'),'paused');
+  assert.equal(o.state.tasks.t.status,'queued');
+  assert.throws(()=>o.beginOperatorSend('t','w'),/not-awaiting-send/);
+  await o.flush();
+  const restored=await Orchestrator.restore({store,transport});
+  assert.equal(restored.rootStatus('t'),'paused');
+  assert.match(restored.handover('w'),/Mission paused by owner/);
+  restored.setMissionPaused('t',false);
+  assert.equal(restored.state.tasks.t.status,'awaiting-operator');
+  assert.equal(restored.state.tasks.t.attempts,0);
+  assert.equal(transport.sent.length,0);
+});
+test('mission pause accepts already-sent result but does not prepare supervisor review until resumed',()=>{
+  const {o}=setup();
+  markSent(o,'t');
+  o.setMissionPaused('t',true);
+  assert.equal(o.nextAction('t').record,true);
+  o.operatorPacket('t',packet(o,'t',workerResult(['t:c1'])));
+  assert.equal(pending(o,'review'),undefined);
+  assert.equal(o.rootStatus('t'),'paused');
+  assert.match(o.handover('s'),/Last worker report/);
+  assert.match(o.handover('s'),/Pending steps/);
+  o.setMissionPaused('t',false);
+  assert.equal(pending(o,'review').agentId,'s');
+});
+test('pausing one mission does not pause its worker or shared supervisor session',()=>{
+  const {o}=setup();
+  o.setMissionPaused('t',true);
+  o.createTask({id:'independent',projectId:'p',title:'Second mission',executorId:'w',criteria:['Second check'],mission});
+  assert.equal(o.state.tasks.independent.status,'awaiting-operator');
+  assert.equal(o.state.agents.w.session,'active');
+  assert.equal(o.state.agents.s.session,'active');
+  assert.equal(o.state.tasks.t.status,'queued');
+});
