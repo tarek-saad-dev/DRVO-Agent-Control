@@ -143,6 +143,7 @@ export function buildHandover(cp, { limit = INSTRUCTION_MAX } = {}) {
   for (const t of cp.tasks) {
     lines.push('', `## ${t.title} [${t.role}] — ${t.status}`);
     if (t.mission) lines.push(formatMission(t.mission));
+    if (t.lastSupervisorDecision) lines.push('Latest supervisor decision: ' + t.lastSupervisorDecision.action + ' — ' + t.lastSupervisorDecision.notes);
     if (t.requirements) lines.push(`Original requirements: ${t.requirements}`);
     lines.push(`Acceptance criteria: ${t.criteria.map((c) => `${c.text} (${c.state})`).join('; ') || '-'}`);
     if (t.checklist.length) lines.push(`Checklist: ${t.checklist.map((s) => `${s.title} (${s.status})`).join('; ')}`);
