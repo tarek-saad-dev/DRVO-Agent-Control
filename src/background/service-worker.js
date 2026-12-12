@@ -535,7 +535,7 @@ const orchHandlers = {
     const id = newId('t');
     const r = o.createTask({
       id, projectId: spec.projectId, title: String(spec.title || '').trim().slice(0, 120) || 'Untitled task',
-      requirements: String(spec.requirements || '').slice(0, 8000), executorId: spec.executorId, supervisorId: spec.supervisorId === undefined ? undefined : (spec.supervisorId || null),
+      requirements: String(spec.requirements || '').slice(0, 8000), mission: spec.mission ?? null, executorId: spec.executorId, supervisorId: spec.supervisorId === undefined ? undefined : (spec.supervisorId || null),
       criteria: (spec.criteria || []).map(String).map((s) => s.trim()).filter(Boolean).slice(0, 30),
       subtasks: (spec.subtasks || []).slice(0, 20), plan: !!spec.plan, dependsOn: spec.dependsOn || [],
       writes: (spec.writes || []).map(String).filter(Boolean), needsContracts: (spec.needsContracts || []).map(String).filter(Boolean),
