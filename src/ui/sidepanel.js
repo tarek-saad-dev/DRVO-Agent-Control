@@ -148,11 +148,14 @@ function supervisorSummary(agentId) {
 // Derive the compact primary Agents view from the existing orchestration snapshot.
 function supervisionCards(o) {
   if (!o) return [];
-  return Object.values(o.tasks || {}).filter(r => r.id === r.rootId && r.kind === 'work' && r.mission && !r.cancelled && o.rootStatus?.[r.id] !== 'accepted').map(r => {
+  const tasks=Object.values(o.tasks || {});
+  const reports=new Map();
+  for (const t of tasks) if (t.kind==='work' && t.workerReport && (!reports.has(t.rootId)||t.round>reports.get(t.rootId).round)) reports.set(t.rootId,t);
+  return tasks.filter(r => r.id === r.rootId && r.kind === 'work' && r.mission && !r.cancelled && o.rootStatus?.[r.id] !== 'accepted').map(r => {
     const next = o.nextActions?.[r.id] || {};
     const u = o.tasks[next.unitId];
     const p = o.progress?.tasks?.[r.id] || {};
-    const report=Object.values(o.tasks).filter(t=>t.rootId===r.id&&t.kind==='work'&&t.workerReport).reduce((last,t)=>!last||t.round>last.round?t:last,null)?.workerReport;
+    const report=reports.get(r.id)?.workerReport;
     const failed=(report?.tests || []).filter(t=>t.result==='FAIL').map(t=>t.name);
     return { evidenceStatus:report?(failed.length?'Reported failing tests: '+failed.join(', '):'Worker evidence reported; external verification not established'):'No worker report yet', id:r.id, worker:r.agentId, supervisor:r.supervisorId, title:r.title, objective:r.mission.objective,
       version:r.mission.version, paused:!!r.missionPaused, status:o.rootStatus?.[r.id] || r.status, verified:p.verified || 0, total:p.items || 0,
