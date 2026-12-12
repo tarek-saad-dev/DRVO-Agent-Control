@@ -15,7 +15,7 @@ const STATUS_LABEL = {
 };
 const CRIT_LABEL = { open: 'open', claimed: 'claimed (unverified)', 'under-review': 'under review', verified: 'verified', rework: 'rework' };
 
-export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction }) {
+export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction, importSupervisionPacket }) {
   const $ = (id) => document.getElementById(id);
   let selProject = null;
   let view = 'tasks';
@@ -292,10 +292,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     const s = snap();
     const root = s.tasks[u.rootId];
     if (root.mission && ['work','review'].includes(u.kind)) {
-      return dialog(`Import ${u.kind === 'review' ? 'supervisor decision' : 'worker result'} — ${root.title}`, [
-        { type: 'note', label: 'Copy the JSON returned by the assigned conversation. The packet must match this task, round, agent and mission version. Nothing is sent automatically.' },
-        { name: 'packet', label: 'Response JSON', type: 'textarea', rows: 12 },
-      ], (v) => act(call('operatorPacket', { unitId: u.id, raw: v.packet }), 'Response packet recorded.'));
+      return importSupervisionPacket(u.id);
     }
     if (u.kind === 'review') {
       const crit = root.criteria.filter((c) => (u.reviewCriteria || []).includes(c.id));

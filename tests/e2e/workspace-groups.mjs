@@ -145,6 +145,77 @@ try {
   assert.equal(snapshot.tasks[missionRoot.id].cancelled,true);
   assert.equal((await page.evaluate(()=>chrome.storage.local.get('settings'))).settings.liveEnabled,false);
   console.log('PASS packaged primary Agents mission creation, shared progress, reload and explicit cancellation without sends');
+  // Entire supervised workflow through the packaged extension and its real message handlers.
+  // All conversation URLs are intercepted locally; manual-send acknowledgements are test fixtures.
+  const html=await readFile('tests/mock/conversation.html','utf8');
+  const js=await readFile('tests/mock/mock.js','utf8');
+  await context.route('https://chatgpt.com/**',route=>{
+    const pathname=new URL(route.request().url()).pathname;
+    if(pathname==='/mock/mock.js')return route.fulfill({contentType:'text/javascript',body:js});
+    if(/^\/c\/[a-f0-9-]+$/.test(pathname))return route.fulfill({contentType:'text/html',body:html});
+    return route.abort();
+  });
+  const bindLocal=async(suffix,name,role)=>{
+    const url='https://chatgpt.com/c/00000000-0000-4000-8000-0000000000'+suffix;
+    const tab=await context.newPage();await tab.goto(url);await tab.waitForSelector('#composer-input');
+    const tabId=await page.evaluate(async url=>(await chrome.tabs.query({})).find(t=>t.url===url)?.id,url);
+    assert.ok(tabId);
+    const r=await request('addAgent',{tabId,name,project:'Supervisor fixture',projectId,role,environment:'Test'});
+    assert.equal(r.ok,true,JSON.stringify(r));
+    return {id:r.data.id,tab};
+  };
+  const w=await bindLocal('11','Packet worker','executor');
+  const s=await bindLocal('12','Packet supervisor','supervisor');
+  assert.equal((await request('setAgentSupervisor',{agentId:w.id,supervisorId:s.id})).ok,true);
+  await request('orchStart');
+  const created=await request('createTask',{projectId,executorId:w.id,title:'Packet lifecycle fixture',criteria:['Verify regression'],mission:{objective:'Verify regression',scope:'Regression only'}});
+  assert.equal(created.ok,true,JSON.stringify(created));
+  const rootId=created.data.id;
+  const snap=async()=> (await request('orchStatus')).data;
+  const step=async(kind)=>{
+    const x=await snap();
+    const u=Object.values(x.tasks).find(t=>t.rootId===rootId&&t.kind===kind&&t.status==='awaiting-operator');
+    assert.ok(u,'Expected prepared '+kind);return u;
+  };
+  const acknowledge=async u=>{
+    const r=await request('operatorSentManually',{unitId:u.id,agentId:u.agentId});
+    assert.equal(r.ok,true,JSON.stringify(r));
+  };
+  const raw=async(u,result,override={})=>{
+    const root=(await snap()).tasks[rootId];
+    return JSON.stringify({protocol:'drvo-supervision/1',kind:u.kind==='work'?'worker-result':'supervisor-decision',projectId,rootId,unitId:u.id,agentId:u.agentId,round:u.round,missionVersion:root.mission.version,result,...override});
+  };
+  const importCard=page.locator('[data-agent-id="'+w.id+'"] [data-mission-id="'+rootId+'"]');
+  await page.bringToFront();
+  const startImport=async()=>{
+    await importCard.locator('[data-testid=mission-import]').click();
+    await page.locator('[data-testid=supervision-packet]').waitFor();
+  };
+  const paste=async value=>{await page.locator('[data-testid=supervision-packet]').fill(value);await page.click('[data-testid=supervision-import-submit]');};
+  const error=page.locator('[data-testid=supervision-packet-error]');
+  const expectError=async code=>{await page.waitForFunction(code=>document.querySelector('[data-testid=supervision-packet-error]')?.textContent.includes(code),code);assert.equal(await page.locator('#supervision-import-dialog').evaluate(d=>d.open),true);};
+  const doneImport=async()=>page.waitForFunction(()=>!document.getElementById('supervision-import-dialog').open);
+  const workerResult=(result)=>({summary:'Regression run',claimed:[rootId+':c1'],refs:{repos:[],files:[],branches:[],commits:[],prs:[]},tests:[{name:'Regression',result,note:'Fixture result'}],remaining:'',proposedNext:'Review'});
+  let u=await step('work');await acknowledge(u);await startImport();
+  const wrong=await raw(u,workerResult('FAIL'),{agentId:s.id});
+  await paste(wrong);await expectError('packet-identity-mismatch');
+  assert.equal(await page.locator('[data-testid=supervision-packet]').inputValue(),wrong);
+  await paste('```json\n'+await raw(u,workerResult('FAIL'))+'\n```');await doneImport();
+  u=await step('review');assert.equal(u.agentId,s.id);await acknowledge(u);await startImport();
+  const approve={action:'COMPLETE',verdict:'approved',notes:'Fixture approval',reworkCriteria:[],evidence:'Fixture evidence'};
+  await paste(await raw(u,approve));await expectError('mission-reported-tests-failed');
+  await paste(await raw(u,{action:'VERIFY',verdict:'rework',notes:'Rerun Regression',reworkCriteria:[rootId+':c1'],evidence:'Reported failure'}));await doneImport();
+  u=await step('work');assert.match(u.prepared,/Regression/);await acknowledge(u);await startImport();
+  await paste(await raw(u,workerResult('PASS')));await doneImport();
+  u=await step('review');await acknowledge(u);await startImport();await paste(await raw(u,approve));await doneImport();
+  const final=await snap();
+  assert.equal(final.rootStatus[rootId],'accepted');
+  assert.equal(final.progress.tasks[rootId].verified,1);
+  assert.equal(final.tasks[rootId].lastSupervisorDecision.evidenceAssessment.independentlyVerified,false);
+  assert.equal((await page.evaluate(()=>chrome.storage.local.get('settings'))).settings.liveEnabled,false);
+  await w.tab.close();await s.tab.close();
+  console.log('PASS packaged supervised lifecycle: identity rejection, retained input, fenced import, failed evidence refusal, correction, acceptance; no live sends');
+
 
 
 } finally { await context?.close(); await rm(profile,{recursive:true,force:true}); }

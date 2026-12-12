@@ -3,6 +3,7 @@ import { classifyUrl, ERRORS, DEFAULT_SETTINGS } from '../lib/policy.js';
 import { AC_DEFAULTS, AC_LIMITS, STOP_TEXT } from '../lib/auto-continue.js';
 import { supports, adapterForTarget } from '../adapters/capabilities.js';
 
+import { assessWorkerEvidence } from '../orchestrator/supervision-packet.js';
 import { initWorkspaceUI } from './workspace-ui.js';
 import { getUpdateNotice, updateNoticeLabel } from '../lib/update-notice.js';
 import { workspaceAgentGroups, workspaceGroupOptions, workspaceGroupLabel } from '../lib/workspace-groups.js';
@@ -148,11 +149,17 @@ function supervisorSummary(agentId) {
 // Derive the compact primary Agents view from the existing orchestration snapshot.
 function supervisionCards(o) {
   if (!o) return [];
-  return Object.values(o.tasks || {}).filter(r => r.id === r.rootId && r.kind === 'work' && r.mission && !r.cancelled && o.rootStatus?.[r.id] !== 'accepted').map(r => {
+  const tasks=Object.values(o.tasks || {});
+  const reports=new Map();
+  for (const t of tasks) if (t.kind==='work' && t.workerReport && (!reports.has(t.rootId)||t.round>reports.get(t.rootId).round)) reports.set(t.rootId,t);
+  return tasks.filter(r => r.id === r.rootId && r.kind === 'work' && r.mission && !r.cancelled && o.rootStatus?.[r.id] !== 'accepted').map(r => {
     const next = o.nextActions?.[r.id] || {};
     const u = o.tasks[next.unitId];
     const p = o.progress?.tasks?.[r.id] || {};
-    return { id:r.id, worker:r.agentId, supervisor:r.supervisorId, title:r.title, objective:r.mission.objective,
+    const report=reports.get(r.id)?.workerReport;
+    const assessment=assessWorkerEvidence(report,r.tests || []);
+    const failed=assessment.failed;
+    return { evidenceStatus:report?(failed.length?'Reported failing tests: '+failed.join(', '):(assessment.status==='no-structured-evidence'?'No structured evidence supplied':'Worker evidence reported; external verification not established')):'No worker report yet', id:r.id, worker:r.agentId, supervisor:r.supervisorId, title:r.title, objective:r.mission.objective,
       version:r.mission.version, paused:!!r.missionPaused, status:o.rootStatus?.[r.id] || r.status, verified:p.verified || 0, total:p.items || 0,
       decision:r.lastSupervisorDecision?.action || null, notes:r.lastSupervisorDecision?.notes || '',
       next:next.text || '', unitId:u?.id || null, nextAgent:u?.agentId || null, unitStatus:u?.status || null,
@@ -173,6 +180,7 @@ function renderSupervisionCard(agentId) {
     el('div',{class:'small',dir:'auto'},r.objective),
     el('div',{class:'small muted','data-testid':'mission-progress'},r.verified+' / '+r.total+' criteria verified · '+r.status),
     el('progress',{value:r.verified,max:Math.max(1,r.total),'aria-label':'Verified acceptance criteria'}),
+    el('div',{class:'small muted','data-testid':'mission-evidence-status'},r.evidenceStatus),
     r.decision ? el('div',{class:'small','data-testid':'mission-decision'},'Supervisor: '+r.decision+' — '+r.notes) : null,
     el('div',{class:'small','data-testid':'mission-next'},r.next),
     el('div',{class:'row'},
@@ -510,27 +518,43 @@ async function loadInstruction(unitId) {
   renderAll();
 }
 
+const packetDialog=$('supervision-import-dialog');
+const packetField=$('supervision-import-text');
+const packetError=$('supervision-import-error');
+const packetSubmit=$('supervision-import-submit');
+const packetCancel=$('supervision-import-cancel');
+let packetUnitId=null, packetBusy=false;
+
 function importSupervisionPacket(unitId) {
-  const u = state.orch?.tasks?.[unitId];
-  const root = u && state.orch.tasks[u.rootId];
-  if (!u || u.status !== 'awaiting-response' || !root?.mission || !['work','review'].includes(u.kind)) return setStatus('No supervision response is awaiting import.', 'warn');
-  const dlg = $('dlg');
-  const save = $('dlg-ok');
-  const field = el('textarea', { rows: 12, maxlength: 12000, 'data-testid': 'supervision-packet' });
-  $('dlg-body').replaceChildren(
-    el('h3', null, u.kind === 'review' ? 'Import supervisor decision' : 'Import worker result'),
-    el('p', { class: 'small muted' }, 'Paste the exact JSON returned by the assigned conversation for ' + root.title + '. No automatic send.'),
-    el('label', null, 'Response JSON', field));
-  save.disabled = false;
-  save.textContent = 'Import';
-  dlg.onclose = async () => {
-    if (dlg.returnValue !== 'ok') return;
-    try { await call('operatorPacket', { unitId, raw: field.value }); setStatus('Response packet recorded.', 'ok'); }
-    catch (err) { showErr(err); }
-  };
-  dlg.returnValue = '';
-  dlg.showModal();
+  const u=state.orch?.tasks?.[unitId];
+  const root=u&&state.orch.tasks[u.rootId];
+  if(!u||u.status!=='awaiting-response'||!root?.mission||!['work','review'].includes(u.kind))return setStatus('No supervision response is awaiting import.','warn');
+  if(packetDialog.open||packetBusy)return;
+  packetUnitId=unitId;
+  packetField.value='';packetError.textContent='';
+  $('supervision-import-title').textContent=u.kind==='review'?'Import supervisor decision':'Import worker result';
+  $('supervision-import-note').textContent='Paste the response JSON (a single code fence is also accepted) from the assigned conversation for '+root.title+'. No automatic send.';
+  packetDialog.showModal();
 }
+$('supervision-import-form').addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(packetBusy||!packetUnitId||!packetDialog.open)return;
+  packetBusy=true;packetSubmit.disabled=true;packetCancel.disabled=true;packetError.textContent='';
+  try{
+    await call('operatorPacket',{unitId:packetUnitId,raw:packetField.value});
+    packetDialog.close();
+    setStatus('Response packet recorded.','ok');
+  }catch(err){
+    packetError.textContent=String(err?.message||err);
+    showErr(err);
+  }finally{packetBusy=false;packetSubmit.disabled=false;packetCancel.disabled=false;}
+});
+packetCancel.addEventListener('click',()=>{if(!packetBusy)packetDialog.close();});
+packetDialog.addEventListener('cancel',e=>{if(packetBusy)e.preventDefault();});
+packetDialog.addEventListener('close',()=>{
+  if(packetDialog.open)return;
+  packetUnitId=null;packetField.value='';packetError.textContent='';
+});
 
 function renderTaskStep() {
   const a = selected();
@@ -863,6 +887,6 @@ load().then(async () => {
   try { state.orch = await call('orchStatus'); } catch { /* engine loading */ }
   call('checkUpdate').catch(() => {}).finally(renderDeploy);
   renderDeploy();
-  if (isWorkspace) ws = initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction });
+  if (isWorkspace) ws = initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction, importSupervisionPacket });
   renderAll();
 });

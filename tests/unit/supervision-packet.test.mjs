@@ -301,3 +301,68 @@ test('shared supervisor serializes worker reviews in FIFO order and rejects cros
   assert.equal(restored.supervisorQueues().s.current.rootId,'task-w2');
   assert.equal(transport.sent.length,0);
 });
+
+
+test('reported failure in the tenth test cannot be approved or silently dropped',()=>{
+  const {o}=setup();markSent(o,'t');
+  const result=workerResult(['t:c1','t:c2']);
+  result.tests=Array.from({length:10},(_,i)=>({name:'Check '+i,result:i===9?'FAIL':'PASS',note:'Worker reported'}));
+  o.operatorPacket('t',packet(o,'t',result));
+  const review=pending(o,'review');markSent(o,review.id);
+  assert.equal(o.state.tasks.t.workerReport.tests.length,10);
+  for(const decision of [{...reviewResult(),action:'COMPLETE'},reviewResult()]){
+    assert.throws(()=>o.operatorPacket(review.id,packet(o,review.id,decision)),/mission-reported-tests-failed/);
+  }
+  assert.equal(o.state.tasks[review.id].status,'awaiting-response');
+  assert.ok(o.state.tasks.t.criteria.every(c=>c.state==='under-review'));
+  o.operatorPacket(review.id,packet(o,review.id,{...reviewResult('rework'),action:'VERIFY'}));
+  const next=pending(o,'work');assert.ok(next);
+  assert.equal(o.state.tasks.t.lastSupervisorDecision.evidenceAssessment.independentlyVerified,false);
+  assert.deepEqual(o.state.tasks.t.lastSupervisorDecision.evidenceAssessment.failed,['Check 9']);
+  markSent(o,next.id);
+  const corrected=workerResult(['t:c1','t:c2']);
+  corrected.tests.push({name:'Check 9',result:'PASS',note:'Rerun reported'});
+  o.operatorPacket(next.id,packet(o,next.id,corrected));
+  const final=pending(o,'review');markSent(o,final.id);
+  o.operatorPacket(final.id,packet(o,final.id,{...reviewResult(),action:'COMPLETE'}));
+  assert.equal(o.rootStatus('t'),'accepted');
+  assert.equal(o.state.tasks.t.lastSupervisorDecision.evidenceAssessment.status,'reported-only');
+  assert.equal(o.state.tasks.t.lastSupervisorDecision.evidenceAssessment.independentlyVerified,false);
+});
+test('absence of structured evidence is distinguished from worker-reported passing tests',()=>{
+  const {o}=setup();markSent(o,'t');
+  const result=workerResult(['t:c1']);
+  result.refs={repos:[],files:[],branches:[],commits:[],prs:[]};result.tests=[];
+  o.operatorPacket('t',packet(o,'t',result));
+  const review=pending(o,'review');
+  assert.match(review.prepared,/no-structured-evidence/);
+  markSent(o,review.id);
+  o.operatorPacket(review.id,packet(o,review.id,{...reviewResult('rework'),action:'VERIFY'}));
+  assert.equal(o.state.tasks.t.lastSupervisorDecision.evidenceAssessment.status,'no-structured-evidence');
+  assert.equal(o.state.tasks.t.lastSupervisorDecision.evidenceAssessment.independentlyVerified,false);
+});
+
+test('omitting a previously failed test does not clear it in a later report',()=>{
+  const {o}=setup();markSent(o,'t');
+  const r=workerResult(['t:c1','t:c2']);
+  r.tests=[{name:'Regression',result:'FAIL',note:'Failed'}];
+  o.operatorPacket('t',packet(o,'t',r));
+  const review=pending(o,'review');markSent(o,review.id);
+  o.operatorPacket(review.id,packet(o,review.id,{...reviewResult('rework'),action:'VERIFY'}));
+  const next=pending(o,'work');markSent(o,next.id);
+  o.operatorPacket(next.id,packet(o,next.id,workerResult(['t:c1','t:c2'])));
+  const second=pending(o,'review');markSent(o,second.id);
+  assert.throws(()=>o.operatorPacket(second.id,packet(o,second.id,{...reviewResult(),action:'COMPLETE'})),/mission-reported-tests-failed/);
+  assert.throws(()=>o.verifyCriteria('t',['t:c1'],{note:'Manual approval'}),/mission-reported-tests-failed/);
+});
+
+test('only a whole pasted JSON code fence is accepted; identity validation still applies',()=>{
+  const {o}=setup();markSent(o,'t');
+  const raw=packet(o,'t',workerResult(['t:c1']));
+  assert.throws(()=>o.operatorPacket('t','Explanation before JSON\n'+raw),/packet-invalid-json/);
+  assert.throws(()=>o.operatorPacket('t','```json\n'+packet(o,'t',workerResult(['t:c1']),{agentId:'s'})+'\n```'),/packet-identity-mismatch/);
+  assert.throws(()=>o.operatorPacket('t','```json\n'+raw+'\n```\nAnother response'),/packet-invalid-json/);
+  assert.equal(o.state.tasks.t.status,'awaiting-response');
+  o.operatorPacket('t','```json\r\n'+raw+'\r\n```');
+  assert.ok(pending(o,'review'));
+});

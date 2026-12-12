@@ -1,5 +1,9 @@
 # Architecture — DRVO Agent Control 0.2.5 (Phase 02 + readiness and Auto Continue)
 
+## Supervisor evidence and import candidate
+
+Mission reviews now reject approval while any worker-reported failed test remains unresolved by a passing rerun of the same normalized test name. Reports with missing structured evidence, reported results and unresolved failures are distinguished; this is consistency validation, not independent verification of external systems. Operator-pasted whole JSON code fences are accepted, with unchanged identity validation. Primary Agents import preserves the pasted response on validation errors and clears it on close.
+
 ## Shared supervisor review queue candidate
 
 The review queue is derived from existing task order, not a second persisted scheduler. Each supervisor sees one outstanding review plus FIFO runnable and held reviews. Paused missions do not block eligible reviews from other workers; a resumed review returns to its original queue position without preempting an outstanding review. The Agents UI shows the current review first and bounded waiting/held lists. Existing task association and per-send confirmation remain mandatory. The operator preparation loop builds one agent index per pump rather than scanning all tasks per agent.

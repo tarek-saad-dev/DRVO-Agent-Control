@@ -34,8 +34,11 @@ export function eligibleCriteria(unit, root) {
 export function parseSupervisionPacket(raw, unit, root) {
   requireThat(root?.mission && ['work','review'].includes(unit.kind), 'packet-not-supervised');
   requireThat(typeof raw === 'string' && raw.length <= PACKET_MAX, 'packet-invalid-size');
+  // Accept a single whole-response JSON code fence, never extract JSON from surrounding prose.
+  const trimmed = raw.trim();
+  const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(trimmed);
   let packet;
-  try { packet = JSON.parse(raw); } catch { throw new Error('packet-invalid-json'); }
+  try { packet = JSON.parse(fenced ? fenced[1] : trimmed); } catch { throw new Error('packet-invalid-json'); }
   const identity = packetIdentity(unit, root);
   exactKeys(packet, [...Object.keys(identity), 'result']);
   for (const [key, value] of Object.entries(identity)) requireThat(packet[key] === value, 'packet-identity-mismatch');
@@ -55,6 +58,7 @@ export function parseSupervisionPacket(raw, unit, root) {
       requireThat(['PASS','FAIL'].includes(t.result), 'packet-invalid-test-result');
       return { name: text(t.name,120,true), result: t.result, note: text(t.note,200) };
     });
+    requireThat(new Set(tests.map(t=>t.name.toLowerCase())).size===tests.length,'packet-duplicate-test');
     return { ...identity, result: { summary: text(r.summary,600,true), claimed: criteria(r.claimed), refs, tests, remaining: text(r.remaining,300), proposedNext: text(r.proposedNext,300) } };
   }
   const hasAction = plain(r) && Object.prototype.hasOwnProperty.call(r,'action');
@@ -67,6 +71,17 @@ export function parseSupervisionPacket(raw, unit, root) {
   return { ...identity, result: { verdict: r.verdict, ...(action ? { action } : {}), notes: text(r.notes,600,true), reworkCriteria: affected, evidence: text(r.evidence,500,true) } };
 }
 
+/** Assess worker-reported evidence only. This is not external source verification. */
+export function assessWorkerEvidence(report, history=[]) {
+  const tests=Array.isArray(report?.tests)?report.tests:[];
+  const latest=new Map();
+  for (const t of [...history,...tests]) if (typeof t.name==='string' && ['PASS','FAIL'].includes(t.result)) latest.set(t.name.trim().toLowerCase(),t);
+  const failed=[...latest.values()].filter(t=>t.result==='FAIL').map(t=>t.name);
+  const refs=Object.values(report?.refs || {}).reduce((n,v)=>n+(Array.isArray(v)?v.length:0),0);
+  return {source:'worker-reported',status:failed.length?'reported-failure':tests.length||refs?'reported-only':'no-structured-evidence',
+    failed, testCount:tests.length, referenceCount:refs, independentlyVerified:false};
+}
+
 export function packetPrompt(unit, root) {
   const identity = packetIdentity(unit,root);
   const result = unit.kind === 'work'
@@ -75,6 +90,6 @@ export function packetPrompt(unit, root) {
   const ids = eligibleCriteria(unit,root).map(c=>c.id).join(', ');
   return ['Return one JSON object for manual import into DRVO; preserve the exact identity fields. No markdown fences. Do not invent evidence.',
     JSON.stringify({...identity,result}), 'Allowed criterion IDs: ' + (ids || '(none)'),
-    unit.kind === 'work' ? 'claimed contains only completed criterion IDs; tests contain {name,result: PASS or FAIL,note}. Report partial work honestly.' : 'Choose exactly one action. CONTINUE/COMPLETE use approved; all other actions use rework. COMPLETE requires all criteria verified. REDIRECT/REWORK/VERIFY/PRIORITIZE request targeted next work; STOP_LOOP/ESCALATE hold for the owner. Never claim evidence you did not check. reworkCriteria contains only affected IDs.'
+    unit.kind === 'work' ? 'claimed contains only completed criterion IDs; tests contain {name,result: PASS or FAIL,note}. Report partial work honestly.' : 'Choose exactly one action. CONTINUE/COMPLETE use approved; all other actions use rework. COMPLETE requires all criteria verified. REDIRECT/REWORK/VERIFY/PRIORITIZE request targeted next work; STOP_LOOP/ESCALATE hold for the owner. Use independently accessible tools, when available, to check the exact commit, CI run, deployment or test result rather than repeating worker claims. State the actual source checked and what remains unverified. A reported failing test must be rerun with the same name and PASS before approval. Never claim evidence you did not check. reworkCriteria contains only affected IDs.'
   ].join('\n');
 }
