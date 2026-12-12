@@ -116,6 +116,29 @@ try {
   assert.equal(snapshot.tasks[missionRoot.id].mission.scope,'Booking totals only');
   assert.equal(snapshot.agents['fixture-two'].missionDefaults.scope,'New future scope');
   console.log('PASS supervisor defaults persisted, prefilled and isolated from existing missions');
+  // Team overview uses orchestration project identity, not the display group or default link alone.
+  const dashboard=supervisorCard.locator('[data-testid=supervisor-dashboard]');
+  await dashboard.waitFor();
+  assert.equal(await dashboard.locator('[data-testid=supervisor-team-counts]').textContent(),'1 workers · 1 active · 0 accepted · 0 held');
+  assert.match(await dashboard.locator('[data-testid=supervisor-team-progress]').textContent(),/0 \/ 2 criteria verified/);
+  assert.match(await dashboard.locator('[data-worker-id="fixture-one"]').textContent(),/Supervisor UI mission/);
+  const dashboardFixture={...snapshot,agents:{...snapshot.agents,
+    'fixture-team-peer':{id:'fixture-team-peer',name:'Peer worker',role:'executor',projectId,session:'active',defaultSupervisorId:null},
+    'fixture-foreign-peer':{id:'fixture-foreign-peer',name:'FOREIGN TEAM FIXTURE',role:'executor',projectId:'different-project',session:'active',defaultSupervisorId:'fixture-two'}},
+    tasks:{...snapshot.tasks,
+      'fixture-team-held':{...missionRoot,id:'fixture-team-held',rootId:'fixture-team-held',agentId:'fixture-team-peer',title:'Held peer task'},
+      'fixture-foreign-task':{...missionRoot,id:'fixture-foreign-task',rootId:'fixture-foreign-task',projectId:'different-project',agentId:'fixture-foreign-peer',title:'FOREIGN TASK FIXTURE'}},
+    rootStatus:{...snapshot.rootStatus,'fixture-team-held':'blocked','fixture-foreign-task':'accepted'},
+    progress:{...snapshot.progress,tasks:{...snapshot.progress.tasks,'fixture-team-held':{verified:1,items:2},'fixture-foreign-task':{verified:99,items:99}}}};
+  await page.evaluate(s=>chrome.storage.session.set({orchestrator:s}),dashboardFixture);
+  await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-two"] [data-testid=supervisor-team-counts]')?.textContent==='2 workers · 2 active · 0 accepted · 1 held');
+  assert.match(await dashboard.locator('[data-testid=supervisor-team-progress]').textContent(),/1 \/ 4 criteria verified/);
+  assert.equal(await dashboard.locator('[data-testid=supervisor-worker-row]').first().getAttribute('data-worker-id'),'fixture-team-peer');
+  assert.match(await dashboard.textContent(),/Held peer task/);
+  assert.doesNotMatch(await dashboard.textContent(),/FOREIGN TEAM FIXTURE|FOREIGN TASK FIXTURE/);
+  await page.evaluate(s=>chrome.storage.session.set({orchestrator:s}),snapshot);
+  await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-two"] [data-testid=supervisor-team-counts]')?.textContent==='1 workers · 1 active · 0 accepted · 0 held');
+  console.log('PASS team overview counts, explicit assignment, held priority and project isolation');
   // Presentation fixture: exercise bounded review queue rendering without sending to any chat.
   const queueCard=supervisorCard.locator('[data-testid=supervisor-review-queue]');
   await queueCard.waitFor();
@@ -154,6 +177,7 @@ try {
   await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-one"] [data-testid=mission-pause-toggle]')?.textContent==='Pause mission');
   snapshot=(await request('orchStatus')).data;
   assert.equal(snapshot.tasks[missionRoot.id].missionPaused,false);
+  await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-two"] [data-testid=supervisor-team-counts]')?.textContent==='1 workers · 1 active · 0 accepted · 0 held');
   console.log('PASS mission pause/resume persisted and shared in Agents cards');
   await mission.locator('[data-testid=mission-cancel]').click();
   await page.click('[data-testid=dlg-cancel]');
@@ -344,6 +368,9 @@ try {
   const final=await snap();
   assert.equal(final.rootStatus[rootId],'accepted');
   assert.equal(final.progress.tasks[rootId].verified,1);
+  const finalDashboard=supCard.locator('[data-testid=supervisor-dashboard]');
+  await page.waitForFunction(id=>document.querySelector('[data-agent-id="'+id+'"] [data-testid=supervisor-team-counts]')?.textContent==='1 workers · 0 active · 1 accepted · 0 held',s.id);
+  assert.match(await finalDashboard.locator('[data-testid=supervisor-team-progress]').textContent(),/1 \/ 1 criteria verified/);
   assert.equal(final.tasks[rootId].lastSupervisorDecision.evidenceAssessment.independentlyVerified,false);
   assert.equal((await page.evaluate(()=>chrome.storage.local.get('settings'))).settings.liveEnabled,false);
   await w.tab.close();await s.tab.close();
