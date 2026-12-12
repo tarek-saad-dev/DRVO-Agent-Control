@@ -518,47 +518,43 @@ async function loadInstruction(unitId) {
   renderAll();
 }
 
+const packetDialog=$('supervision-import-dialog');
+const packetField=$('supervision-import-text');
+const packetError=$('supervision-import-error');
+const packetSubmit=$('supervision-import-submit');
+const packetCancel=$('supervision-import-cancel');
+let packetUnitId=null, packetBusy=false;
+
 function importSupervisionPacket(unitId) {
-  const u = state.orch?.tasks?.[unitId];
-  const root = u && state.orch.tasks[u.rootId];
-  if (!u || u.status !== 'awaiting-response' || !root?.mission || !['work','review'].includes(u.kind)) return setStatus('No supervision response is awaiting import.', 'warn');
-  const dlg = $('dlg'), form=$('dlg-form'), save=$('dlg-ok'), cancel=$('dlg-cancel');
-  if(dlg.open) return;
-  const field = el('textarea', { rows: 12, maxlength: 12000, 'data-testid': 'supervision-packet' });
-  const error=el('div',{role:'alert',class:'small','data-testid':'supervision-packet-error'});
-  $('dlg-body').replaceChildren(
-    el('h3', null, u.kind === 'review' ? 'Import supervisor decision' : 'Import worker result'),
-    el('p', { class: 'small muted' }, 'Paste the response JSON (a single code fence is also accepted) from the assigned conversation for ' + root.title + '. No automatic send.'),
-    el('label', null, 'Response JSON', field),error);
-  save.disabled=false;cancel.disabled=false;save.textContent='Import';
-  let busy=false;
-  const submit=async e=>{
-    if(e.submitter!==save)return;
-    e.preventDefault();
-    if(busy)return;
-    busy=true;save.disabled=true;cancel.disabled=true;error.textContent='';
-    try{
-      await call('operatorPacket',{unitId,raw:field.value});
-      dlg.close('imported');
-      setStatus('Response packet recorded.','ok');
-    }catch(err){
-      error.textContent=String(err?.message||err);
-      showErr(err);
-    }finally{busy=false;save.disabled=false;cancel.disabled=false;}
-  };
-  const preventCancel=e=>{if(busy)e.preventDefault();};
-  form.addEventListener('submit',submit);
-  dlg.addEventListener('cancel',preventCancel);
-  dlg.onclose=()=>{
-    form.removeEventListener('submit',submit);
-    dlg.removeEventListener('cancel',preventCancel);
-    field.value='';
-    save.disabled=false;cancel.disabled=false;
-    dlg.onclose=null;
-  };
-  dlg.returnValue='';
-  dlg.showModal();
+  const u=state.orch?.tasks?.[unitId];
+  const root=u&&state.orch.tasks[u.rootId];
+  if(!u||u.status!=='awaiting-response'||!root?.mission||!['work','review'].includes(u.kind))return setStatus('No supervision response is awaiting import.','warn');
+  if(packetDialog.open||packetBusy)return;
+  packetUnitId=unitId;
+  packetField.value='';packetError.textContent='';
+  $('supervision-import-title').textContent=u.kind==='review'?'Import supervisor decision':'Import worker result';
+  $('supervision-import-note').textContent='Paste the response JSON (a single code fence is also accepted) from the assigned conversation for '+root.title+'. No automatic send.';
+  packetDialog.showModal();
 }
+$('supervision-import-form').addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(packetBusy||!packetUnitId||!packetDialog.open)return;
+  packetBusy=true;packetSubmit.disabled=true;packetCancel.disabled=true;packetError.textContent='';
+  try{
+    await call('operatorPacket',{unitId:packetUnitId,raw:packetField.value});
+    packetDialog.close();
+    setStatus('Response packet recorded.','ok');
+  }catch(err){
+    packetError.textContent=String(err?.message||err);
+    showErr(err);
+  }finally{packetBusy=false;packetSubmit.disabled=false;packetCancel.disabled=false;}
+});
+packetCancel.addEventListener('click',()=>{if(!packetBusy)packetDialog.close();});
+packetDialog.addEventListener('cancel',e=>{if(packetBusy)e.preventDefault();});
+packetDialog.addEventListener('close',()=>{
+  if(packetDialog.open)return;
+  packetUnitId=null;packetField.value='';packetError.textContent='';
+});
 
 function renderTaskStep() {
   const a = selected();
