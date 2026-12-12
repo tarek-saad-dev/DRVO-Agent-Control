@@ -121,9 +121,9 @@ export class Orchestrator {
       if (!url) return null;
       try {
         const parsed = new URL(url);
-        const match = /\\/c\\/([^/]+)\\/?$/.exec(parsed.pathname);
-        return match && ['chatgpt.com', 'chat.openai.com'].includes(parsed.hostname)
-          ? 'chatgpt:' + match[1] : parsed.origin + parsed.pathname.replace(/\\/$/, '');
+        const parts = parsed.pathname.split('/').filter(Boolean);
+        const match = parts.length >= 2 && parts[parts.length - 2] === 'c' ? parts[parts.length - 1] : null;
+        return match && ['chatgpt.com', 'chat.openai.com'].includes(parsed.hostname) ? 'chatgpt:' + match : parsed.origin + (parsed.pathname.endsWith('/') ? parsed.pathname.slice(0, -1) : parsed.pathname);
       } catch { return url; }
     };
     const left = identity(worker), right = identity(supervisor);
