@@ -441,6 +441,7 @@ async function main() {
     const ws = await context.newPage();
     await ws.setViewportSize({ width: 1600, height: 1100 });
     await ws.goto(`chrome-extension://${extId}/src/ui/sidepanel.html?view=workspace`);
+    await ws.locator('#workspace-advanced').click();
     await ws.evaluate(`document.getElementById('advanced-workspace').open = true`);
     await ws.waitForSelector('[data-testid=orchestration]', { state: 'visible' });
     await ws.fill('[data-testid=project-name]', 'Sim Project');
@@ -530,6 +531,7 @@ async function main() {
     const ws = await context.newPage();
     await ws.setViewportSize({ width: 1600, height: 1100 });
     await ws.goto(`chrome-extension://${extId}/src/ui/sidepanel.html?view=workspace`);
+    await ws.locator('#workspace-advanced').click();
     await ws.evaluate(`document.getElementById('advanced-workspace').open = true`);
     await ws.waitForSelector('[data-testid=orchestration]', { state: 'visible' });
     await ws.click(`[data-testid=orch-project][data-project-id="${proj}"] strong`);
@@ -607,6 +609,7 @@ async function main() {
     const ws = await context.newPage();
     await ws.setViewportSize({ width: 1600, height: 1100 });
     await ws.goto(`chrome-extension://${extId}/src/ui/sidepanel.html?view=workspace`);
+    await ws.locator('#workspace-advanced').click();
     await ws.evaluate(`document.getElementById('advanced-workspace').open = true`);
     await ws.waitForSelector('[data-testid=orchestration]', { state: 'visible' });
     const cells = await ws.$$eval('[data-testid=cap-cell]', (els) => els.map((e) => ({ a: e.dataset.adapter, c: e.dataset.cap, av: e.dataset.available, t: e.textContent })));

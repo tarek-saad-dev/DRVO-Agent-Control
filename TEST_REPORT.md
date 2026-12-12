@@ -590,3 +590,6 @@ User-provided terminal output: 205/205 root unit tests passed on Node 22.23.2; n
 
 ## Candidate CI follow-up
 Exact fe7975b4 operator Windows QA passed 205 units, build, 7 layout widths and all 11 workspace scenarios. GitHub run 49014246779 Windows job passed; Linux passed units, central/update tests, release build and layout, but second cockpit setup test read the previous success feedback before the second operation completed. Fix: clear feedback at dialog open, track editing/saving/saved/error, disable setup while busy, and mark saved only after refreshed snapshot. Regression asserts fresh editing state and waits for fresh saved state. CI rerun required; no release approval.
+
+## v0.6.0 candidate — onboarding
+Five unit scenarios cover empty project, supervisor-first binding, isolation and manual startup text. Packaged workspace regression adds scratch project creation, real-shaped mock URL binding, worker linking, stale-tab refusal, focused navigation and zero sends. Advanced regression selects the Advanced view explicitly. CI and live operator verification pending.

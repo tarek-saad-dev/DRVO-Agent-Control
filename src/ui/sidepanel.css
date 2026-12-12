@@ -238,3 +238,33 @@ body.workspace #cockpit-projects {scroll-margin-top:84px;}
 
 .task-advanced {border:1px solid var(--line);border-radius:7px;padding:8px;margin-top:8px;}
 .task-advanced summary {margin:0;}
+
+/* Focused workspace pages; the old layout remains accessible under Advanced. */
+#focused-project-header {display:none}
+body.workspace[data-workspace-screen]:not([data-workspace-screen="advanced"]) .col-main > *,body.workspace[data-workspace-screen]:not([data-workspace-screen="advanced"]) .col-side > * {display:none}
+body.workspace[data-workspace-screen="projects"] #project-cockpit,body.workspace[data-workspace-screen="agents"] .agents-primary,body.workspace[data-workspace-screen="agents"] section[aria-labelledby="h-ws"],body.workspace[data-workspace-screen="agents"] section[aria-labelledby="h-cmd"],body.workspace[data-workspace-screen="attention"] section[aria-labelledby="h-queues"],body.workspace[data-workspace-screen="attention"] section[aria-labelledby="h-cmd"],body.workspace[data-workspace-screen="project"] #advanced-workspace {display:block}
+body.workspace[data-workspace-screen="projects"] .col-side,body.workspace[data-workspace-screen="project"] .col-side,body.workspace[data-workspace-screen="attention"] .col-main {display:none}
+body.workspace[data-workspace-screen="project"] #advanced-workspace > summary,body.workspace[data-workspace-screen="project"] #advanced-workspace > .global,body.workspace[data-workspace-screen="project"] #advanced-workspace > section:not([data-testid="team"]):not([data-testid="orchestration"]),body.workspace[data-workspace-screen="project"] #team-list,body.workspace[data-workspace-screen="project"] #assign-box,body.workspace[data-workspace-screen="project"] #cockpit-team-add {display:none}
+body.workspace[data-workspace-screen="project"] #focused-project-header {display:flex;gap:14px;align-items:center;margin-bottom:18px}
+#focused-project-title {font-size:22px;color:var(--text);letter-spacing:0;text-transform:none}
+body.workspace[data-workspace-screen="project"] #advanced-workspace {border:0;background:transparent;padding:0}
+body.workspace[data-workspace-screen="project"] #h-team {font-size:16px;color:var(--text);text-transform:none}
+.workspace-nav a[aria-current="page"] {color:var(--accent);background:var(--bg);border-color:var(--line)}
+@media(min-width:1101px){body.workspace[data-workspace-screen="projects"] main,body.workspace[data-workspace-screen="project"] main,body.workspace[data-workspace-screen="attention"] main {grid-template-columns:180px minmax(0,1fr)}}
+@media(max-width:1100px){body.workspace[data-workspace-screen="projects"] main,body.workspace[data-workspace-screen="project"] main,body.workspace[data-workspace-screen="attention"] main {grid-template-columns:minmax(0,1fr)}}
+#project-onboarding {width:min(680px,calc(100vw - 24px));max-height:calc(100vh - 32px);padding:24px;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--text);overflow:auto}
+#project-onboarding::backdrop {background:rgba(0,0,0,.7)}
+.onboarding-head {display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}
+.onboarding-head h2 {font-size:24px;letter-spacing:0;text-transform:none;color:var(--text);overflow-wrap:anywhere}
+.onboarding-head p {margin:0 0 5px;color:var(--accent)}
+.onboarding-form {display:grid;gap:12px}
+.onboarding-form label {font-size:13px;color:var(--text);gap:7px}
+.onboarding-form input,.onboarding-form select,.onboarding-form textarea {padding:10px 12px;font-size:14px}
+.onboarding-form button.primary {padding:12px}
+.onboarding-instructions,.onboarding-team,.onboarding-role {padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--bg);min-width:0}
+.onboarding-instructions {display:grid;gap:8px}
+.onboarding-instructions p,.onboarding-role p,.onboarding-team p {margin:0}
+.onboarding-team {margin-bottom:16px}
+.onboarding-member {display:flex;justify-content:space-between;gap:8px;align-items:center;border-top:1px solid var(--line);padding:8px 0;overflow-wrap:anywhere}
+#onboarding-body > button {margin-top:14px}
+@media(max-width:480px){#project-onboarding {padding:14px}.onboarding-head h2 {font-size:20px}}

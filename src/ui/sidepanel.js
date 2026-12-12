@@ -13,6 +13,18 @@ const $ = (id) => document.getElementById(id);
 $('version').textContent = `v${chrome.runtime.getManifest().version}`; // shown at once; deploy details follow
 const isWorkspace = new URLSearchParams(location.search).get('view') === 'workspace';
 if (isWorkspace) { document.body.classList.add('workspace'); document.title = 'DRVO Agent Control — Workspace'; }
+function navigateWorkspace(screen){
+  if(!isWorkspace)return;
+  document.body.dataset.workspaceScreen=screen;
+  for(const a of document.querySelectorAll('.workspace-nav a[data-screen]')){
+    if(a.dataset.screen===screen&&(screen!=='advanced'||a.id==='workspace-advanced'))a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');
+  }
+  window.scrollTo(0,0);
+}
+if(isWorkspace){
+  navigateWorkspace('projects');
+  for(const a of document.querySelectorAll('.workspace-nav a[data-screen]'))a.addEventListener('click',()=>{navigateWorkspace(a.dataset.screen);if(a.id==='workspace-advanced')$('advanced-workspace').open=true;});
+}
 const state = { agents: [], settings: { ...DEFAULT_SETTINGS }, log: [], runtime: {}, pendingTab: null, livePerm: false, orch: null, taskRef: null, ac: { config: {}, runs: {} } };
 
 function el(tag, attrs, ...kids) {
@@ -539,6 +551,7 @@ async function loadContinuation(agentId) {
   $('live-confirm').checked = false;
   setStatus(`Continuation for ${a.name} loaded. Review it, tick Confirm and press Send — one send per approval.`, 'ok');
   renderAll();
+  if(isWorkspace&&document.body.dataset.workspaceScreen!=='advanced')navigateWorkspace('agents');
   $('cmd').scrollIntoView({ block: 'center' });
 }
 
@@ -676,6 +689,7 @@ async function loadInstruction(unitId) {
   $('cmd').value = u.prepared || '';
   $('live-confirm').checked = false;
   setStatus(`Instruction for “${rootTitle(u)}” loaded. Review it, confirm, then Send.`, 'ok');
+  if(isWorkspace&&document.body.dataset.workspaceScreen!=='advanced')navigateWorkspace('agents');
   renderAll();
   return true;
 }
@@ -1141,6 +1155,6 @@ load().then(async () => {
   try { state.orch = await call('orchStatus'); } catch { /* engine loading */ }
   call('checkUpdate').catch(() => {}).finally(renderDeploy);
   renderDeploy();
-  if (isWorkspace) ws = initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction, importSupervisionPacket, openSupervisorInbox, createMissionDialog });
+  if (isWorkspace) ws = initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction, importSupervisionPacket, openSupervisorInbox, createMissionDialog, navigateWorkspace });
   renderAll();
 });

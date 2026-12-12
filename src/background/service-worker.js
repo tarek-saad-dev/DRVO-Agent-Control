@@ -7,6 +7,7 @@
 import { autoContinueSendPolicy } from '../lib/auto-continue-policy.js';
 import { classifyUrl, sameConversation, LIMITS } from '../lib/policy.js';
 import { assertChatProjectPair, visibleChatProject } from '../lib/chat-project.js';
+import { validateProjectChatBinding } from '../lib/project-onboarding.js';
 import { getAgents, getAgent, addAgent, removeAgent, updateAgent, setAgentWorkspaceGroup, replaceConversation as replaceRegistryConversation } from '../lib/registry.js';
 import { Orchestrator, ChromeStorageStore, RoutingTransport } from '../orchestrator/orchestrator.js';
 import { MockPageTransport } from '../orchestrator/mock-page-transport.js';
@@ -322,7 +323,7 @@ async function isIdleForUpdate() {
 
 // Serialize only the commands that can acquire a mission/Auto Continue agent.
 let missionModeTail = Promise.resolve();
-const missionModeCommands = new Set(['createTask','updateTask','acStart','acResume']);
+const missionModeCommands = new Set(['createTask','updateTask','acStart','acResume','bindProjectChat']);
 function withMissionMode(fn) {
   const next = missionModeTail.then(fn);
   missionModeTail = next.catch(()=>{});
@@ -772,6 +773,35 @@ async function finishRecoveredTab(a) {
 
 // ---------- messages from the side panel ----------
 const handlers = {
+  async bindProjectChat({projectId,role,name,tabId,expectedUrl}) {
+    const verify=async()=>{
+      const tab=await chromeAdapter.getTab(tabId);
+      const actual=classifyUrl(tab?.url||'');
+      if(!actual.ok||actual.canonicalUrl!==expectedUrl||tab.discarded||tab.status==='loading'||(tab.pendingUrl&&tab.pendingUrl!==tab.url))throw Error('Selected conversation changed or is loading. Refresh open chats.');
+      return tab;
+    };
+    await verify();
+    const o=await getOrch(),registry=await getAgents();
+    const spec=validateProjectChatBinding({registry,projects:o.state.projects,agents:o.state.agents,projectId,role,url:expectedUrl});
+    let reg=registry.find(a=>a.id===spec.registeredId);
+    if(reg){
+      const runs=(await autoContinue.snapshot()).runs;
+      if(reg.review||engine.isBusy(reg.id)||['running','paused'].includes(runs[reg.id]?.status))throw Error('Resolve the active run or review before changing team links.');
+    }
+    await verify();
+    if(!reg)reg=await addAgent({name,project:o.state.projects[projectId].name,environment:'Test',url:expectedUrl,tabId});
+    const check=validateProjectChatBinding({registry:await getAgents(),projects:o.state.projects,agents:o.state.agents,projectId,role,url:expectedUrl});
+    if(check.registeredId!==reg.id)throw Error('Registration changed. Refresh open chats.');
+    if(!check.alreadyAssigned)await ensureOrchAgent(reg,{projectId,role});
+    if(check.supervisorId){
+      await assertRegisteredChatPair(reg.id,check.supervisorId);
+      if(o.state.agents[reg.id].defaultSupervisorId!==check.supervisorId)o.setAgentSupervisor(reg.id,check.supervisorId);
+    }
+    await o.flush();
+    await audit('agent.assigned','Connected project chat as '+role,{agentId:reg.id,projectId});
+    await syncReadiness({...reg,connection:'connected'});
+    return {agentId:reg.id,projectId,role};
+  },
   async addAgent({ tabId, name, project, environment, projectId = null, role = null }) {
     if (projectId!==null || role!==null) {
       if (!projectId || !['executor','supervisor'].includes(role)) throw new Error('invalid-role');

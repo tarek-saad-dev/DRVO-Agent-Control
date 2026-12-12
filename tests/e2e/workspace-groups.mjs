@@ -25,6 +25,7 @@ try {
   const page = await context.newPage();
   await page.goto(`chrome-extension://${id}/src/ui/sidepanel.html?view=workspace`);
   await page.waitForSelector('[data-testid=version]');
+  await page.locator('#workspace-advanced').click();
   const card = page.locator('[data-agent-id="fixture-one"][data-testid="agent"]');
   await card.waitFor();
   await card.locator('[data-testid=edit-agent-group]').click();
@@ -487,6 +488,49 @@ try {
   for(const tab of cockpitTabs)assert.equal(await tab.evaluate(()=>window.__mock?.submitted?.length),0);
   assert.deepEqual(cockpitErrors,[]);
   console.log('PASS cockpit discovery, setup, completion, assignment guard, board navigation and inbox shortcut without live sends');
+  await page.keyboard.press('Escape');
+  await page.locator('.workspace-nav a[data-screen="projects"]').click();
+  assert.equal(await page.locator('#advanced-workspace').isHidden(),true);
+  await page.locator('#cockpit-new').click();
+  await page.locator('[data-testid=onboarding-name]').fill('Scratch fixture');
+  await page.locator('[data-testid=onboarding-goal]').fill('Start with a supervisor only');
+  await page.locator('[data-testid=onboarding-create]').click();
+  await page.locator('[data-testid=onboarding-tab]').waitFor();
+  const scratch=Object.values((await request('orchStatus')).data.projects).find(p=>p.name==='Scratch fixture');
+  assert.ok(scratch);
+  assert.equal(Object.values((await request('orchStatus')).data.agents).filter(a=>a.projectId===scratch.id).length,0);
+  const freshPath='https://chatgpt.com/g/g-p-'+'d'.repeat(32)+'-fixture/c/';
+  const fresh=[];
+  for(let i=0;i<2;i++){
+    const url=freshPath+'00000000-0000-4000-8000-0000000000'+(31+i);
+    const tab=await context.newPage();await tab.goto(url);await tab.waitForSelector('#composer-input');
+    const tabId=await page.evaluate(async url=>(await chrome.tabs.query({})).find(t=>t.url===url)?.id,url);
+    fresh.push({tab,url,tabId});
+  }
+  await page.bringToFront();
+  await page.locator('[data-testid=onboarding-refresh]').click();
+  await page.locator('[data-testid=onboarding-tab] option[value="'+fresh[0].tabId+'"]').waitFor({state:'attached'});
+  await page.selectOption('[data-testid=onboarding-tab]',String(fresh[0].tabId));
+  await page.locator('[data-testid=onboarding-bind]').click();
+  await page.getByRole('button',{name:'Connect worker',exact:true}).waitFor();
+  const sup=Object.values((await request('orchStatus')).data.agents).find(a=>a.projectId===scratch.id&&a.role==='supervisor');
+  assert.ok(sup);
+  await page.locator('[data-testid=onboarding-agent-name]').fill('Scratch QA');
+  await page.locator('[data-testid=onboarding-tab] option[value="'+fresh[1].tabId+'"]').waitFor({state:'attached'});
+  await page.selectOption('[data-testid=onboarding-tab]',String(fresh[1].tabId));
+  await page.locator('[data-testid=onboarding-bind]').click();
+  await page.locator('.onboarding-member').filter({hasText:'Scratch QA'}).waitFor();
+  const members=Object.values((await request('orchStatus')).data.agents).filter(a=>a.projectId===scratch.id);
+  assert.equal(members.length,2);assert.equal(members.find(a=>a.role==='executor').defaultSupervisorId,sup.id);
+  assert.equal((await request('bindProjectChat',{projectId:scratch.id,role:'executor',name:'Wrong',tabId:fresh[1].tabId,expectedUrl:fresh[0].url})).ok,false);
+  await page.locator('[data-testid=onboarding-finish]').click();
+  await page.locator('#focused-project-title').filter({hasText:'Scratch fixture'}).waitFor();
+  assert.equal(await page.locator('#project-cockpit').isHidden(),true);
+  assert.equal(await page.locator('#cockpit-team-map').isVisible(),true);
+  assert.equal(await page.locator('#team-list').isHidden(),true);
+  for(const {tab} of fresh)assert.equal(await tab.evaluate(()=>window.__mock?.submitted?.length),0);
+  assert.deepEqual(cockpitErrors,[]);
+  console.log('PASS scratch project, supervisor-only start, real URL binding, worker linking and focused pages; no sends');
 
 
 

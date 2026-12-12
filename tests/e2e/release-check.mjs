@@ -73,6 +73,7 @@ async function launchApp() {
   const page = await cdpPage(target.webSocketDebuggerUrl);
   // Orchestration controls live in the collapsed Advanced Workspace: open it for the checks below.
   for (let i = 0; i < 40; i++) { if (await page.evaluate(`!!document.getElementById('advanced-workspace')`).catch(() => false)) break; await new Promise((r) => setTimeout(r, 150)); }
+  if(await page.locator('#workspace-advanced').isVisible())await page.locator('#workspace-advanced').click();
   await page.evaluate(`document.getElementById('advanced-workspace')?.setAttribute('open', '')`);
   page.launcherExit = launcherExit;
   page.close = async () => {
