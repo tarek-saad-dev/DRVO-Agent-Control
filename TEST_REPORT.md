@@ -564,3 +564,6 @@ The packaged `tests/e2e/workspace-groups.mjs` now moves the exact worker convers
 
 ## PR #34 — explicit next-chat recovery and staging candidate
 The previous exact head `e0b00ffd165e3a80cd4dac73239b494a3e64d135` passed Clean build `48996546747`. The new packaged fixture covers a closed next chat, event-driven preparation on reconnect, explicit load fallback while the tab is loading, connected next-chat staging, zero local mock submissions, agent-switch clearing of tracked instructions, and protection of unrelated drafts on manual load. The new candidate is not yet verified; exact-head CI and the actual installed workflow are separate gates. No automatic live response transfer is claimed.
+
+## Shared memory and evidence-aware supervision candidate
+Clean build `48998487814` succeeded on exact shared-memory commit `7aa3838027303c52b5745212fcb79d55baa0055d`, including unit tests and packaged extension checks. The next candidate adds unit regressions for repeated rejected claims after checkpoint restoration, whitespace/reference-order normalization, and legitimate corrections with changed commit or test evidence. These tests are added, not yet verified at documentation time. Live output transfer remains operator-mediated; no installed release or independent verification of worker claims is asserted.
