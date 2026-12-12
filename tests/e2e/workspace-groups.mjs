@@ -259,6 +259,24 @@ try {
   const doneImport=async()=>page.waitForFunction(()=>!document.getElementById('supervision-import-dialog').open);
   const workerResult=(result)=>({summary:'Regression run',claimed:[rootId+':c1'],refs:{repos:[],files:[],branches:[],commits:[],prs:[]},tests:[{name:'Regression',result,note:'Fixture result'}],remaining:'',proposedNext:'Review'});
   let u=await step('work');
+  // A project move after preparation must block both submission paths, not just initial linking.
+  await w.tab.goto(w.url.replace(projectPath,otherPath));await w.tab.waitForSelector('#composer-input');
+  await request('revalidate');
+  for (const [type,payload] of [
+    ['operatorSentManually',{unitId:u.id,agentId:u.agentId}],
+    ['send',{agentId:u.agentId,unitId:u.id,command:u.prepared,preparedText:u.prepared,liveConfirmed:false}]
+  ]) {
+    const denied=await request(type,payload);
+    assert.equal(denied.ok,false,JSON.stringify(denied));
+    assert.match(JSON.stringify(denied),/supervisor-chat-project-mismatch/);
+    const unchanged=(await snap()).tasks[u.id];
+    assert.equal(unchanged.status,'awaiting-operator');
+    assert.equal(unchanged.attempts,0);
+  }
+  assert.equal(await w.tab.evaluate(()=>window.__mock?.submitted?.length),0);
+  await w.tab.goto(w.url);await w.tab.waitForSelector('#composer-input');
+  await request('revalidate');
+  console.log('PASS project move after preparation blocks both send and manual acknowledgement');
   // An edited or stale structured command must fail before claiming the step or reaching the adapter.
   for (const [command,preparedText] of [[u.prepared+' changed',u.prepared],[u.prepared,'stale']]) {
     const denied=await request('send',{agentId:u.agentId,unitId:u.id,command,preparedText,liveConfirmed:false});
