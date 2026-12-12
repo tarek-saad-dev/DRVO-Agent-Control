@@ -801,6 +801,8 @@ const handlers = {
     if (u.agentId !== agentId) { await log('command.rejected', `Instruction ${unitId} belongs to another agent`, { agentId, level: 'warn' }); throw new Error('wrong-task-association'); }
     if (u.status !== 'awaiting-operator') throw new Error('not-awaiting-send');
     if (u.evidenceRefreshRequired && preparedText!==u.prepared) throw new Error('mission-reload-updated-instruction');
+    const structuredMission = o.state.tasks[u.rootId]?.mission && ['work','review'].includes(u.kind);
+    if (structuredMission && (!u.prepared || preparedText !== u.prepared || command !== u.prepared)) throw new Error('mission-instruction-modified');
     await o.beginOperatorSend(unitId, agentId); // throws orchestration-paused when global/project/agent is paused
     let r;
     try {
