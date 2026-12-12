@@ -34,8 +34,11 @@ export function eligibleCriteria(unit, root) {
 export function parseSupervisionPacket(raw, unit, root) {
   requireThat(root?.mission && ['work','review'].includes(unit.kind), 'packet-not-supervised');
   requireThat(typeof raw === 'string' && raw.length <= PACKET_MAX, 'packet-invalid-size');
+  // Accept a single whole-response JSON code fence, never extract JSON from surrounding prose.
+  const trimmed = raw.trim();
+  const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(trimmed);
   let packet;
-  try { packet = JSON.parse(raw); } catch { throw new Error('packet-invalid-json'); }
+  try { packet = JSON.parse(fenced ? fenced[1] : trimmed); } catch { throw new Error('packet-invalid-json'); }
   const identity = packetIdentity(unit, root);
   exactKeys(packet, [...Object.keys(identity), 'result']);
   for (const [key, value] of Object.entries(identity)) requireThat(packet[key] === value, 'packet-identity-mismatch');
