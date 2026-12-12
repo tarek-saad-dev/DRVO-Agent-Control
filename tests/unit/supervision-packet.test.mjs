@@ -320,7 +320,9 @@ test('reported failure in the tenth test cannot be approved or silently dropped'
   assert.equal(o.state.tasks.t.lastSupervisorDecision.evidenceAssessment.independentlyVerified,false);
   assert.deepEqual(o.state.tasks.t.lastSupervisorDecision.evidenceAssessment.failed,['Check 9']);
   markSent(o,next.id);
-  o.operatorPacket(next.id,packet(o,next.id,workerResult(['t:c1','t:c2'])));
+  const corrected=workerResult(['t:c1','t:c2']);
+  corrected.tests.push({name:'Check 9',result:'PASS',note:'Rerun reported'});
+  o.operatorPacket(next.id,packet(o,next.id,corrected));
   const final=pending(o,'review');markSent(o,final.id);
   o.operatorPacket(final.id,packet(o,final.id,{...reviewResult(),action:'COMPLETE'}));
   assert.equal(o.rootStatus('t'),'accepted');
@@ -338,4 +340,18 @@ test('absence of structured evidence is distinguished from worker-reported passi
   o.operatorPacket(review.id,packet(o,review.id,{...reviewResult('rework'),action:'VERIFY'}));
   assert.equal(o.state.tasks.t.lastSupervisorDecision.evidenceAssessment.status,'no-structured-evidence');
   assert.equal(o.state.tasks.t.lastSupervisorDecision.evidenceAssessment.independentlyVerified,false);
+});
+
+test('omitting a previously failed test does not clear it in a later report',()=>{
+  const {o}=setup();markSent(o,'t');
+  const r=workerResult(['t:c1','t:c2']);
+  r.tests=[{name:'Regression',result:'FAIL',note:'Failed'}];
+  o.operatorPacket('t',packet(o,'t',r));
+  const review=pending(o,'review');markSent(o,review.id);
+  o.operatorPacket(review.id,packet(o,review.id,{...reviewResult('rework'),action:'VERIFY'}));
+  const next=pending(o,'work');markSent(o,next.id);
+  o.operatorPacket(next.id,packet(o,next.id,workerResult(['t:c1','t:c2'])));
+  const second=pending(o,'review');markSent(o,second.id);
+  assert.throws(()=>o.operatorPacket(second.id,packet(o,second.id,{...reviewResult(),action:'COMPLETE'})),/mission-reported-tests-failed/);
+  assert.throws(()=>o.verifyCriteria('t',['t:c1'],{note:'Manual approval'}),/mission-reported-tests-failed/);
 });
