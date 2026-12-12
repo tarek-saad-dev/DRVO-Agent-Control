@@ -164,3 +164,32 @@ test('identical no-progress reports in distinct work rounds stop the loop',()=>{
   assert.equal(o.state.tasks.t.lastSupervisorDecision.action,'STOP_LOOP');
   assert.equal(pending(o,'work'),undefined);
 });
+
+
+test('mission packets cannot be bypassed through the legacy manual result endpoint',()=>{
+  const {o}=setup();markSent(o,'t');
+  assert.throws(()=>o.operatorResult('t',workerResult(['t:c1'])),/mission-packet-required/);
+  assert.equal(o.state.tasks.t.status,'awaiting-response');
+  assert.throws(()=>o.verifyCriteria('t',['t:c1'],{note:'Not yet reported'}),/mission-criterion-not-claimed/);
+  o.operatorPacket('t',packet(o,'t',workerResult(['t:c1'])));
+  const review=pending(o,'review');markSent(o,review.id);
+  assert.throws(()=>o.operatorResult(review.id,reviewResult()),/mission-packet-required/);
+  assert.equal(o.state.tasks[review.id].status,'awaiting-response');
+});
+test('mission cannot change scope or start competing work while awaiting supervision',()=>{
+  const {o}=setup();markSent(o,'t');
+  assert.throws(()=>o.updateTask('t',{requirements:'Unrelated project'}),/mission-contract-immutable/);
+  assert.throws(()=>o.updateTask('t',{addCriteria:['Unrelated feature']}),/mission-contract-immutable/);
+  assert.throws(()=>o.updateTask('t',{removeCriteria:['t:c2']}),/mission-contract-immutable/);
+  o.addAgent({id:'replacement',role:'supervisor',projectId:'p',adapterId:'chrome-chatgpt'});
+  assert.throws(()=>o.updateTask('t',{supervisorId:'replacement'}),/mission-assignment-in-flight/);
+  o.operatorPacket('t',packet(o,'t',workerResult(['t:c1'])));
+  const review=pending(o,'review');
+  assert.throws(()=>o.reopenCriteria('t',['t:c1'],{note:'Try again'}),/mission-review-or-work-pending/);
+  assert.equal(pending(o,'work'),undefined);
+  assert.match(review.prepared,/t:c1=under-review/);
+  assert.match(review.prepared,/t:c2=open/);
+  assert.match(review.prepared,/Current-round reported test results/);
+  assert.match(review.prepared,/reported by worker/);
+  assert.equal(o.state.tasks.t.supervisorId,'s');
+});
