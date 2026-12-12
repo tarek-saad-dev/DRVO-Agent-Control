@@ -493,6 +493,12 @@ const orchHandlers = {
     await audit('agent.assigned', `${reg.name} → ${(await getOrch()).state.projects[projectId].name} as ${role}`, { agentId, projectId });
     return a;
   },
+  async setAgentSupervisor({ agentId, supervisorId = null }) {
+    const o = await getOrch();
+    const a = o.setAgentSupervisor(agentId, supervisorId);
+    await o.flush();
+    return a;
+  },
   async replaceConversation({ agentId, tabId, reason = 'replacement' }) {
     const tab = await chromeAdapter.getTab(tabId);
     if (!tab) throw new Error('tab-closed');
@@ -529,7 +535,7 @@ const orchHandlers = {
     const id = newId('t');
     const r = o.createTask({
       id, projectId: spec.projectId, title: String(spec.title || '').trim().slice(0, 120) || 'Untitled task',
-      requirements: String(spec.requirements || '').slice(0, 8000), executorId: spec.executorId, supervisorId: spec.supervisorId || null,
+      requirements: String(spec.requirements || '').slice(0, 8000), executorId: spec.executorId, supervisorId: spec.supervisorId === undefined ? undefined : (spec.supervisorId || null),
       criteria: (spec.criteria || []).map(String).map((s) => s.trim()).filter(Boolean).slice(0, 30),
       subtasks: (spec.subtasks || []).slice(0, 20), plan: !!spec.plan, dependsOn: spec.dependsOn || [],
       writes: (spec.writes || []).map(String).filter(Boolean), needsContracts: (spec.needsContracts || []).map(String).filter(Boolean),
