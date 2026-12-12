@@ -107,6 +107,16 @@ try {
 
   await page.reload();
   await mission.waitFor();
+  await mission.locator('[data-testid=mission-pause-toggle]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-one"] [data-testid=mission-progress]')?.textContent.includes('paused'));
+  await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-two"] [data-testid=mission-pause-toggle]')?.textContent==='Resume mission');
+  await page.reload();
+  await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-one"] [data-testid=mission-pause-toggle]')?.textContent==='Resume mission');
+  await supervisorCard.locator('[data-testid=mission-pause-toggle]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-one"] [data-testid=mission-pause-toggle]')?.textContent==='Pause mission');
+  snapshot=(await request('orchStatus')).data;
+  assert.equal(snapshot.tasks[missionRoot.id].missionPaused,false);
+  console.log('PASS mission pause/resume persisted and shared in Agents cards');
   await mission.locator('[data-testid=mission-cancel]').click();
   await page.click('[data-testid=dlg-cancel]');
   await mission.waitFor();
