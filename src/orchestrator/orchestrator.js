@@ -191,6 +191,9 @@ export class Orchestrator {
     a.availability = { ok: !!ok, reason: ok ? null : reason };
     this.#emit('agent.availability', { agentId: id, ok: !!ok, reason });
     this.#checkpoint();
+    // Reconnected operator-mediated chats can now prepare their queued instructions.
+    // The existing scheduler still enforces holds, dependencies and single outstanding steps.
+    if (ok && !this.#autonomous(a)) this.#pump();
   }
 
   // ======================= tasks =======================
