@@ -600,3 +600,44 @@ test('shared project memory reuses accepted work across agents without sharing o
   assert.equal(restored.state.tasks.followup.prepared,prepared);
   assert.equal(transport.sent.length,0);
 });
+
+
+test('repeating rejected claims with equivalent evidence stops across rounds and restart',async()=>{
+  const store=new MemoryStore();
+  const {o,transport}=setup(store);
+  const report={...workerResult(['t:c1']),refs:{repos:['owner/repo'],files:['b.js','a.js'],branches:[],commits:['abc123'],prs:[]}};
+  markSent(o,'t');
+  o.operatorPacket('t',packet(o,'t',report));
+  let review=pending(o,'review');markSent(o,review.id);
+  o.operatorPacket(review.id,packet(o,review.id,{...reviewResult('rework',['t:c1']),action:'VERIFY'}));
+  await o.flush();
+  const restored=await Orchestrator.restore({store,transport});
+  const next=pending(restored,'work');markSent(restored,next.id);
+  restored.operatorPacket(next.id,packet(restored,next.id,{...report,summary:'  Price implemented;  capacity needs more work. ',refs:{...report.refs,files:['a.js','b.js']}}));
+  review=pending(restored,'review');markSent(restored,review.id);
+  restored.operatorPacket(review.id,packet(restored,review.id,{...reviewResult('rework',['t:c1']),action:'VERIFY'}));
+  assert.equal(restored.rootStatus('t'),'blocked');
+  assert.equal(restored.state.tasks.t.lastSupervisorDecision.action,'STOP_LOOP');
+  assert.equal(restored.state.tasks.t.lastSupervisorDecision.requestedAction,'VERIFY');
+  assert.equal(pending(restored,'work'),undefined);
+  assert.ok(restored.state.tasks.t.criteria.every(c=>c.state!=='verified'));
+  assert.equal(transport.sent.length,0);
+});
+
+for(const change of ['commit','test']){
+  test('same summary with changed '+change+' evidence does not stop a legitimate correction',()=>{
+    const {o,transport}=setup();
+    const report={...workerResult(),tests:[{name:'Price',result:'FAIL',note:'reported by worker'}]};
+    markSent(o,'t');o.operatorPacket('t',packet(o,'t',report));
+    let review=pending(o,'review');markSent(o,review.id);
+    o.operatorPacket(review.id,packet(o,review.id,{...reviewResult('rework'),action:'VERIFY'}));
+    const next=pending(o,'work');markSent(o,next.id);
+    const updated=change==='commit'?{...report,refs:{...report.refs,commits:['def456']}}:{...report,tests:[{name:'Price',result:'PASS',note:'reported by worker'}]};
+    o.operatorPacket(next.id,packet(o,next.id,updated));
+    review=pending(o,'review');markSent(o,review.id);
+    o.operatorPacket(review.id,packet(o,review.id,{...reviewResult('rework'),action:'VERIFY'}));
+    assert.equal(o.state.tasks.t.lastSupervisorDecision.action,'VERIFY');
+    assert.ok(pending(o,'work'));
+    assert.equal(transport.sent.length,0);
+  });
+}
