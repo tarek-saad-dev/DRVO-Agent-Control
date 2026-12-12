@@ -136,7 +136,7 @@ async function main() {
     await c.locator('[data-testid=ac-prompt]').waitFor();
     assert(await c.locator('[data-testid=ac-prompt]').inputValue() === PROMPT, 'default prompt');
     assert(await c.locator('[data-testid=ac-max]').inputValue() === '5', 'default max');
-    assert(/Auto Continue — sends/.test(await c.locator('[data-testid=ac-mode]').textContent()), 'mock adapter → unattended mode');
+    assert(/Auto Continue — starts with Start and sends once per verified cycle/.test(await c.locator('[data-testid=ac-mode]').textContent()), 'mock adapter → unattended mode');
     assert((await c.locator('[data-testid=ac-cycles]').textContent()) === '0 / 5', 'cycles 0 / 5');
     await c.locator('[data-testid=ac-enabled]').uncheck();
     await panel.waitForFunction((id) => chrome.storage.local.get('autoContinue').then((s) => s.autoContinue?.[id]?.enabled === false), a.id);
