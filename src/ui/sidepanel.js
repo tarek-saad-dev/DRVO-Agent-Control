@@ -176,13 +176,41 @@ function renderSupervisionCard(agentId) {
     el('div',{class:'row'},
       r.unitStatus==='awaiting-operator' ? el('button',{class:'primary','data-testid':'mission-load','data-unit-id':r.unitId,onclick:e=>loadInstruction(e.currentTarget.dataset.unitId).catch(showErr)},'Load next instruction') : null,
       r.unitStatus==='awaiting-response' ? el('button',{class:'primary','data-testid':'mission-import','data-unit-id':r.unitId,onclick:e=>importSupervisionPacket(e.currentTarget.dataset.unitId)},'Import response') : null,
+      r.blockerId ? el('button',{'data-testid':'mission-resolve','data-root-id':r.id,'data-blocker-id':r.blockerId,onclick:e=>missionActionDialog(e.currentTarget.dataset.rootId,'resolve',e.currentTarget.dataset.blockerId)},'Resolve hold') : null,
+      el('button',{class:'ghost','data-testid':'mission-cancel','data-root-id':r.id,onclick:e=>missionActionDialog(e.currentTarget.dataset.rootId,'cancel')},'Cancel mission'),
       r.rereview ? el('button',{'data-testid':'mission-review','data-root-id':r.id,onclick:e=>call('requestReview',{taskId:e.currentTarget.dataset.rootId}).then(ok=>setStatus(ok?'Review requested.':'Review not available.',ok?'ok':'warn')).catch(showErr)},'Request review') : null)));
-  const canCreate = a.role==='executor' && !!a.defaultSupervisorId && o.agents[a.defaultSupervisorId]?.session!=='retired';
+  const sv = o.agents[a.defaultSupervisorId];
+  const canCreate = a.role==='executor' && sv?.role==='supervisor' && sv.projectId===a.projectId && sv.session!=='retired';
   if (!missions.length && !canCreate) return null;
   return el('div',{class:'ac','data-testid':'supervision-control'},
     el('div',null,el('strong',null,'Supervised Execution'),el('div',{class:'muted small'},'Operator-mediated · no automatic conversation reads or sends')),
     ...nodes, missions.length>active.length ? el('div',{class:'small muted'},(missions.length-active.length)+' more active missions in Projects & tasks') : null,
     canCreate ? el('div',{class:'row'},el('button',{class:'ghost','data-testid':'new-mission',onclick:()=>createMissionDialog(agentId)},'New mission')) : null);
+}
+
+function missionActionDialog(rootId, action, blockerId=null) {
+  const root=state.orch?.tasks?.[rootId], dlg=$('dlg'), save=$('dlg-ok');
+  if (!root || root.cancelled || dlg.open) return;
+  const reason=el('textarea',{rows:3,maxlength:300,'data-testid':'mission-resolution'});
+  $('dlg-body').replaceChildren(el('h3',null,action==='resolve'?'Resolve mission hold':'Cancel mission'),
+    el('p',null,root.title),
+    el('p',{class:'small muted'},action==='resolve'?'Record your decision. Request a fresh supervisor review if needed.':'Unsent steps will be cancelled; already sent work cannot be recalled.'),
+    action==='resolve'?el('label',null,'Resolution (required)',reason):null);
+  save.disabled=false;save.textContent=action==='resolve'?'Resolve':'Confirm cancel';
+  dlg.onclose=async()=>{
+    if(dlg.returnValue!=='ok')return;
+    try{
+      if(action==='resolve'){
+        if(!reason.value.trim())return setStatus('Enter a resolution.','warn');
+        const ok=await call('resolveBlocker',{taskId:rootId,blockerId,resolution:reason.value.trim()});
+        setStatus(ok?'Hold resolved.':'Hold no longer active.',ok?'ok':'warn');
+      }else{
+        const r=await call('cancelTask',{taskId:rootId});
+        setStatus('Mission cancelled. '+r.inflight.length+' sent/in-flight step(s) may still finish.','ok');
+      }
+    }catch(err){showErr(err);}
+  };
+  dlg.returnValue='';dlg.showModal();
 }
 
 function createMissionDialog(agentId) {
