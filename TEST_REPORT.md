@@ -570,3 +570,6 @@ Clean build `48998487814` succeeded on exact shared-memory commit `7aa3838027303
 
 ## Supervisor team overview candidate
 Clean build `48998723084` succeeded on exact loop-guard commit `6025d5e38a9761ec09b5a42a384599c613f39e46`. Added packaged UI checks for same-project team totals, explicitly assigned workers, held-mission ordering, rejection of foreign-project snapshot data, restored snapshot, and accepted mission progress. The new tests are pending exact-head CI. The dashboard derives recorded orchestration state and does not measure live ChatGPT activity or prove independent evidence verification.
+
+## Multi-worker coordination and Supervisor Inbox candidate
+Exact-head Clean build `48999280773` passed on `b29a344bfb7c1bd074dbe8246de5df9307356b22`, including multi-worker resource and prerequisite tests. The next candidate adds scoped inbox unit tests and packaged UI checks for manual worker/decision routing, invalid identity, duplicate rejection and draft preservation. Exact-head CI is pending. No automatic ChatGPT response extraction, live submissions, or installed version verification occurred.
