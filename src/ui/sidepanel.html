@@ -163,11 +163,13 @@
             </div>
             <h3>Messages</h3>
             <ul id="comms" class="list small msgs" data-testid="comms"></ul>
+            <p id="post-form-project" class="small muted"></p>
+            <p id="post-form-feedback" role="status" class="small"></p>
             <form id="post-form" class="grid2" data-testid="post-form">
               <label>Type <select id="pf-kind" data-testid="pf-kind"><option value="decision">Decision</option><option value="contract">Technical contract</option><option value="request">Information request to an agent</option><option value="notice">Notice</option></select></label>
               <label>To / name <select id="pf-to" data-testid="pf-to"></select><input id="pf-name" placeholder="contract name" data-testid="pf-name" hidden /></label>
               <label class="span2">Text <textarea id="pf-body" rows="2" maxlength="2000" required data-testid="pf-body"></textarea></label>
-              <div class="row span2"><button type="submit" id="pf-post" data-testid="pf-post">Post</button></div>
+              <div class="row span2"><button type="submit" id="pf-post" data-testid="pf-post">Post</button><button type="button" id="pf-discard" class="ghost" disabled>Discard draft</button></div>
             </form>
           </div>
           <div id="view-delivery" class="view" hidden data-testid="view-delivery">

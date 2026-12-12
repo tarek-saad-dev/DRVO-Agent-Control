@@ -370,3 +370,5 @@ The existing import dialog is also available from a supervisor card. The operato
 
 ## Project cockpit (v0.5.9 candidate)
 The extension Workspace adds a derived project dashboard, exact visible ChatGPT Project discovery, explicit team setup, supervisor inbox shortcuts and a project task board. Existing service-worker actions and orchestration snapshot remain the sole source of writes and task truth. No automatic assignment, response extraction or sending. Interrupted setup retains created records for explicit completion.
+
+Project forms keep unsaved task and communication drafts scoped to their selected project for the lifetime of the workspace window. During save the form is inert; errors preserve the draft. Workspace rendering ignores unrelated log changes using existing snapshot references. No new persistence or polling.

@@ -432,6 +432,13 @@ try {
   await page.locator('#tf-discard').click();
   await page.locator('[data-testid=cockpit-project]').filter({hasText:'Supervisor fixture'}).getByRole('button',{name:'Open project',exact:true}).click();
   assert.equal(await page.locator('#project-title').textContent(),'Supervisor fixture');
+  await page.locator('[data-testid=tab-comms]').click();
+  await page.locator('#pf-body').fill('Unsaved project decision');
+  await page.locator('[data-testid=cockpit-project]').filter({hasText:'Cockpit fixture'}).getByRole('button',{name:'Open project',exact:true}).click();
+  assert.equal(await page.locator('#project-title').textContent(),'Supervisor fixture');
+  assert.equal(await page.locator('#pf-body').inputValue(),'Unsaved project decision');
+  assert.match(await page.locator('#post-form-feedback').textContent(),/Post or discard/);
+  await page.locator('#pf-discard').click();
   await page.locator('[data-testid=cockpit-project]').filter({hasText:'Cockpit fixture'}).getByRole('button',{name:'Team',exact:true}).click();
   await page.locator('[data-worker-id=cockpit-22] [data-testid=cockpit-new-mission]').click();
   assert.match(await page.locator('#dlg-body').textContent(),/New supervised mission/);

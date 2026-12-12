@@ -24,6 +24,9 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
   let setupBusy = false;
   let taskDraftProject = null;
   let taskPending = false;
+  let postDraftProject = null;
+  let postPending = false;
+  let renderedInputs = null;
   const hist = { cursor: null, items: [], generation: 0, loading: false };
   const open = new Set(); // expanded task cards
   const snap = () => state.orch;
@@ -91,6 +94,15 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
       if(view!=='tasks')document.querySelector('[data-view="tasks"]').click();
       $('task-form-box').open=true;
       $('task-form-box').scrollIntoView({block:'center'});
+      return false;
+    }
+    if(id!==selProject && (postDraftProject || postPending)){
+      const note='Post or discard the communication draft in '+(snap()?.projects[postDraftProject]?.name||'the current project')+' before switching projects.';
+      $('cockpit-feedback').textContent=note;
+      $('post-form-feedback').textContent=note;
+      $('advanced-workspace').open=true;
+      if(view!=='comms')document.querySelector('[data-view="comms"]').click();
+      $('post-form').scrollIntoView({block:'center'});
       return false;
     }
     if(id!==selProject){selProject=id;hist.cursor=null;open.clear();}
@@ -261,6 +273,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     const projects = Object.values(s?.projects || {}).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
     if (!projects.some((p) => p.id === selProject)) {
       if(taskDraftProject){$('task-form-feedback').textContent='The draft project is unavailable. Discard the draft before creating work elsewhere.';}
+      if(postDraftProject){$('post-form-feedback').textContent='The draft project is unavailable. Discard the communication draft before posting elsewhere.';}
       selProject = projects[0]?.id || null;
     }
     $('project-list').replaceChildren(...(projects.length ? projects.map((p) => {
@@ -556,7 +569,9 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     const kind = $('pf-kind').value;
     to.hidden = kind !== 'request';
     $('pf-name').hidden = kind !== 'contract';
-    $('pf-post').disabled = !selProject;
+    $('pf-post').disabled = postPending || !selProject || !!(postDraftProject && postDraftProject!==selProject);
+    $('pf-discard').disabled=postPending||!postDraftProject;
+    $('post-form-project').textContent=(postDraftProject?'Draft: ':'Project: ')+(s.projects[postDraftProject||selProject]?.name||'Unavailable project');
   }
 
   // ---------- conflicts & delivery ----------
@@ -803,6 +818,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
       dependsOn: [...$('tf-deps').selectedOptions].map((o) => o.value), writes: csv($('tf-writes').value), needsContracts: csv($('tf-needs').value), requiresApproval: $('tf-approval').checked,
     };
     taskPending=true;
+    $('task-form').inert=true;
     taskDraftProject=selProject;
     $('tf-create').disabled=true;
     $('tf-discard').disabled=true;
@@ -814,23 +830,48 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
       $('cockpit-feedback').textContent='';
       setStatus('Task created.','ok');
     }catch(e){$('task-form-feedback').textContent=e.message;showErr(e);}
-    finally{taskPending=false;render();}
+    finally{taskPending=false;$('task-form').inert=false;render();}
   });
+  function markPostDraft(){
+    if(!postDraftProject&&selProject)postDraftProject=selProject;
+    $('pf-discard').disabled=postPending||!postDraftProject;
+    $('post-form-project').textContent='Draft: '+(snap()?.projects[postDraftProject]?.name||'Unavailable project');
+  }
+  $('post-form').addEventListener('input',markPostDraft);
+  $('post-form').addEventListener('change',markPostDraft);
   $('pf-kind').addEventListener('change', () => renderComms(snap()));
-  $('post-form').addEventListener('submit', (e) => {
+  $('pf-discard').addEventListener('click',()=>{
+    if(postPending)return;
+    $('post-form').reset();postDraftProject=null;
+    $('post-form-feedback').textContent='Draft discarded.';
+    $('cockpit-feedback').textContent='';
+    render();
+  });
+  $('post-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if(postPending||!selProject||(postDraftProject&&postDraftProject!==selProject))return;
     const kind = $('pf-kind').value;
     const body = $('pf-body').value;
     const m = { projectId: selProject, kind, body };
     if (kind === 'request') m.to = $('pf-to').value;
     if (kind === 'contract') {
       const name = $('pf-name').value.trim();
-      if (!name) return setStatus('Contract name required.', 'warn');
+      if (!name) { $('post-form-feedback').textContent='Contract name required.'; return; }
       const cur = snap()?.projects[selProject]?.contracts[name];
       m.contract = { name, version: (cur?.version || 0) + 1, body };
       m.subject = `${name} v${m.contract.version}`;
     }
-    act(call('post', m).then(() => { $('pf-body').value = ''; }), kind === 'request' ? 'Request queued: the instruction is prepared for the receiving agent.' : 'Posted.');
+    postPending=true;postDraftProject=selProject;
+    $('post-form').inert=true;
+    $('pf-post').disabled=true;$('pf-discard').disabled=true;
+    $('post-form-feedback').textContent='Saving…';
+    try{
+      await call('post',m);
+      $('post-form').reset();postDraftProject=null;
+      const note=kind==='request'?'Request queued. No live message sent.':'Posted.';
+      $('post-form-feedback').textContent=note;$('cockpit-feedback').textContent='';setStatus(note,'ok');
+    }catch(e){$('post-form-feedback').textContent=e.message;showErr(e);}
+    finally{postPending=false;$('post-form').inert=false;render();}
   });
   $('hist-form').addEventListener('submit', (e) => { e.preventDefault(); loadHistory(); });
   $('hist-more').addEventListener('click', () => loadHistory(false));
@@ -839,9 +880,15 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
   $('ret-save').addEventListener('click', () => act(call('setRetention', { patch: { diagMaxEntries: $('ret-diag').value, diagMaxAgeDays: $('ret-age').value, auditRetentionDays: $('ret-audit').value } }).then(loadRetention), 'Retention saved.'));
   $('ret-clean').addEventListener('click', () => act(call('historyCleanup').then((r) => { setStatus(`Removed ${r.diag} expired diagnostic and ${r.audit} exported, expired audit records.`, 'ok'); loadRetention(); })));
 
+  function renderFromState(){
+    // Activity log writes and unrelated settings must not rebuild interactive project cards.
+    const next=[state.orch,state.agents,state.ac?.runs,state.settings.liveEnabled];
+    if(renderedInputs&&next.every((v,i)=>v===renderedInputs[i]))return;
+    render();renderedInputs=next;
+  }
   renderCaps();
-  render();
-  return { render, openSetupForAgent(agentId) {
+  renderFromState();
+  return { render: renderFromState, openSetupForAgent(agentId) {
     const group=discoverProjectTeams(state.agents,snap()).find(g=>g.chats.some(a=>a.id===agentId));
     if(group && openSetup(group.key,agentId))return true;
     return false;
