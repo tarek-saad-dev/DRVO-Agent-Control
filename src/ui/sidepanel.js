@@ -583,14 +583,36 @@ function rootTitle(u) {
 /** Load a prepared instruction into the controller and associate the next send with its task step. */
 async function loadInstruction(unitId) {
   const u = state.orch?.tasks[unitId];
-  if (!u || u.status !== 'awaiting-operator') return setStatus('This step is no longer waiting for a send.', 'warn');
-  if (state.settings.selectedAgentId !== u.agentId) await call('selectAgent', { agentId: u.agentId });
-  state.settings.selectedAgentId = u.agentId;
-  state.taskRef = { unitId, agentId: u.agentId, text: u.prepared || '' };
+  if (!u || u.status !== 'awaiting-operator' || !u.prepared) {
+    setStatus('This step is no longer waiting for a send.', 'warn');
+    return false;
+  }
+  // Only replace the exact tracked instruction for this same step (including a stale version).
+  // Never replace an unrelated or edited controller draft.
+  const hasOtherDraft = () => !!$('cmd').value.trim() &&
+    !(state.taskRef?.unitId === unitId && state.taskRef.agentId === u.agentId && $('cmd').value === state.taskRef.text);
+  if (hasOtherDraft()) {
+    setStatus('Existing controller draft was preserved. Clear or detach it before loading this step.', 'warn');
+    return false;
+  }
+  const agentId = u.agentId;
+  if (state.settings.selectedAgentId !== agentId) await call('selectAgent', { agentId });
+  if (hasOtherDraft()) {
+    setStatus('Existing controller draft was preserved. No instruction loaded.', 'warn');
+    return false;
+  }
+  const current = state.orch?.tasks[unitId];
+  if (!current || current.status !== 'awaiting-operator' || current.agentId !== agentId || current.prepared !== u.prepared) {
+    setStatus('This step changed. Reload it from the mission card.', 'warn');
+    return false;
+  }
+  state.settings.selectedAgentId = agentId;
+  state.taskRef = { unitId, agentId, text: u.prepared };
   $('cmd').value = u.prepared || '';
   $('live-confirm').checked = false;
   setStatus(`Instruction for “${rootTitle(u)}” loaded. Review it, confirm, then Send.`, 'ok');
   renderAll();
+  return true;
 }
 
 const packetDialog=$('supervision-import-dialog');
@@ -632,7 +654,8 @@ async function loadNextAfterImport(rootId) {
     return;
   }
   state.orch=snapshot;
-  await loadInstruction(next.id);
+  if (!await loadInstruction(next.id)) return null;
+  return next.agentId;
 }
 $('supervision-import-form').addEventListener('submit',async e=>{
   e.preventDefault();
@@ -642,10 +665,15 @@ $('supervision-import-form').addEventListener('submit',async e=>{
   packetBusy=true;packetSubmit.disabled=true;packetCancel.disabled=true;packetNext.disabled=true;packetSource.disabled=true;packetError.textContent='';
   try{
     await call('operatorPacket',{unitId:packetUnitId,raw:packetField.value});
-    packetDialog.close();
     setStatus('Response packet recorded.','ok');
+    let nextAgentId=null;
     if(loadNext&&rootId){
-      try{await loadNextAfterImport(rootId);}catch(err){setStatus('Response recorded. Next instruction could not be loaded: '+(err?.message||err),'warn');}
+      try{nextAgentId=await loadNextAfterImport(rootId);}catch(err){setStatus('Response recorded. Next instruction could not be loaded: '+(err?.message||err),'warn');}
+    }
+    packetDialog.close();
+    if(nextAgentId && state.taskRef?.agentId===nextAgentId && state.settings.selectedAgentId===nextAgentId){
+      try{await call('focusAgentTab',{agentId:nextAgentId});}
+      catch(err){setStatus('Response recorded and instruction loaded. Could not open next chat: '+(err?.message||err),'warn');}
     }
   }catch(err){
     packetError.textContent=String(err?.message||err);
@@ -981,7 +1009,11 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (changes.settings) {
       const next = { ...DEFAULT_SETTINGS, ...(changes.settings.newValue || {}) };
       // A live confirmation applies to one agent + one command only.
-      if (next.selectedAgentId !== state.settings.selectedAgentId) { $('live-confirm').checked = false; if (state.taskRef?.agentId !== next.selectedAgentId) state.taskRef = null; }
+      if (next.selectedAgentId !== state.settings.selectedAgentId) {
+        $('live-confirm').checked = false;
+        // Keep the association until renderTaskStep clears its exact text. Dropping it
+        // here would leave a prepared instruction available as an unrelated command.
+      }
       state.settings = next;
     }
     if (changes.log) state.log = changes.log.newValue || [];
