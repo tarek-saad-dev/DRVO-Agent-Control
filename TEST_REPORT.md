@@ -1,5 +1,9 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## v0.5.1 — Supervisor control candidate
+
+Clean build 48917902598 passed for ad405cfd6dbe6e12e217a385e9552139cf159e57 before the Agents control changes. Added isolated packaged browser assertions for mission creation, worker/supervisor visibility, verified progress, persistence, confirmed cancellation and refusal of standalone Auto Continue during active missions. Latest CI and full release verification remain pending. No live message sent.
+
 ## Supervisor decision engine — PR #26 candidate
 
 Baseline Clean build 48917505898 passed on a74adb13b2b7d24780000be2bd91914d727c62e0. Subsequent lifecycle hardening adds tests for packet-only mission results, immutable criteria, blocked in-flight reassignment, exclusive review, and current-round evidence. Latest CI and full npm test results must be verified separately; no live conversations were used in these changes. The release tag and installation are separate gates.
