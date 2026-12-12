@@ -569,6 +569,8 @@ const packetField=$('supervision-import-text');
 const packetError=$('supervision-import-error');
 const packetSubmit=$('supervision-import-submit');
 const packetCancel=$('supervision-import-cancel');
+const packetNext=$('supervision-import-next');
+const packetSource=$('supervision-open-source');
 let packetUnitId=null, packetBusy=false;
 
 function importSupervisionPacket(unitId) {
@@ -579,21 +581,47 @@ function importSupervisionPacket(unitId) {
   packetUnitId=unitId;
   packetField.value='';packetError.textContent='';
   $('supervision-import-title').textContent=u.kind==='review'?'Import supervisor decision':'Import worker result';
-  $('supervision-import-note').textContent='Paste the response JSON (a single code fence is also accepted) from the assigned conversation for '+root.title+'. No automatic send.';
+  $('supervision-import-note').textContent='Paste the response JSON (a single code fence is also accepted) from '+(state.orch.agents[u.agentId]?.name||u.agentId)+' for '+root.title+'. No automatic send.';
+  packetSource.disabled=!registryPeer(u.agentId);
   packetDialog.showModal();
+}
+packetSource.addEventListener('click',()=>{
+  const u=state.orch?.tasks?.[packetUnitId];
+  if(!u||u.status!=='awaiting-response'||!registryPeer(u.agentId))return setStatus('Source conversation is no longer available.','warn');
+  call('focusAgentTab',{agentId:u.agentId}).catch(showErr);
+});
+async function loadNextAfterImport(rootId) {
+  // Refresh authoritative state after the import, not a possibly stale UI snapshot.
+  const snapshot=await call('orchStatus');
+  const next=snapshot.tasks?.[snapshot.nextActions?.[rootId]?.unitId];
+  if(!next||next.rootId!==rootId||next.status!=='awaiting-operator'||!next.prepared){
+    setStatus('Response recorded. '+(snapshot.nextActions?.[rootId]?.text||'No next instruction is ready.'),'ok');
+    return;
+  }
+  if($('cmd').value.trim()){
+    setStatus('Response recorded. Next instruction is ready on the mission card. Existing controller draft was preserved.','warn');
+    return;
+  }
+  state.orch=snapshot;
+  await loadInstruction(next.id);
 }
 $('supervision-import-form').addEventListener('submit',async e=>{
   e.preventDefault();
   if(packetBusy||!packetUnitId||!packetDialog.open)return;
-  packetBusy=true;packetSubmit.disabled=true;packetCancel.disabled=true;packetError.textContent='';
+  const loadNext=e.submitter===packetNext;
+  const rootId=state.orch?.tasks?.[packetUnitId]?.rootId;
+  packetBusy=true;packetSubmit.disabled=true;packetCancel.disabled=true;packetNext.disabled=true;packetSource.disabled=true;packetError.textContent='';
   try{
     await call('operatorPacket',{unitId:packetUnitId,raw:packetField.value});
     packetDialog.close();
     setStatus('Response packet recorded.','ok');
+    if(loadNext&&rootId){
+      try{await loadNextAfterImport(rootId);}catch(err){setStatus('Response recorded. Next instruction could not be loaded: '+(err?.message||err),'warn');}
+    }
   }catch(err){
     packetError.textContent=String(err?.message||err);
     showErr(err);
-  }finally{packetBusy=false;packetSubmit.disabled=false;packetCancel.disabled=false;}
+  }finally{packetBusy=false;packetSubmit.disabled=false;packetCancel.disabled=false;packetNext.disabled=false;packetSource.disabled=!registryPeer(state.orch?.tasks?.[packetUnitId]?.agentId);}
 });
 packetCancel.addEventListener('click',()=>{if(!packetBusy)packetDialog.close();});
 packetDialog.addEventListener('cancel',e=>{if(packetBusy)e.preventDefault();});
