@@ -16,6 +16,10 @@ Mission tasks request a versioned JSON worker-result or supervisor-decision pack
 
 Every mission work result, even partial or empty claims, queues a review rather than a blind continuation. A review can approve claimed criteria or request rework; only the reviewed criteria are eligible for verification. Open criteria continue only after review and within existing round limits. The latest round stores a bounded worker report and the corresponding review stores the recorded verdict, notes and evidence. Both are subject to the existing step compaction policy. Claims and operator-recorded evidence are not independently verified by this protocol. Expanded decision types, independent evidence checking, and supported continuous live transfer remain subsequent work.
 
+## Supervisor decision engine (candidate)
+
+The optional action in the supervision/1 decision packet supports CONTINUE, REDIRECT, REWORK, VERIFY, PRIORITIZE, STOP_LOOP, ESCALATE and COMPLETE. Old verdict-only packets are accepted for compatibility. COMPLETE is gated by the current review and acceptance criteria; the engine does not independently verify external claims. Correction actions route instructions to the existing bounded rework scheduler without automatically crediting other unverified criteria. Hold actions block the root until the owner resolves the blocker and requests a fresh review. Exact repeated reports with no claimed criteria across distinct work rounds trigger a hold; this is a conservative duplicate heuristic, not general semantic loop detection. Round limits surface owner blockers. The latest decision survives compaction/checkpoints and appears on task cards. No autonomous live transport, extra services or dependencies.
+
 ## Conversation state monitoring
 
 The mock-page transport asks a separate observer for readiness before dispatch and after an acknowledged send. Each attempt is bound to one registered agent, task, tab, origin, canonical path, and mock document identity. The monitor assigns a unique cycle ID. Wrong-agent and stale-cycle events cannot advance another cycle.
