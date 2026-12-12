@@ -365,19 +365,28 @@ function createMissionDialog(agentId) {
   if (dlg.open) return;
   const fields=[
     ['title','Mission title',120],...missionFields,
-    ['criteria','Acceptance criteria (one per line)',3000]];
+    ['criteria','Acceptance criteria (one per line)',3000],
+    ['writes','Shared resource IDs (one per line, exact matching)',1200]];
   const inputs={};
   const defaults=sup.missionDefaults?.projectId===a.projectId?sup.missionDefaults:{};
+  const candidates=Object.values(state.orch.tasks||{}).filter(t=>t.id===t.rootId && ['work','group'].includes(t.kind) && t.projectId===a.projectId && !t.cancelled);
+  const dependencies=el('select',{multiple:true,size:Math.min(5,Math.max(2,candidates.length)),'data-testid':'mission-dependencies'},
+    ...candidates.map(t=>el('option',{value:t.id},t.title+' · '+(state.orch.rootStatus?.[t.id]||t.status))));
   $('dlg-body').replaceChildren(el('h3',null,'New supervised mission'),el('p',{class:'small muted'},a.name+' → '+sup.name+'. Creates a task only; does not send any message.'),
     defaults.version?el('p',{class:'small muted'},'Loaded supervisor defaults v'+defaults.version+'. Review before creating.'):null,
-    ...fields.map(([key,label,max])=>{const input=el('textarea',{rows:key==='criteria'?4:2,maxlength:max,dir:'auto','data-testid':'mission-field-'+key},defaults[key]||'');inputs[key]=input;return el('label',null,label,input);}));
+    ...fields.map(([key,label,max])=>{const input=el('textarea',{rows:key==='criteria'?4:2,maxlength:max,dir:'auto','data-testid':'mission-field-'+key},defaults[key]||'');inputs[key]=input;return el('label',null,label,input);}),
+    el('label',null,'Wait for accepted missions (optional)',dependencies),
+    el('p',{class:'small muted'},'Select same-project prerequisites. Use identical resource IDs for overlapping writes, including across projects if they share infrastructure. DRVO coordinates registered work only.'));
   save.disabled=false;save.textContent='Create mission';
   dlg.onclose=async()=>{
     if(dlg.returnValue!=='ok')return;
     const v=Object.fromEntries(Object.entries(inputs).map(([k,n])=>[k,n.value.trim()]));
     const criteria=v.criteria.split('\n').map(s=>s.trim()).filter(Boolean);
     if(!v.title||!v.objective||!v.scope||!criteria.length||criteria.length>30||criteria.some(s=>s.length>200))return setStatus('Title, objective, scope and 1–30 criteria of at most 200 characters are required.','warn');
-    try{await call('createTask',{projectId:a.projectId,executorId:agentId,supervisorId:sup.id,title:v.title,criteria,mission:{objective:v.objective,scope:v.scope,outOfScope:v.outOfScope,instructions:v.instructions,authority:v.authority}});setStatus('Mission created. No message sent.','ok');}catch(err){showErr(err);}
+    const writes=[...new Set(v.writes.split('\n').map(s=>s.trim()).filter(Boolean))];
+    if(writes.length>12||writes.some(s=>s.length>100))return setStatus('Use at most 12 resource IDs of up to 100 characters.','warn');
+    const dependsOn=[...dependencies.selectedOptions].map(o=>o.value);
+    try{await call('createTask',{projectId:a.projectId,executorId:agentId,supervisorId:sup.id,title:v.title,criteria,dependsOn,writes,mission:{objective:v.objective,scope:v.scope,outOfScope:v.outOfScope,instructions:v.instructions,authority:v.authority}});setStatus('Mission created. No message sent.','ok');}catch(err){showErr(err);}
   };
   dlg.returnValue='';dlg.showModal();
 }
