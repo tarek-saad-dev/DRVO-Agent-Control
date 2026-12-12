@@ -60,7 +60,7 @@ function renderAgents() {
   // Rebuild only when something shown in the list changed (log writes and other updates do not
   // re-create the buttons under the operator's pointer), and never under the operator's cursor.
   const sig = JSON.stringify([state.agents, [...readiness], state.ac, state.settings.selectedAgentId,
-    state.orch ? Object.entries(state.orch.agents || {}).map(([id, x]) => [id, x.role, x.session, state.orch.agentStates?.[id]]) : null, projectLabels()]);
+    state.orch ? Object.entries(state.orch.agents || {}).map(([id, x]) => [id, x.name, x.role, x.projectId, x.session, x.defaultSupervisorId, state.orch.agentStates?.[id]]) : null, projectLabels()]);
   if (sig === agentsSig && list.childElementCount) return;
   if (list.contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]), textarea')) { agentsDeferred = true; return; }
   agentsDeferred = false;
@@ -119,16 +119,80 @@ function renderAgentItems(list) {
       }, promptLabel) : null,
       a.review ? el('div', { class: 'review small', 'data-testid': 'agent-review' }, a.review.reason) : null,
       el('div', { class: 'meta' }, `${workspaceGroupLabel(a)} · ${a.targetId === 'chatgpt' ? 'ChatGPT' : 'Local mock'}${state.orch?.agents[a.id] && state.orch.agents[a.id].session !== 'retired' ? ` · ${state.orch.agents[a.id].role} · ${state.orch.agentStates?.[a.id] || ''}` : ''} · ${a.conversationUrl}`),
+      supervisorSummary(a.id),
       reason ? el('div', { class: 'block-reason', 'data-testid': 'block-reason' }, reason) : null,
       last ? el('div', { class: 'last-action', 'data-testid': 'last-action' }, `Last action: ${last}`) : null,
       autoContinueBox(a),
       el('div', { class: 'row', style: 'margin:0' },
         el('button', { class: 'ghost', 'data-testid': 'select', disabled: isSel, onclick: () => call('selectAgent', { agentId: a.id }).catch(showErr) }, isSel ? 'Selected' : 'Select'),
         el('button', { class: 'ghost', 'data-testid': 'show-conversation', title: 'Open or focus the saved conversation. No message is sent.', onclick: () => call('focusAgentTab', { agentId: a.id }).catch(showErr) }, 'Show conversation'),
+        el('button', { class: 'ghost', 'data-testid': 'configure-supervisor', onclick: () => configureSupervisor(a.id) }, 'Supervisor'),
         el('button', { class: 'ghost', 'data-testid': 'edit-agent-group', onclick: () => editAgentGroup(a.id) }, 'Edit'),
         el('button', { class: 'ghost', 'data-testid': 'remove', onclick: () => removeAgent(a) }, 'Remove'))));
     }
   }
+}
+
+function supervisorSummary(agentId) {
+  const a = state.orch?.agents?.[agentId];
+  if (!a || a.session === 'retired') return null;
+  if (a.role === 'supervisor') {
+    const count = Object.values(state.orch.agents).filter((w) => w.defaultSupervisorId === agentId && w.session !== 'retired').length;
+    return el('div', { class: 'meta', 'data-testid': 'supervisor-summary' }, 'Supervisor · ' + count + ' linked worker(s)');
+  }
+  const supervisor = state.orch.agents[a.defaultSupervisorId];
+  return el('div', { class: 'meta', 'data-testid': 'supervisor-summary' }, 'Default supervisor: ' + (supervisor ? supervisor.name + (supervisor.session === 'retired' ? ' (retired — change required)' : '') : a.defaultSupervisorId ? 'Unavailable — change required' : 'None'));
+}
+
+function configureSupervisor(agentId) {
+  const snapshot = state.orch;
+  if (!snapshot) return setStatus('Agent management is still loading.', 'warn');
+  const a = snapshot.agents[agentId];
+  const dlg = $('dlg');
+  const body = $('dlg-body');
+  const save = $('dlg-ok');
+  save.disabled = false;
+  save.textContent = 'Save';
+  const select = (id, values, current) => {
+    const node = el('select', { 'data-testid': id }, ...values.map(([value, label]) => el('option', { value }, label)));
+    if (current != null && values.some(([value]) => value === current)) node.value = current;
+    return node;
+  };
+  let action;
+  body.replaceChildren(el('h3', null, 'Supervisor settings'));
+  if (!a || a.session === 'retired') {
+    const projects = Object.values(snapshot.projects).filter((p) => !p.mock);
+    if (!projects.length) {
+      body.append(el('p', { class: 'small muted' }, 'Create a project in Workspace first, then assign this conversation as Worker or Supervisor.'));
+      save.disabled = true;
+    } else {
+      const project = select('supervisor-project', projects.map((p) => [p.id, p.name]));
+      const role = select('supervisor-role', [['executor', 'Worker'], ['supervisor', 'Supervisor']]);
+      body.append(el('label', null, 'Project', project), el('label', null, 'Role', role));
+      action = () => call('assignAgent', { agentId, projectId: project.value, role: role.value });
+    }
+  } else if (a.role === 'executor') {
+    const candidates = Object.values(snapshot.agents).filter((s) => s.id !== agentId && s.projectId === a.projectId && s.role === 'supervisor' && s.session !== 'retired');
+    const options = [['', 'None'], ...candidates.map((s) => [s.id, s.name])];
+    if (a.defaultSupervisorId && !options.some(([id]) => id === a.defaultSupervisorId)) options.push([a.defaultSupervisorId, 'Current supervisor unavailable — select a replacement or None']);
+    const picker = select('supervisor-picker', options, a.defaultSupervisorId || '');
+    body.append(el('p', { class: 'small muted' }, 'Default for new tasks. Existing assignments are unchanged. Live review remains operator-mediated.'), el('label', null, 'Supervisor', picker));
+    action = () => {
+      if (picker.value && !candidates.some((s) => s.id === picker.value)) throw new Error('Select an available supervisor or None.');
+      return call('setAgentSupervisor', { agentId, supervisorId: picker.value || null });
+    };
+  } else {
+    const workers = Object.values(snapshot.agents).filter((w) => w.defaultSupervisorId === agentId && w.session !== 'retired');
+    body.append(el('p', null, 'Linked workers: ' + (workers.map((w) => w.name).join(', ') || 'None')), el('p', { class: 'small muted' }, 'Assign this supervisor from a worker card in the same project. Change roles in Workspace after clearing links and active work.'));
+    save.disabled = true;
+  }
+  dlg.onclose = async () => {
+    save.disabled = false;
+    if (dlg.returnValue !== 'ok' || !action) return;
+    try { await action(); setStatus('Supervisor settings saved.', 'ok'); } catch (err) { showErr(err); }
+  };
+  dlg.returnValue = '';
+  dlg.showModal();
 }
 
 /** Why this agent cannot start right now, in operator terms. Null when nothing blocks it. */

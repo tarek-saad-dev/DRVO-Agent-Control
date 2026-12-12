@@ -52,4 +52,35 @@ try {
   await page.waitForFunction(()=>!document.getElementById('agent-group-dialog').open);
   await page.waitForFunction(()=>[...document.querySelectorAll('#agent-list > .group-h')].some(x=>x.textContent==='Opal Poolside'));
   console.log('PASS packaged workspace group edit, case-insensitive grouping, persistence, cancellation and unchanged project/binding/settings');
+  // Exercise the new supervisor configuration in the packaged UI, without opening any conversation.
+  const request = (type, payload = {}) => page.evaluate(([type, payload]) => chrome.runtime.sendMessage({ type, ...payload }), [type, payload]);
+  const project = await request('createProject', { name: 'Supervisor fixture' });
+  assert.equal(project.ok, true, JSON.stringify(project));
+  const projectId = project.data.id;
+  const supervisorCard = page.locator('[data-agent-id="fixture-two"][data-testid="agent"]');
+  const assign = async (target, role) => {
+    await target.locator('[data-testid=configure-supervisor]').click();
+    await page.selectOption('[data-testid=supervisor-project]', projectId);
+    await page.selectOption('[data-testid=supervisor-role]', role);
+    await page.click('[data-testid=dlg-ok]');
+    await target.locator('[data-testid=supervisor-summary]').waitFor();
+  };
+  await assign(supervisorCard, 'supervisor');
+  await assign(card, 'executor');
+  await card.locator('[data-testid=configure-supervisor]').click();
+  await page.selectOption('[data-testid=supervisor-picker]', 'fixture-two');
+  await page.click('[data-testid=dlg-ok]');
+  await page.waitForFunction(() => document.querySelector('[data-agent-id="fixture-one"] [data-testid=supervisor-summary]')?.textContent.includes('Fixture Two'));
+  await page.waitForFunction(() => document.querySelector('[data-agent-id="fixture-two"] [data-testid=supervisor-summary]')?.textContent.includes('1 linked worker'));
+  const task = await request('createTask', { projectId, title: 'Fixture goal', executorId: 'fixture-one', criteria: ['verified evidence'] });
+  assert.equal(task.ok, true, JSON.stringify(task));
+  let snapshot = (await request('orchStatus')).data;
+  assert.equal(snapshot.tasks[task.data.id].supervisorId, 'fixture-two');
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('[data-agent-id="fixture-one"] [data-testid=supervisor-summary]')?.textContent.includes('Fixture Two'));
+  snapshot = (await request('orchStatus')).data;
+  assert.equal(snapshot.agents['fixture-one'].defaultSupervisorId, 'fixture-two');
+  assert.equal((await page.evaluate(() => chrome.storage.local.get('settings'))).settings.liveEnabled, false);
+  console.log('PASS packaged supervisor role assignment, default linking, task inheritance, reload and live sends remain disabled');
+
 } finally { await context?.close(); await rm(profile,{recursive:true,force:true}); }

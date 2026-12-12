@@ -102,11 +102,13 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
           el('span', { class: 'st small', 'data-testid': 'agent-state' }, s.agentStates[a.id])),
         el('div', { class: 'meta' }, `${ADAPTERS[a.adapterId]?.category || a.adapterId}${live ? ` · ${reg?.connection || 'unknown'}` : ''}${a.conversations?.length ? ` · conversation #${a.conversations.length + 1}` : ''}`),
         live && reg ? el('div', { class: 'meta' }, reg.conversationUrl) : null,
+        a.role === 'executor' ? el('div', { class: 'meta', 'data-testid': 'default-supervisor' }, 'Default supervisor: ' + (a.defaultSupervisorId ? agentName(a.defaultSupervisorId) + (s.agents[a.defaultSupervisorId]?.session === 'retired' ? ' (retired — change required)' : '') : 'None')) : null,
         el('div', { class: 'row', style: 'margin:0' },
           a.session === 'paused'
             ? el('button', { class: 'ghost', 'data-testid': 'agent-resume', onclick: () => act(call('orchResume', { agentId: a.id }).then((ok) => ok === false && setStatus('Resolve the blocking condition (needs-review / context) first.', 'warn'))) }, 'Resume')
             : el('button', { class: 'ghost', 'data-testid': 'agent-pause', onclick: () => act(call('orchPause', { agentId: a.id })) }, 'Pause'),
           live && reg ? el('button', { class: 'ghost', onclick: () => act(call('focusAgentTab', { agentId: a.id })) }, 'Show tab') : null,
+          a.role === 'executor' ? el('button', { class: 'ghost', 'data-testid': 'agent-supervisor', onclick: () => supervisorDialog(s, a) }, 'Set supervisor') : null,
           el('button', { class: 'ghost', 'data-testid': 'agent-handover', onclick: () => showHandover(a.id) }, 'Handover'),
           live && reg ? el('button', { class: 'ghost', 'data-testid': 'agent-replace', onclick: () => replaceConversation(a) }, 'Replace conversation') : null));
     }) : [el('li', { class: 'muted small' }, selProject ? 'No agents in this project yet. Assign a registered conversation below.' : 'Create a project first.')]));
@@ -116,6 +118,14 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     sel.replaceChildren(...candidates.map((r) => el('option', { value: r.id }, `${r.name} · ${r.targetId === 'chatgpt' ? 'ChatGPT' : 'mock'}${s?.agents[r.id]?.projectId ? ` (in ${s.projects[s.agents[r.id].projectId]?.name})` : ''}`)));
     if (candidates.some((c) => c.id === keep)) sel.value = keep;
     $('assign-submit').disabled = !selProject || !candidates.length;
+  }
+
+  function supervisorDialog(s, a) {
+    const candidates = Object.values(s.agents).filter((x) => x.id !== a.id && x.projectId === a.projectId && x.role === 'supervisor' && x.session !== 'retired');
+    dialog('Default supervisor — ' + a.name, [
+      { type: 'note', label: 'Applies to new tasks using the worker default. Existing tasks are unchanged. Live results and sends remain operator-mediated.' },
+      { name: 'supervisor', label: 'Supervisor', type: 'select', options: [['', 'None'], ...candidates.map((x) => [x.id, x.name])], value: candidates.some((x) => x.id === a.defaultSupervisorId) ? a.defaultSupervisorId : '' },
+    ], (v) => act(call('setAgentSupervisor', { agentId: a.id, supervisorId: v.supervisor || null }), 'Default supervisor saved.'));
   }
 
   async function showHandover(agentId) {
@@ -307,7 +317,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     const team = Object.values(s?.agents || {}).filter((a) => a.projectId === selProject && a.session !== 'retired');
     const fill = (sel, opts) => { const keep = [...sel.selectedOptions].map((o) => o.value); sel.replaceChildren(...opts.map(([v, l]) => el('option', { value: v }, l))); for (const o of sel.options) o.selected = keep.includes(o.value); };
     fill($('tf-exec'), team.map((a) => [a.id, `${a.name} (${a.role})`]));
-    fill($('tf-sup'), [['', '— none (you verify) —'], ...team.map((a) => [a.id, `${a.name} (${a.role})`])]);
+    fill($('tf-sup'), [['@default', '— worker default —'], ['', '— none (you verify) —'], ...team.map((a) => [a.id, `${a.name} (${a.role})`])]);
     fill($('tf-deps'), Object.values(s?.tasks || {}).filter((t) => t.projectId === selProject && t.id === t.rootId && (t.kind === 'work' || t.kind === 'group')).map((t) => [t.id, t.title]));
     $('tf-create').disabled = !selProject || !team.length;
   }
@@ -531,7 +541,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
   $('task-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const spec = {
-      projectId: selProject, title: $('tf-title').value, requirements: $('tf-req').value, executorId: $('tf-exec').value, supervisorId: $('tf-sup').value || null,
+      projectId: selProject, title: $('tf-title').value, requirements: $('tf-req').value, executorId: $('tf-exec').value, supervisorId: $('tf-sup').value === '@default' ? undefined : ($('tf-sup').value || null),
       criteria: lines($('tf-crit').value), subtasks: parseSubtasks($('tf-sub').value), plan: $('tf-plan').checked,
       dependsOn: [...$('tf-deps').selectedOptions].map((o) => o.value), writes: csv($('tf-writes').value), needsContracts: csv($('tf-needs').value), requiresApproval: $('tf-approval').checked,
     };
