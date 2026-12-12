@@ -775,9 +775,15 @@ export class Orchestrator {
   recordCommitEvidence(target, result) {
     const current=this.commitEvidenceTarget(target.rootId);
     for (const key of ['rootId','unitId','projectId','missionVersion','repo','sha']) if(current[key]!==target[key]) throw new Error('mission-stale-evidence');
-    if(current.existing) return current.existing;
     if(result?.status!=='commit-exists'||result.source!=='github-api'||result.repo!==current.repo||result.sha!==current.sha||!Number.isFinite(Date.parse(result.checkedAt))) throw new Error('mission-unverified-commit');
     const evidence={status:'commit-exists',source:'github-api',repo:current.repo,sha:current.sha,checkedAt:result.checkedAt};
+    const ci=result.ci;
+    if(ci && ['unavailable','no-runs','runs-observed'].includes(ci.status) && Array.isArray(ci.runs) && ci.runs.length<=5 &&
+      ci.runs.every(r=>Number.isSafeInteger(r.id)&&r.id>0&&typeof r.name==='string'&&typeof r.status==='string'&&(r.conclusion===null||typeof r.conclusion==='string')) &&
+      (ci.total===null||Number.isSafeInteger(ci.total)&&ci.total>=ci.runs.length) &&
+      (ci.status==='runs-observed'?ci.runs.length>0:ci.runs.length===0)) {
+      evidence.ci={status:ci.status,total:ci.total,runs:ci.runs.map(r=>({id:r.id,name:r.name.slice(0,100),status:r.status.slice(0,40),conclusion:r.conclusion===null?null:r.conclusion.slice(0,40)}))};
+    }
     this.state.tasks[current.unitId].workerReport.commitEvidence=evidence;
     // Only refresh unsent reviews. A sent or armed command is immutable.
     for (const u of Object.values(this.state.tasks)) {
