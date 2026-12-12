@@ -1,5 +1,12 @@
 # DRVO implementation status
 
+## v0.4.9 Supervised Execution foundation candidate
+
+- Existing orchestrator, review/rework workflow and checkpoint store reused. Added persistent worker default supervisor, same-project/role/distinct-conversation validation, link protection on role/project changes, and explicit override at task creation.
+- Workspace team cards expose the default assignment; existing tasks retain their original supervisor. No schema change, extra runtime service, dependencies or changes to live Auto Continue policy.
+- Regression tests cover persistence, invalid links, retired supervisors and the simulated review workflow. CI, merge, signed release and local verification must be confirmed separately.
+- Next: add versioned mission objective/scope/constraints/acceptance contract, then operator-provided result and decision packages using the same engine. Continuous live response exchange remains unresolved: do not read ChatGPT response DOM or private APIs. Primary Agents UI integration and bounded supervision loop remain pending.
+
 ## v0.4.0 consolidated release candidate
 
 - The unpublished v0.3.9 candidate is superseded by this consolidated candidate after merge and successful cloud artifact build. Do not publish the old candidate with the old operator script once main advances.
