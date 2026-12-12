@@ -1,5 +1,9 @@
 # DRVO implementation status
 
+## Exact-commit Actions evidence and freshness checkpoint
+
+v0.5.3 tag verified at 35be8aef8d099e7886875ebea927a494d531ec43. PR #30 v0.5.4/backend 0.3.8 includes explicit exact-commit public GitHub evidence and bounded Actions run observations, not aggregate CI or deployment verification. Baseline CI passed; static guard assertion updated after later signature change. Final CI pending. Private repository access and automatic ChatGPT response transfer remain unresolved.
+
 ## Independent GitHub commit evidence candidate
 
 v0.5.3 merged at 35be8aef8d099e7886875ebea927a494d531ec43; exact main Clean build and unified artifacts 48920717534 succeeded; owner receipt 7642687849 recorded, publication/installation pending. v0.5.4/backend 0.3.8 candidate reuses public read-only backend GitHub integration to verify exact commit existence. Private repositories require a separately authorized access mechanism; commit existence is not CI, deployment or acceptance proof. Automatic response transfer remains unsupported. No paid API or new runtime infrastructure.
