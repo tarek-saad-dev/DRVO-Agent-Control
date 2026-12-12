@@ -768,7 +768,7 @@ export class Orchestrator {
     if (!root.mission || root.cancelled || this.#rootAccepted(rootId)) throw new Error('mission-not-active');
     const work=this.#latestWork(rootId), report=work?.workerReport;
     const repos=report?.refs?.repos || [], commits=report?.refs?.commits || [];
-    if (repos.length!==1 || commits.length!==1 || !/^[A-Za-z0-9_.-]{1,100}\\/[A-Za-z0-9_.-]{1,100}$/.test(repos[0]) || !/^[a-f0-9]{40}$/.test(commits[0])) throw new Error('mission-exact-commit-required');
+    if (repos.length!==1 || commits.length!==1 || repos[0].split('/').length!==2 || !repos[0].split('/').every(part=>/^[A-Za-z0-9_.-]{1,100}$/.test(part)) || !/^[a-f0-9]{40}$/.test(commits[0])) throw new Error('mission-exact-commit-required');
     return {rootId,unitId:work.id,projectId:root.projectId,missionVersion:root.mission.version,repo:repos[0],sha:commits[0],existing:report.commitEvidence || null};
   }
 
