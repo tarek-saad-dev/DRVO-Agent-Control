@@ -152,7 +152,9 @@ function supervisionCards(o) {
     const next = o.nextActions?.[r.id] || {};
     const u = o.tasks[next.unitId];
     const p = o.progress?.tasks?.[r.id] || {};
-    return { id:r.id, worker:r.agentId, supervisor:r.supervisorId, title:r.title, objective:r.mission.objective,
+    const report=Object.values(o.tasks).filter(t=>t.rootId===r.id&&t.kind==='work'&&t.workerReport).reduce((last,t)=>!last||t.round>last.round?t:last,null)?.workerReport;
+    const failed=(report?.tests || []).filter(t=>t.result==='FAIL').map(t=>t.name);
+    return { evidenceStatus:report?(failed.length?'Reported failing tests: '+failed.join(', '):'Worker evidence reported; external verification not established'):'No worker report yet', id:r.id, worker:r.agentId, supervisor:r.supervisorId, title:r.title, objective:r.mission.objective,
       version:r.mission.version, paused:!!r.missionPaused, status:o.rootStatus?.[r.id] || r.status, verified:p.verified || 0, total:p.items || 0,
       decision:r.lastSupervisorDecision?.action || null, notes:r.lastSupervisorDecision?.notes || '',
       next:next.text || '', unitId:u?.id || null, nextAgent:u?.agentId || null, unitStatus:u?.status || null,
@@ -173,6 +175,7 @@ function renderSupervisionCard(agentId) {
     el('div',{class:'small',dir:'auto'},r.objective),
     el('div',{class:'small muted','data-testid':'mission-progress'},r.verified+' / '+r.total+' criteria verified · '+r.status),
     el('progress',{value:r.verified,max:Math.max(1,r.total),'aria-label':'Verified acceptance criteria'}),
+    el('div',{class:'small muted','data-testid':'mission-evidence-status'},r.evidenceStatus),
     r.decision ? el('div',{class:'small','data-testid':'mission-decision'},'Supervisor: '+r.decision+' — '+r.notes) : null,
     el('div',{class:'small','data-testid':'mission-next'},r.next),
     el('div',{class:'row'},
