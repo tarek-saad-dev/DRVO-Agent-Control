@@ -2,7 +2,7 @@
 
 ## Independent GitHub commit evidence candidate
 
-v0.5.3 PR #29 Clean build 48920576013 and main Clean build 48920717518 passed; isolated packaged supervision lifecycle passed. Unit run 48920538846: 180 passed, one skipped, zero failed; central/update 29 passed. New v0.5.4/backend 0.3.8 candidate adds regression tests for exact commit identity, registered-repository restriction, read-only role, stale-round protection and no criterion approval. Latest candidate CI pending; no external repository check or installed test performed.
+v0.5.3 PR #29 Clean build 48920576013 and main Clean build 48920717518 passed; isolated packaged supervision lifecycle passed. Unit run 48920538846: 180 passed, one skipped, zero failed; central/update 29 passed. New v0.5.4/backend 0.3.8 candidate adds regression tests for exact commit identity, registered-repository restriction, read-only role, stale-round protection and no criterion approval. Baseline candidate Clean build 48921275529 passed. Subsequent tests cover refreshing unsent review instructions while retaining already sent instructions. Latest exact candidate CI pending; no external repository check or installed test performed.
 
 ## Supervisor evidence and import candidate
 
