@@ -242,6 +242,15 @@
     </div>
   </main>
   <dialog id="dlg" data-testid="dialog"><form method="dialog" id="dlg-form"><div id="dlg-body"></div><div class="row"><button value="ok" class="primary" id="dlg-ok" data-testid="dlg-ok">Save</button><button value="cancel" class="ghost" data-testid="dlg-cancel">Cancel</button></div></form></dialog>
+  <dialog id="supervision-import-dialog" aria-labelledby="supervision-import-title">
+    <form id="supervision-import-form">
+      <h3 id="supervision-import-title"></h3>
+      <p id="supervision-import-note" class="small muted"></p>
+      <label>Response JSON <textarea rows="12" maxlength="12000" id="supervision-import-text" data-testid="supervision-packet"></textarea></label>
+      <div id="supervision-import-error" role="alert" class="small" data-testid="supervision-packet-error"></div>
+      <div class="row"><button type="submit" class="primary" id="supervision-import-submit" data-testid="supervision-import-submit">Import</button><button type="button" class="ghost" id="supervision-import-cancel" data-testid="supervision-import-cancel">Cancel</button></div>
+    </form>
+  </dialog>
   <dialog id="inline-update-dialog" aria-labelledby="inline-update-title">
     <div class="card-h"><h2 id="inline-update-title">Update Center</h2><button type="button" class="ghost" id="inline-update-close">Close</button></div>
     <div class="update-summary">
