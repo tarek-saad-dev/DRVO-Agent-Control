@@ -1,5 +1,10 @@
 # Architecture — DRVO Agent Control 0.2.5 (Phase 02 + readiness and Auto Continue)
 
+## Bounded mission instruction protection
+
+Structured work and supervisor review instructions preserve the entire owner mission, requirements, relevant acceptance criteria and packet identity. Technical contracts, targeted rework, unresolved reported failures, the latest worker summary and independent commit/CI observation are mandatory where present. Secondary context is included only as whole sections and omitted with an explicit notice when necessary. If mandatory sections do not fit the existing 4000-character transport limit, the step is blocked before preparation or dispatch and its evidence is retained. Unsent persisted work/review drafts are rebuilt on restoration; already armed or submitted instructions are not rewritten. The existing Agents next-action card explains the hold; no new transport, timers, runtime dependencies, automatic ChatGPT output reads or automatic live sends.
+
+
 ## Exact-commit Actions evidence and freshness checkpoint
 
 The explicit GitHub evidence check also reads at most five Actions runs using the exact commit filter, rejecting mismatched SHA/repository identities. It records the observed subset and total count, not an aggregate CI verdict; no runs, unavailable results, and failed/pending/successful runs remain distinct. The operator can refresh; no polling. Unsent review instructions refresh and require a current prepared draft before sending. Already armed/sent instructions remain unchanged.

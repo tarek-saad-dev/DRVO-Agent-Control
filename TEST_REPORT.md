@@ -1,5 +1,14 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## v0.5.6 instruction budget candidate — PR #32
+
+CI 48926035091 passed before the version/docs changes: 187 unit tests passed, one skipped, zero failed; 29 central/update tests passed; packaged supervised lifecycle passed. Overflow retains required content and blocks before dispatch; current worker report and independent observation cannot silently disappear. Full regression of final candidate and installed verification pending. No live conversation sends.
+
+## v0.5.5 final verification — PR #31
+
+Run 48925340284: 28 browser E2E passed; release suite recorded 7 passed, zero failed (old 0.1.0 fixture unavailable/skipped). Explicit non-skipped prior-release rollback evidence verified v0.5.4 -> v0.5.5 and back, preserving agents, settings and Auto Continue configuration. Disposable fixtures cleaned. Merged 036364d8977a90f1fe245fa367e48bd77b5719b3; exact main Clean build 48925899662 and unified artifacts 48925899676 succeeded. Owner release receipt recorded; local installation and actual publication not established at this checkpoint.
+
+
 ## v0.5.5 targeted correction candidate
 
 PR #31 baseline Clean build 48923181446 passed: 184 unit tests passed, one skipped, zero failed; 29 central/update tests passed; packaged supervised lifecycle passed. Named rework preserves unaffected claims pending review across restoration. v0.5.4 full regression 48922309045 failed one obsolete Auto Continue label assertion; isolated rollback 48922814589 failed three scenarios relying on production seed agents no longer shipped. Updated test-only fixtures and assertions; no production seed change. Final v0.5.5 CI and prior-version rollback/full-suite re-run pending. No real conversation sends or installed device verification.
