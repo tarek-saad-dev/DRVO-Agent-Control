@@ -425,6 +425,7 @@ export class Orchestrator {
     if (!note || !String(note).trim()) throw new Error('evidence-required');
     if (!Array.isArray(ids)) throw new Error('ids must be an array');
     const r = this.#rootTask(rootId);
+    if (r.mission && assessWorkerEvidence(this.#latestWork(r.id)?.workerReport,r.tests).failed.length) throw new Error('mission-reported-tests-failed');
     if (r.mission && r.criteria.some(c=>ids.includes(c.id) && !['claimed','under-review','verified'].includes(c.state))) throw new Error('mission-criterion-not-claimed');
     let n = 0;
     for (const c of r.criteria) {
@@ -787,7 +788,7 @@ export class Orchestrator {
     const root = this.state.tasks[u.rootId];
     if (u.kind === 'review' && root?.mission) {
       if (u.parentId !== this.#latestWork(root.id)?.id || u.agentId !== root.supervisorId) throw new Error('mission-stale-review');
-      if (result.verdict==='approved' && assessWorkerEvidence(this.state.tasks[u.parentId]?.workerReport).failed.length) throw new Error('mission-reported-tests-failed');
+      if (result.verdict==='approved' && assessWorkerEvidence(this.state.tasks[u.parentId]?.workerReport,root.tests).failed.length) throw new Error('mission-reported-tests-failed');
     }
     if (u.kind === 'review' && root?.mission && result.action != null) {
       validateSupervisorAction(result.action, result.verdict);
@@ -877,7 +878,7 @@ export class Orchestrator {
         status: this.rootStatus(r.id), requirements: r.requirements || (group?.requirements ?? ''),
         ...(r.mission ? { mission: { ...r.mission }, missionPaused: !!r.missionPaused, lastSupervisorDecision: r.lastSupervisorDecision || null,
           lastWorkerReport: this.#latestWork(r.id)?.workerReport || null,
-          evidenceAssessment: assessWorkerEvidence(this.#latestWork(r.id)?.workerReport),
+          evidenceAssessment: assessWorkerEvidence(this.#latestWork(r.id)?.workerReport,r.tests),
           pendingUnits: units.filter(u=>!TERMINAL.has(u.status) || u.status==='needs-review').map(u=>({id:u.id,kind:u.kind,agentId:u.agentId,round:u.round,status:u.status})).slice(0,8) } : {}),
         checklist: group ? group.children.map((c) => ({ title: this.state.tasks[c].title, status: this.rootStatus(c) })) : [],
         criteria: r.criteria.map((c) => ({ id: c.id, text: c.text, state: c.state, evidence: c.evidence.filter((e) => !e.superseded).slice(-1)[0] || null })),
@@ -1529,7 +1530,7 @@ export class Orchestrator {
       reviewTask.supervisorDecision = { action, requestedAction: r.action || null, unitId: reviewTask.id, workerUnitId: parent.id, round: reviewTask.round,
         agentId: reviewTask.agentId, missionVersion: root.mission.version, verdict: r.verdict,
         source, notes: String(r.notes || '').slice(0,600), evidence: String(evidenceNote || '').slice(0,500) };
-      reviewTask.supervisorDecision.evidenceAssessment=assessWorkerEvidence(report);
+      reviewTask.supervisorDecision.evidenceAssessment=assessWorkerEvidence(report,root.tests);
       root.lastSupervisorDecision = { ...reviewTask.supervisorDecision };
       this.#emit('supervisor.decision', { taskId: parent.id, rootId: root.id, action, audit: true });
       if (root.cancelled) return;
