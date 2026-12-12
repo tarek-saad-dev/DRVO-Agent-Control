@@ -19,11 +19,12 @@ jobs:
       - name: Verify clean checkout and normalized CMD blobs
         run: node --test tests/updates/checkout-normalization.test.mjs
       - run: npm ci
-      - run: npm run test:unit
       - run: node --test tests/central/*.test.mjs tests/updates/*.test.mjs
       - run: npm run build:release
-      - name: Install browser for presentation-only layout checks
-        run: npx --no-install playwright install --with-deps --no-shell chromium
+      - name: Install Chromium for full isolated verification
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Run the complete existing npm test suite
+        run: npm test
       - name: Verify built workspace layout without extension execution
         run: node tests/e2e/workspace-layout.mjs
       - name: Verify project card editing in the built extension (no sends)
