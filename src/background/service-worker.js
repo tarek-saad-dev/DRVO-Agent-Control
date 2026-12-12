@@ -247,7 +247,7 @@ chrome.tabs.onReplaced.addListener(async (added, removed) => {
 // ---------- orchestration engine ----------
 let orch = null;
 let orchLoading = null;
-const ORCH_LOGGED = /^(run\.|session\.|supervisor\.|project\.(paused|resumed|added)|context\.restored|criteria\.|contract\.|conflict\.|comm\.|agent\.(added|retired|updated)|task\.(created|completed|failed|needs-review|cancelled|duplicate-rejected|blocked|awaiting-approval|awaiting-operator|accepted|operator-result|blocker-|cancel-requested|send-not-completed|continuation-limit))/;
+const ORCH_LOGGED = /^(run\.|session\.|mission\.|supervisor\.|project\.(paused|resumed|added)|context\.restored|criteria\.|contract\.|conflict\.|comm\.|agent\.(added|retired|updated)|task\.(created|completed|failed|needs-review|cancelled|duplicate-rejected|blocked|awaiting-approval|awaiting-operator|accepted|operator-result|blocker-|cancel-requested|send-not-completed|continuation-limit))/;
 const sim = new SimulatedTransport(coordinationBehaviours({ latencyMs: 350 }));
 let mockPage = null;
 
