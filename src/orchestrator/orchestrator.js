@@ -1285,7 +1285,9 @@ export class Orchestrator {
     const root = this.state.tasks[task.rootId];
     if (!root?.writes?.length || task.kind !== 'work') return null;
     for (const u of Object.values(this.state.tasks)) {
-      if (u.rootId === task.rootId || u.kind !== 'work' || !ACTIVE_UNIT.has(u.status)) continue;
+      // An unknown send outcome may still be changing the resource. Keep the lock
+      // until the operator resolves it, even when the mission was cancelled.
+      if (u.rootId === task.rootId || u.kind !== 'work' || (!ACTIVE_UNIT.has(u.status) && u.status !== 'needs-review')) continue;
       const other = this.state.tasks[u.rootId];
       const hit = other?.writes?.find((w) => root.writes.includes(w));
       if (hit) return hit;
