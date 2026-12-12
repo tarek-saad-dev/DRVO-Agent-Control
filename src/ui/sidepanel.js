@@ -887,6 +887,6 @@ load().then(async () => {
   try { state.orch = await call('orchStatus'); } catch { /* engine loading */ }
   call('checkUpdate').catch(() => {}).finally(renderDeploy);
   renderDeploy();
-  if (isWorkspace) ws = initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction });
+  if (isWorkspace) ws = initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction, importSupervisionPacket });
   renderAll();
 });
