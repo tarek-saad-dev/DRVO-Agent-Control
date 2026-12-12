@@ -42,7 +42,14 @@ try {
   $paths = @($runner, $signer, $node, $gh, $git, $Key, $status)
   if ($paths.Where({ $_.Contains('"') }).Count) { throw 'Invalid path.' }
   $args = '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "' + $runner + '" -Revision ' + $Revision + ' -Node "' + $node + '" -Gh "' + $gh + '" -Git "' + $git + '" -Key "' + [IO.Path]::GetFullPath($Key) + '" -Status "' + $status + '"'
-  $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Argument $args -WorkingDirectory $signer
+  # PowerShell's Hidden style alone can still flash a console in an interactive session.
+  $hostExe = Join-Path $env:SystemRoot 'System32\wscript.exe'
+  $powerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  $quiet = Join-Path $signer 'tools\Run-OwnerPublisherQuiet.vbs'
+  if (!(Test-Path -LiteralPath $hostExe -PathType Leaf) -or !(Test-Path -LiteralPath $quiet -PathType Leaf)) { throw 'Quiet publisher launcher unavailable.' }
+  if (@($quiet, $powerShellExe, $args).Where({ $_.Contains('%') }).Count) { throw 'Invalid quiet launcher path.' }
+  $quietArgs = '//B //Nologo "' + $quiet + '" "' + $powerShellExe + '" ' + $args
+  $action = New-ScheduledTaskAction -Execute $hostExe -Argument $quietArgs -WorkingDirectory $signer
   $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 2)
   $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 45) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
   $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
