@@ -335,12 +335,14 @@ function autoContinueBox(a) {
   if (!cfg.enabled) return el('div', { class: 'ac off', 'data-testid': 'ac' }, toggle);
   const [rl] = READINESS[readiness.get(a.id)] || READINESS.UNKNOWN;
   const awaiting = run?.status === 'running' && run.phase === 'awaiting-approval';
-  const startWhy = a.review ? 'Resolve the review warning first'
+  const missionActive = supervisionCards(state.orch).some(r=>r.worker===a.id || r.supervisor===a.id);
+  const startWhy = missionActive ? 'Complete or cancel the supervised mission before starting Auto Continue' : a.review ? 'Resolve the review warning first'
     : a.connection !== 'connected' ? 'Open the saved conversation first; press Start again after it reconnects'
     : active ? 'Already running or paused'
     : `Start this agent's run (max ${cfg.maxCycles} cycles)`;
   return el('div', { class: `ac${awaiting ? ' awaiting' : ''}`, 'data-testid': 'ac' },
     toggle,
+    missionActive ? el('div',{class:'small muted','data-testid':'mission-ac-hold'},'Standalone Auto Continue is unavailable while a supervised mission is active.') : null,
     el('div', { class: 'muted small', 'data-testid': 'ac-mode' }, unattended
       ? 'Auto Continue — starts with Start and sends once per verified cycle, up to your limit.'
       : 'Auto Prepare — stages the prompt and waits for your approval before each send.'),
@@ -357,9 +359,9 @@ function autoContinueBox(a) {
       el('div', { class: 'small' }, 'Load it, tick Confirm and press Send to approve this one send.'),
       el('div', { class: 'row' }, el('button', { class: 'primary', 'data-testid': 'ac-load', onclick: () => loadContinuation(a.id) }, 'Load prompt'))) : null,
     el('div', { class: 'row', style: 'margin:0' },
-      el('button', { class: 'primary', 'data-testid': 'ac-start', disabled: active || a.connection === 'ambiguous' || !!a.review, title: startWhy, onclick: () => call('acStart', { agentId: a.id }).then(r => { if (r?.recovered) setStatus('Saved conversation opened. Press Start again once connected; nothing was sent.', 'warn'); }).catch(showErr) }, 'Start'),
+      el('button', { class: 'primary', 'data-testid': 'ac-start', disabled: missionActive || active || a.connection === 'ambiguous' || !!a.review, title: startWhy, onclick: () => call('acStart', { agentId: a.id }).then(r => { if (r?.recovered) setStatus('Saved conversation opened. Press Start again once connected; nothing was sent.', 'warn'); }).catch(showErr) }, 'Start'),
       run?.status === 'paused'
-        ? el('button', { 'data-testid': 'ac-resume', onclick: () => call('acResume', { agentId: a.id }).catch(showErr) }, 'Resume')
+        ? el('button', { 'data-testid': 'ac-resume', disabled: missionActive, onclick: () => call('acResume', { agentId: a.id }).catch(showErr) }, 'Resume')
         : el('button', { 'data-testid': 'ac-pause', disabled: run?.status !== 'running', onclick: () => call('acPause', { agentId: a.id }).catch(showErr) }, 'Pause'),
       el('button', { class: 'danger', 'data-testid': 'ac-stop', disabled: !active, onclick: () => call('acStop', { agentId: a.id }).catch(showErr) }, 'Stop')));
 }
