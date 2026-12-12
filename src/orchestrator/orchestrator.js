@@ -1341,6 +1341,7 @@ export class Orchestrator {
     const now = this.now();
     // Index the existing order once per pump, not once per agent. Keep FIFO
     // among runnable units, including first-position handovers.
+    let preparedAny = false;
     const byAgent = new Map();
     for (const id of this.state.order) {
       const t=this.state.tasks[id];
@@ -1357,9 +1358,12 @@ export class Orchestrator {
       for (const next of mine) {
         if (!this.#runnable(next, now) || !this.#prepareInstruction(next)) continue;
         this.#set(next, 'awaiting-operator', { preparedHash: textHash(next.prepared) });
+        preparedAny = true;
         break;
       }
     }
+    // Save the final prepared state once for the entire pump, not once per agent.
+    if (preparedAny) this.#checkpoint();
   }
 
   // Overflow is an explicit, recoverable hold, not a partial command or a failed send.
