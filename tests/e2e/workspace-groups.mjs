@@ -388,6 +388,107 @@ try {
   await w.tab.close();await s.tab.close();
   console.log('PASS packaged supervised lifecycle: exact next-chat recovery, draft and agent-switch protection, identity rejection, failed evidence refusal, correction, acceptance; no live sends');
 
+  // Register via the actual serialized registry API. A direct storage read/write here can
+  // race the tab-close handlers above and lose the newly inserted fixture agents.
+  // All conversation pages are fulfilled by the existing local route; no live network or sends.
+  const cockpitPath='https://chatgpt.com/g/g-p-'+'c'.repeat(32)+'-fixture/c/';
+  const cockpitTabs=[];
+  const cockpitIds=[];
+  const cockpitErrors=[];
+  page.on('pageerror',error=>cockpitErrors.push(error.message));
+  for(const [i,name] of ['Cockpit supervisor','Cockpit worker','Cockpit additional'].entries()){
+    const url=cockpitPath+'00000000-0000-4000-8000-0000000000'+(21+i);
+    const tab=await context.newPage();
+    cockpitTabs.push(tab);
+    await tab.goto(url);
+    await tab.waitForSelector('#composer-input');
+    const tabId=await page.evaluate(async url=>(await chrome.tabs.query({})).find(t=>t.url===url)?.id,url);
+    assert.ok(tabId,'Local cockpit fixture tab');
+    const added=await request('addAgent',{tabId,name,project:'Cockpit fixture',environment:'Test'});
+    assert.equal(added.ok,true,JSON.stringify(added));
+    assert.equal(added.data.conversationUrl,url);
+    cockpitIds.push(added.data.id);
+  }
+  const [cockpitSupervisor,cockpitWorker,cockpitAdditional]=cockpitIds;
+  await page.bringToFront();
+  const discovered=page.locator('[data-testid=cockpit-discovered]').filter({hasText:'Cockpit fixture'});
+  try{
+    await page.waitForFunction(ids=>ids.every(id=>[...document.querySelectorAll('[data-testid=agent]')].some(n=>n.dataset.agentId===id)),cockpitIds);
+    await discovered.getByRole('button',{name:'Set up team',exact:true}).waitFor();
+  }catch(error){
+    const diagnostics=await page.evaluate(async ids=>{
+      const {agents=[]}=await chrome.storage.local.get('agents');
+      const {orchestrator}=await chrome.storage.session.get('orchestrator');
+      return {registered:agents.filter(a=>ids.includes(a.id)).map(a=>({id:a.id,targetId:a.targetId,project:a.project,conversationUrl:a.conversationUrl})),
+        managed:ids.map(id=>orchestrator?.agents?.[id]||null),discovery:document.getElementById('cockpit-discovery')?.textContent,
+        dashboardVisible:document.body.classList.contains('workspace')};
+    },cockpitIds);
+    throw Error('Cockpit discovery failed: '+JSON.stringify({diagnostics,pageErrors:cockpitErrors})+'; '+error.message);
+  }
+  await discovered.getByRole('button',{name:'Set up team',exact:true}).click();
+  await page.selectOption('[data-testid=dlg-supervisor]',cockpitSupervisor);
+  assert.equal(await page.locator('[data-testid=dlg-workers] input[value="'+cockpitSupervisor+'"]').isDisabled(),true);
+  await page.locator('[data-testid=dlg-workers] input[value="'+cockpitWorker+'"]').check();
+  await page.click('[data-testid=dlg-ok]');
+  await page.waitForFunction(()=>document.getElementById('cockpit-feedback')?.dataset.setupState==='saved' && document.getElementById('cockpit-feedback').textContent==='Team saved. No messages sent.');
+  let cockpit=(await request('orchStatus')).data;
+  const cockpitProject=cockpit.agents[cockpitSupervisor].projectId;
+  assert.equal(cockpit.agents[cockpitWorker].defaultSupervisorId,cockpitSupervisor);
+  assert.equal(cockpit.agents[cockpitAdditional],undefined);
+  await discovered.getByRole('button',{name:'Complete team',exact:true}).click();
+  assert.equal(await page.locator('#cockpit-feedback').getAttribute('data-setup-state'),'editing');
+  assert.equal(await page.locator('#cockpit-feedback').textContent(),'');
+  await page.selectOption('[data-testid=dlg-supervisor]',cockpitSupervisor);
+  await page.locator('[data-testid=dlg-workers] input[value="'+cockpitAdditional+'"]').check();
+  await page.click('[data-testid=dlg-ok]');
+  await page.waitForFunction(()=>document.getElementById('cockpit-feedback')?.dataset.setupState==='saved' && document.getElementById('cockpit-feedback').textContent==='Team saved. No messages sent.');
+  cockpit=(await request('orchStatus')).data;
+  assert.equal(cockpit.agents[cockpitAdditional].projectId,cockpitProject);
+  assert.equal(cockpit.agents[cockpitAdditional].defaultSupervisorId,cockpitSupervisor);
+  const teamMap=page.locator('[data-testid=cockpit-team-supervisor][data-supervisor-id="'+cockpitSupervisor+'"]');
+  await teamMap.locator('[data-worker-id="'+cockpitAdditional+'"]').waitFor();
+  assert.equal(await teamMap.locator('[data-testid=cockpit-team-worker]').count(),2);
+  assert.equal(await teamMap.getByRole('button',{name:'Inbox',exact:true}).count(),1);
+  const rejected=await request('assignAgent',{agentId:cockpitAdditional,projectId,role:'executor',expectedUnassigned:true,expectedChatProject:'g-p-'+'c'.repeat(32)});
+  assert.equal(rejected.ok,false);
+  assert.equal((await request('orchStatus')).data.agents[cockpitAdditional].projectId,cockpitProject);
+  // A task draft is scoped to its original project; the project shortcut must not move it.
+  await page.locator('[data-testid=cockpit-project]').filter({hasText:'Cockpit fixture'}).getByRole('button',{name:'New task',exact:true}).click();
+  await page.locator('#tf-title').fill('Unsaved cockpit task');
+  await page.locator('[data-testid=cockpit-project]').filter({hasText:'Supervisor fixture'}).getByRole('button',{name:'Open project',exact:true}).click();
+  assert.equal(await page.locator('#project-title').textContent(),'Cockpit fixture');
+  assert.equal(await page.locator('#tf-title').inputValue(),'Unsaved cockpit task');
+  assert.match(await page.locator('#task-form-feedback').textContent(),/Save or discard/);
+  await page.locator('#tf-discard').click();
+  await page.locator('[data-testid=cockpit-project]').filter({hasText:'Supervisor fixture'}).getByRole('button',{name:'Open project',exact:true}).click();
+  assert.equal(await page.locator('#project-title').textContent(),'Supervisor fixture');
+  await page.locator('[data-testid=tab-comms]').click();
+  await page.locator('#pf-body').fill('Unsaved project decision');
+  await page.locator('[data-testid=cockpit-project]').filter({hasText:'Cockpit fixture'}).getByRole('button',{name:'Open project',exact:true}).click();
+  assert.equal(await page.locator('#project-title').textContent(),'Supervisor fixture');
+  assert.equal(await page.locator('#pf-body').inputValue(),'Unsaved project decision');
+  assert.match(await page.locator('#post-form-feedback').textContent(),/Post or discard/);
+  await page.locator('#pf-discard').click();
+  await page.locator('[data-testid=cockpit-project]').filter({hasText:'Cockpit fixture'}).getByRole('button',{name:'Team',exact:true}).click();
+  await page.locator('[data-worker-id="'+cockpitWorker+'"] [data-testid=cockpit-new-mission]').click();
+  assert.match(await page.locator('#dlg-body').textContent(),/New supervised mission/);
+  await page.click('[data-testid=dlg-cancel]');
+  const cockpitTask=await request('createTask',{projectId:cockpitProject,title:'Cockpit task',executorId:cockpitWorker,criteria:['evidence']});
+  assert.equal(cockpitTask.ok,true,JSON.stringify(cockpitTask));
+  await page.locator('[data-testid=cockpit-project]').filter({hasText:'Cockpit fixture'}).getByRole('button',{name:'Open project',exact:true}).click();
+  await page.locator('#cockpit-board-toggle').click();
+  await page.locator('#cockpit-board').getByRole('button',{name:/Cockpit task/}).click();
+  assert.equal(await page.locator('[data-task-id="'+cockpitTask.data.id+'"][data-testid=task]').isVisible(),true);
+  assert.equal(await page.locator('#cockpit-board').isHidden(),true);
+  await page.locator('#cockpit-supervisors article').filter({hasText:'Cockpit supervisor'}).getByRole('button',{name:'Open inbox'}).click();
+  await page.locator('#supervision-import-title').waitFor({state:'visible'});
+  assert.equal(await page.locator('#supervision-import-title').textContent(),'Supervisor Inbox');
+  assert.equal((await page.evaluate(()=>chrome.storage.local.get('settings'))).settings.liveEnabled,false);
+  for(const tab of cockpitTabs)assert.equal(await tab.evaluate(()=>window.__mock?.submitted?.length),0);
+  assert.deepEqual(cockpitErrors,[]);
+  console.log('PASS cockpit discovery, setup, completion, assignment guard, board navigation and inbox shortcut without live sends');
+
+
 
 
 } finally { await context?.close(); await rm(profile,{recursive:true,force:true}); }

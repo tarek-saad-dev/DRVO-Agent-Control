@@ -573,3 +573,20 @@ Clean build `48998723084` succeeded on exact loop-guard commit `6025d5e38a9761ec
 
 ## Multi-worker coordination and Supervisor Inbox candidate
 Exact-head Clean build `48999280773` passed on `b29a344bfb7c1bd074dbe8246de5df9307356b22`, including multi-worker resource and prerequisite tests. The next candidate adds scoped inbox unit tests and packaged UI checks for manual worker/decision routing, invalid identity, duplicate rejection and draft preservation. Exact-head CI is pending. No automatic ChatGPT response extraction, live submissions, or installed version verification occurred.
+
+## v0.5.9 candidate
+Added project cockpit model tests (exact project isolation, distinct conversations, existing assignments, board states). Full regression and packaged layout checks pending; no installed verification claimed.
+
+Cockpit follow-up adds resumable existing-team setup, no silent role reassignment, a guarded existing assignment route, live inline feedback and packaged regression for setup/completion, board and inbox. The first candidate's two GitHub Actions attempts failed before recording runner steps; no test result was obtained. Follow-up checks pending.
+
+Added visual project-scoped supervisor/worker grouping, actionable dashboard warnings, paused/group-review board classification and bounded presentation checks. Full browser regression remains pending due to Actions jobs failing before runner allocation.
+
+Simplified task form: collapsed technical options, role-specific choices, stable selects, project-bound unsaved draft guard and direct reuse of supervised mission dialog from the team map. Packaged tests added for draft preservation, navigation and mission shortcut. Actual browser execution still pending.
+
+Additional UI hardening: communication draft project isolation, form interaction blocked during pending writes, and suppression of irrelevant log-triggered workspace rebuilds. Extended packaged fixture for communication draft protection. Browser/Node full regression remains unverified.
+
+## Windows operator QA — candidate 04cf85ca (2026-12-12)
+User-provided terminal output: 205/205 root unit tests passed on Node 22.23.2; npm ci reported 0 vulnerabilities; release build produced 51 files, 578.1 KB unpacked, 182.1 KB zip. Packaged layout passed at all 7 widths and prior supervisor lifecycle cases passed. New cockpit discovery timed out at Set up team (workspace-groups.mjs:400). The fixture directly wrote the registry after closing two tabs; this can race serialized tab-close registry updates. Replaced that out-of-band fixture write with the existing addAgent route on local intercepted pages, dynamic IDs, zero-send checks, and detailed failure diagnostics. Root cause is a hypothesis until the rerun. Production code unchanged. Corrected packaged test, full regression, CI and release gates remain pending.
+
+## Candidate CI follow-up
+Exact fe7975b4 operator Windows QA passed 205 units, build, 7 layout widths and all 11 workspace scenarios. GitHub run 49014246779 Windows job passed; Linux passed units, central/update tests, release build and layout, but second cockpit setup test read the previous success feedback before the second operation completed. Fix: clear feedback at dialog open, track editing/saving/saved/error, disable setup while busy, and mark saved only after refreshed snapshot. Regression asserts fresh editing state and waits for fresh saved state. CI rerun required; no release approval.

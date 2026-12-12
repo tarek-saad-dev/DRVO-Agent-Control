@@ -367,3 +367,8 @@ New supervised missions can declare existing same-project prerequisites and exac
 
 ## Supervisor Inbox — explicit report routing
 The existing import dialog is also available from a supervisor card. The operator copies and pastes one structured worker report or supervisor decision. A bounded decoder identifies its unit, then the orchestrator checks the supervisor's exact project, root assignment, unit kind and assigned agent before using the existing full packet validator. Only an outstanding result can be accepted; duplicates and foreign assignments are refused. Import & open next reuses the existing handoff and draft protection. No clipboard reading, automatic reply extraction, unattended sends, new persistence key, or private API. Project memory is contextual and is not a guaranteed message delivery transport.
+
+## Project cockpit (v0.5.9 candidate)
+The extension Workspace adds a derived project dashboard, exact visible ChatGPT Project discovery, explicit team setup, supervisor inbox shortcuts and a project task board. Existing service-worker actions and orchestration snapshot remain the sole source of writes and task truth. No automatic assignment, response extraction or sending. Interrupted setup retains created records for explicit completion.
+
+Project forms keep unsaved task and communication drafts scoped to their selected project for the lifetime of the workspace window. During save the form is inert; errors preserve the draft. Workspace rendering ignores unrelated log changes using existing snapshot references. No new persistence or polling.
