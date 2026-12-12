@@ -151,7 +151,7 @@ function supervisionCards(o) {
   if (!o) return [];
   const tasks=Object.values(o.tasks || {});
   const reports=new Map();
-  for (const t of tasks) if (t.kind==='work' && t.workerReport && (!reports.has(t.rootId)||t.round>reports.get(t.rootId).round)) reports.set(t.rootId,t);
+  for (const t of tasks) if (t.kind==='work' && (!reports.has(t.rootId)||t.round>reports.get(t.rootId).round)) reports.set(t.rootId,t);
   return tasks.filter(r => r.id === r.rootId && r.kind === 'work' && r.mission && !r.cancelled && o.rootStatus?.[r.id] !== 'accepted').map(r => {
     const next = o.nextActions?.[r.id] || {};
     const u = o.tasks[next.unitId];
@@ -581,6 +581,11 @@ function renderTaskStep() {
   box.replaceChildren();
   if (state.taskRef) {
     const t = state.orch.tasks[state.taskRef.unitId];
+    const stale=t.evidenceRefreshRequired && state.taskRef.text!==t.prepared;
+    if(stale){
+      $('live-confirm').checked=false;
+      box.append(el('div',{class:'warn-text small','data-testid':'mission-stale-instruction'},'New independent evidence is available. Reload the instruction before sending.'),el('button',{'data-testid':'reload-mission-instruction',onclick:()=>loadInstruction(t.id)},'Reload instruction'));
+    }
     box.append(el('div', null, el('strong', null, 'Task step: '), `${t.kind} · ${rootTitle(t)}`),
       el('div', { class: 'muted small' }, `Step ${t.id}. You may edit the text; the sent version is fingerprinted and recorded with the task.`),
       el('div', { class: 'row' }, el('button', { class: 'ghost', 'data-testid': 'detach-task', onclick: () => { if ($('cmd').value === state.taskRef.text) $('cmd').value = ''; state.taskRef = null; renderAll(); } }, 'Detach from task')));
@@ -604,7 +609,9 @@ function renderController() {
   $('phase').className = `pill${phase !== 'idle' ? ' busy' : ''}`;
   const live = a?.targetId === 'chatgpt';
   $('live-confirm-row').hidden = !live;
-  $('btn-send').disabled = !a || phase !== 'idle' || !!a.review || !$('cmd').value.trim() || (live && (!state.settings.liveEnabled || !$('live-confirm').checked));
+  const loaded=state.taskRef && state.orch?.tasks[state.taskRef.unitId];
+  const stale=loaded?.evidenceRefreshRequired && state.taskRef.text!==loaded.prepared;
+  $('btn-send').disabled = !!stale || !a || phase !== 'idle' || !!a.review || !$('cmd').value.trim() || (live && (!state.settings.liveEnabled || !$('live-confirm').checked));
   $('btn-stop').disabled = !a || phase === 'idle' || phase === 'submitting';
   const cmd = $('cmd').value.trim();
   $('preview').hidden = !(a && cmd);
@@ -803,7 +810,7 @@ $('btn-send').addEventListener('click', async () => {
   try {
     const unitId = state.taskRef?.agentId === a.id ? state.taskRef.unitId : null;
     const ex = state.execRef && state.execRef.agentId === a.id && state.execRef.text === command ? state.execRef.requestId : null;
-    const r = await call('send', { agentId: a.id, command, liveConfirmed, unitId, executionRequestId: ex });
+    const r = await call('send', { agentId: a.id, command, liveConfirmed, unitId, executionRequestId: ex, preparedText: unitId ? state.taskRef.text : null });
     const kind = r.status === 'verified' ? 'ok' : r.status === 'stopped' || r.status === 'rejected' ? 'warn' : 'err';
     setStatus(r.status === 'verified' ? `Submitted once and verified.${unitId ? ' Recorded with the task — record the result when the agent has answered.' : ''}` : r.message, kind);
     if (r.status === 'verified') { $('cmd').value = ''; state.taskRef = null; state.execRef = null; refreshExecQueue(); }
