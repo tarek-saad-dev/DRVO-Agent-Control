@@ -147,6 +147,9 @@ export function buildHandover(cp, { limit = INSTRUCTION_MAX } = {}) {
     lines.push('', `## ${t.title} [${t.role}] — ${t.status}`);
     if (t.mission) lines.push(formatMission(t.mission));
     if (t.lastSupervisorDecision) lines.push('Latest supervisor decision: ' + t.lastSupervisorDecision.action + ' — ' + t.lastSupervisorDecision.notes);
+    if (t.missionPaused) lines.push('Mission paused by owner. Do not resume without authorization.');
+    if (t.lastWorkerReport) lines.push('Last worker report (unverified): ' + JSON.stringify({summary:t.lastWorkerReport.summary,remaining:t.lastWorkerReport.remaining,proposedNext:t.lastWorkerReport.proposedNext,round:t.lastWorkerReport.round}));
+    if (t.pendingUnits?.length) lines.push('Pending steps: ' + t.pendingUnits.map(u=>u.id+' '+u.kind+' '+u.status).join('; '));
     if (t.requirements) lines.push(`Original requirements: ${t.requirements}`);
     lines.push(`Acceptance criteria: ${t.criteria.map((c) => `${c.text} (${c.state})`).join('; ') || '-'}`);
     if (t.checklist.length) lines.push(`Checklist: ${t.checklist.map((s) => `${s.title} (${s.status})`).join('; ')}`);
