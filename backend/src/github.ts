@@ -7,8 +7,8 @@ import { inspectCommit, REPO_NAME, FULL_SHA } from './github-evidence';
 const API = 'https://api.github.com';
 const NAME = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 
-async function gh(path: string): Promise<any> {
-  const r = await fetch(`${API}${path}`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'DRVO-Agent-Control-readonly' }, signal: AbortSignal.timeout(15000) });
+async function gh(path: string, timeout=15000): Promise<any> {
+  const r = await fetch(`${API}${path}`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'DRVO-Agent-Control-readonly' }, signal: AbortSignal.timeout(timeout) });
   if (r.status === 404) throw new Bad('repo-not-found-or-private');
   if (r.status === 403 || r.status === 429) throw new Bad('github-rate-limited-try-later');
   if (!r.ok) throw new Bad(`github-error-${r.status}`);
@@ -79,5 +79,5 @@ export async function confirmCommit(pool: Pool, projectId: string, ref: string) 
 export async function verifyCommitEvidence(pool: Pool, projectId: string, repo: string, sha: string) {
   if (!projectId || projectId.length>100 || !REPO_NAME.test(repo) || !FULL_SHA.test(sha)) throw new Bad('exact-repo-and-commit-required');
   const matches=await q(pool,'SELECT FullName FROM integ.Repositories WHERE ProjectId=@p AND FullName=@r',{p:[T.str(100),projectId],r:[T.str(200),repo]});
-  return inspectCommit(repo,sha,matches.some(x=>String(x.FullName).toLowerCase()===repo.toLowerCase()),gh);
+  return inspectCommit(repo,sha,matches.some(x=>String(x.FullName).toLowerCase()===repo.toLowerCase()),path=>gh(path,7000));
 }
