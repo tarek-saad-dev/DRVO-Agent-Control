@@ -1,5 +1,11 @@
 # DRVO implementation status
 
+## Supervisor mission scope candidate (PR #24)
+
+- Added owner mission objective, scope, exclusions, instructions and authority to existing tasks and checkpoints; explicit pre-preparation revisions for standalone tasks retain previous versions. Group/started-task revisions and continuous supervision remain pending. No schema change or live transport change.
+- v0.4.9 merged at 6e3697535bc3a428d53859d170e03b30a759cf71; main Clean build and unified artifact run 48915695728 succeeded. Owner approval receipt 7641804819 recorded; publication and installed version not independently verified.
+- Next: verify PR #24 checks, then prepare result/decision exchange and scope review with operator-mediated inputs. Do not merge a new runtime version before checking pending v0.4.9 publication.
+
 ## v0.4.9 Supervised Execution foundation candidate
 
 - Existing orchestrator, review/rework workflow and checkpoint store reused. Added persistent worker default supervisor, same-project/role/distinct-conversation validation, link protection on role/project changes, and explicit override at task creation.
