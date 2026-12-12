@@ -3,6 +3,7 @@
 // through the service worker. One project is shown at a time — information is never mixed.
 import { ADAPTERS, CAPABILITIES, capabilityCell } from '../adapters/capabilities.js';
 import { STOP_TEXT } from '../lib/auto-continue.js';
+import { discoverProjectTeams, validateNewTeam, boardLane } from '../lib/project-cockpit.js';
 
 const AGENT_CONN_LABEL = {
   connected: 'connected', 'tab-closed': 'tab closed', 'url-changed': 'conversation changed',
@@ -15,10 +16,12 @@ const STATUS_LABEL = {
 };
 const CRIT_LABEL = { open: 'open', claimed: 'claimed (unverified)', 'under-review': 'under review', verified: 'verified', rework: 'rework' };
 
-export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction, importSupervisionPacket }) {
+export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction, importSupervisionPacket, openSupervisorInbox }) {
   const $ = (id) => document.getElementById(id);
   let selProject = null;
   let view = 'tasks';
+  let boardMode = false;
+  let setupBusy = false;
   const hist = { cursor: null, items: [], generation: 0, loading: false };
   const open = new Set(); // expanded task cards
   const snap = () => state.orch;
@@ -46,6 +49,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
       inputs[f.name] = input;
       body.append(el('label', null, f.label, input));
     }
+    $('dlg-ok').disabled = false;
     $('dlg-ok').textContent = 'Save';
     dlg.onclose = () => {
       if (dlg.returnValue !== 'ok') return;
@@ -73,6 +77,110 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     const hasDemo = Object.keys(s?.projects || {}).some((id) => id.startsWith('demo-'));
     $('orch-load-demo').disabled = run === 'running' || hasDemo;
     $('orch-delete-demo').disabled = run === 'running' || !hasDemo;
+  }
+
+  // ---------- project cockpit ----------
+  function openProject(id, target = 'h-orch') {
+    selProject = id;
+    hist.cursor = null;
+    $('advanced-workspace').open = true;
+    document.querySelector('[data-view="tasks"]').click();
+    render();
+    $(target).scrollIntoView({block:'start'});
+  }
+  function newProject() {
+    $('advanced-workspace').open = true;
+    $('project-name').scrollIntoView({block:'center'});
+    $('project-name').focus();
+  }
+  function openSetup(key) {
+    const group = discoverProjectTeams(state.agents, snap()).find(g=>g.key===key);
+    if (!group || group.projectIds.length || setupBusy) return;
+    const chats=group.chats.filter(a=>!a.assigned);
+    if (chats.length<2) return setStatus('Register a separate supervisor chat inside this ChatGPT Project first.', 'warn');
+    dialog('Set up project team', [
+      {type:'note',label:'Choose existing conversations. DRVO creates one local project and links the selected workers to the supervisor. No message is sent.'},
+      {name:'name',label:'Project name',value:group.name==='Default'?'':group.name},
+      {name:'supervisor',label:'Supervisor chat',type:'select',options:[['','Choose supervisor'],...chats.map(a=>[a.id,a.name])]},
+      {name:'workers',label:'Worker chats (do not select the supervisor)',type:'checks',options:chats.map(a=>[a.id,a.name,false])},
+    ],async v=>{
+      if(setupBusy)return;
+      setupBusy=true;
+      let created=null;
+      try {
+        const current=discoverProjectTeams(state.agents,await call('orchStatus')).find(g=>g.key===key);
+        const team=validateNewTeam(current,v.supervisor,v.workers);
+        const name=v.name.trim();
+        if(!name || name.length>80)throw Error('Enter a project name of 1–80 characters.');
+        created=await call('createProject',{name});
+        await call('assignAgent',{agentId:team.supervisor.id,projectId:created.id,role:'supervisor'});
+        for(const worker of team.workers){
+          await call('assignAgent',{agentId:worker.id,projectId:created.id,role:'executor'});
+          await call('setAgentSupervisor',{agentId:worker.id,supervisorId:team.supervisor.id});
+        }
+        setStatus('Project team created. No messages sent.','ok');
+      }catch(e){showErr(e);if(created)setStatus('Project created but setup was interrupted. Open its team to complete missing links; nothing was sent.','warn');}
+      finally{
+        setupBusy=false;
+        if(created){try{state.orch=await call('orchStatus');openProject(created.id,'h-team');}catch(e){showErr(e);}}
+        else render();
+      }
+    });
+  }
+  function renderCockpit(s) {
+    const projects=Object.values(s.projects).filter(p=>!p.mock);
+    const agents=Object.values(s.agents).filter(a=>a.session!=='retired');
+    const registry=new Map(state.agents.map(a=>[a.id,a]));
+    const roots=Object.values(s.tasks).filter(t=>t.id===t.rootId&&!t.parentTaskId&&['work','group'].includes(t.kind));
+    const units=new Map();
+    for(const t of Object.values(s.tasks)){if(!units.has(t.rootId))units.set(t.rootId,[]);units.get(t.rootId).push(t);}
+    const lane=t=>boardLane(s.rootStatus[t.id],units.get(t.id));
+    const liveRoots=roots.filter(t=>projects.some(p=>p.id===t.projectId));
+    $('cockpit-stats').replaceChildren(...[
+      ['Projects',projects.length],['Connected chats',state.agents.filter(a=>a.connection==='connected').length+'/'+state.agents.length],
+      ['Waiting review / approval',liveRoots.filter(t=>lane(t)==='review').length],
+      ['Needs attention',liveRoots.filter(t=>lane(t)==='attention'&&s.rootStatus[t.id]!=='cancelled').length],
+    ].map(([label,n])=>el('div',{class:'cockpit-stat'},el('strong',null,String(n)),el('span',{class:'muted small'},label))));
+    const cards=projects.map(p=>{
+      const team=agents.filter(a=>a.projectId===p.id);
+      const tasks=liveRoots.filter(t=>t.projectId===p.id);
+      const progress=s.progress.projects[p.id]||{percent:0,verified:0,items:0};
+      return el('article',{class:'cockpit-item','data-testid':'cockpit-project'},
+        el('h3',null,p.name),el('div',{class:'small muted'},team.filter(a=>a.role==='executor').length+' workers · '+team.filter(a=>a.role==='supervisor').length+' supervisors'),
+        el('div',{class:'small'},tasks.filter(t=>!['accepted','cancelled'].includes(s.rootStatus[t.id])).length+' open tasks · '+tasks.filter(t=>lane(t)==='review').length+' awaiting review'),
+        el('div',{class:'bar'},el('span',{style:'width:'+progress.percent+'%'})),el('div',{class:'small muted'},progress.verified+'/'+progress.items+' verified criteria'),
+        el('div',{class:'row'},el('button',{class:'primary',onclick:()=>openProject(p.id)},'Open project'),el('button',{class:'ghost',onclick:()=>openProject(p.id,'h-team')},'Team'),el('button',{class:'ghost',onclick:()=>{openProject(p.id);$('task-form-box').open=true;$('tf-title').focus();}},'New task')));
+    });
+    $('cockpit-projects').replaceChildren(...(cards.length?cards:[el('p',{class:'muted small'},'No managed projects yet. Set up an existing ChatGPT team below, or create a project manually.')]));
+    const suggestions=discoverProjectTeams(state.agents,s).filter(g=>g.chats.some(a=>!a.assigned));
+    $('cockpit-discovery').replaceChildren(...(suggestions.length?suggestions.map(g=>el('article',{class:'cockpit-item','data-testid':'cockpit-discovered'},
+      el('h3',null,g.name),el('div',{class:'small muted'},g.chats.length+' registered chats · '+g.chats.filter(a=>!a.assigned).length+' not assigned'),
+      el('div',{class:'small'},g.chats.slice(0,5).map(a=>a.name).join(' · ')),
+      g.projectIds.length===1?el('button',{class:'ghost',onclick:()=>{openProject(g.projectIds[0],'h-team');$('assign-box').open=true;}},'Open existing team'):
+      g.projectIds.length>1?el('p',{class:'small warn-text'},'Chats already assigned to different local projects. Review manually.'):
+      g.chats.length>=2?el('button',{class:'primary',onclick:()=>openSetup(g.key)},'Set up team'):
+      el('button',{class:'ghost',onclick:()=>{$('add-box').open=true;$('add-box').scrollIntoView({block:'start'});}},'Register supervisor chat')
+    )):[el('p',{class:'muted small'},'No unassigned chats with a visible ChatGPT Project path. Register chats inside their actual project, or assign manually.')]));
+    const supervisors=agents.filter(a=>a.role==='supervisor'&&registry.has(a.id)&&projects.some(p=>p.id===a.projectId));
+    $('cockpit-supervisors').replaceChildren(...(supervisors.length?supervisors.map(a=>{
+      const team=agents.filter(w=>w.projectId===a.projectId&&w.defaultSupervisorId===a.id);
+      const review=liveRoots.filter(t=>t.supervisorId===a.id&&lane(t)==='review').length;
+      return el('article',{class:'cockpit-item'},el('h3',null,a.name),el('div',{class:'small muted'},s.projects[a.projectId]?.name+' · '+team.length+' linked workers'),el('div',{class:'small'},review+' tasks awaiting review'),el('div',{class:'row'},el('button',{class:'primary',onclick:()=>openSupervisorInbox(a.id)},'Open inbox'),el('button',{class:'ghost',onclick:()=>act(call('focusAgentTab',{agentId:a.id}))},'Open chat')));
+    }):[el('p',{class:'muted small'},'Choose a supervisor chat during team setup. Its review inbox will appear here.')]));
+  }
+  function renderBoard(s,list) {
+    const lanes=[['ready','Ready'],['working','In progress'],['review','Waiting review / approval'],['attention','Attention / cancelled'],['done','Done']];
+    const units=new Map();
+    for(const t of Object.values(s.tasks)){if(!units.has(t.rootId))units.set(t.rootId,[]);units.get(t.rootId).push(t);}
+    $('cockpit-board').hidden=!boardMode;
+    $('orch-projects').hidden=boardMode;
+    $('cockpit-board-toggle').setAttribute('aria-pressed',String(boardMode));
+    $('cockpit-board-toggle').textContent=boardMode?'List view':'Board view';
+    if(!boardMode)return;
+    $('cockpit-board').replaceChildren(...lanes.map(([id,label])=>{
+      const items=list.filter(t=>boardLane(s.rootStatus[t.id],units.get(t.id))===id);
+      return el('section',{class:'cockpit-lane','data-testid':'cockpit-lane'},el('h3',null,label+' · '+items.length),...items.map(t=>el('button',{class:'ghost',onclick:()=>{boardMode=false;open.add(t.id);render();[...$('orch-projects').querySelectorAll('[data-task-id]')].find(n=>n.dataset.taskId===t.id)?.scrollIntoView({block:'center'});}},t.title,el('small',null,agentName(t.agentId)+' · '+(STATUS_LABEL[s.rootStatus[t.id]]||s.rootStatus[t.id])))));
+    }));
   }
 
   // ---------- projects ----------
@@ -330,6 +438,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
 
   function renderTasks(s) {
     const list = roots(s);
+    renderBoard(s,list);
     $('orch-projects').replaceChildren(...(list.length ? list.map((r) => taskCard(s, r)) : [el('p', { class: 'muted' }, selProject ? 'No tasks yet.' : 'Select or create a project.')]));
     // task form selects
     const team = Object.values(s?.agents || {}).filter((a) => a.projectId === selProject && a.session !== 'retired');
@@ -547,6 +656,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     renderHeader(s);
     if (!s) return;
     renderProjects(s);
+    renderCockpit(s);
     const p = s.projects[selProject];
     $('project-title').textContent = p ? p.name : '';
     const pr = p ? s.progress.projects[p.id] : null;
@@ -567,6 +677,9 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     for (const v of ['tasks', 'comms', 'delivery', 'history']) $(`view-${v}`).hidden = v !== view;
     if (view === 'history') loadHistory(); else render();
   });
+  $('cockpit-new').addEventListener('click',newProject);
+  $('cockpit-board-toggle').addEventListener('click',()=>{boardMode=!boardMode;render();});
+  document.querySelector('.workspace-nav a[href="#advanced-workspace"]').addEventListener('click',()=>{$('advanced-workspace').open=true;});
   $('orch-start').addEventListener('click', () => act(call('orchStart')));
   $('orch-pause').addEventListener('click', () => act(call('orchPause', {})));
   $('orch-resume').addEventListener('click', () => act(call('orchResume', {})));
@@ -613,5 +726,9 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
 
   renderCaps();
   render();
-  return { render };
+  return { render, openSetupForAgent(agentId) {
+    const group=discoverProjectTeams(state.agents,snap()).find(g=>g.chats.some(a=>a.id===agentId));
+    if(group && !group.projectIds.length && group.chats.length>=2){openSetup(group.key);return;}
+    $('project-cockpit').scrollIntoView({block:'start'});
+  } };
 }

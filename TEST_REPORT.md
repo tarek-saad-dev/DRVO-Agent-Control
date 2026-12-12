@@ -573,3 +573,6 @@ Clean build `48998723084` succeeded on exact loop-guard commit `6025d5e38a9761ec
 
 ## Multi-worker coordination and Supervisor Inbox candidate
 Exact-head Clean build `48999280773` passed on `b29a344bfb7c1bd074dbe8246de5df9307356b22`, including multi-worker resource and prerequisite tests. The next candidate adds scoped inbox unit tests and packaged UI checks for manual worker/decision routing, invalid identity, duplicate rejection and draft preservation. Exact-head CI is pending. No automatic ChatGPT response extraction, live submissions, or installed version verification occurred.
+
+## v0.5.9 candidate
+Added project cockpit model tests (exact project isolation, distinct conversations, existing assignments, board states). Full regression and packaged layout checks pending; no installed verification claimed.

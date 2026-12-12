@@ -411,7 +411,8 @@ function configureSupervisor(agentId) {
   if (!a || a.session === 'retired') {
     const projects = Object.values(snapshot.projects).filter((p) => !p.mock);
     if (!projects.length) {
-      body.append(el('p', { class: 'small muted' }, 'Create a project in Workspace first, then assign this conversation as Worker or Supervisor.'));
+      if(ws) {ws.openSetupForAgent(agentId);return;}
+      body.append(el('p', { class: 'small muted' }, 'Open Workspace → Dashboard to set up a team from existing chats.'));
       save.disabled = true;
     } else {
       const project = select('supervisor-project', projects.map((p) => [p.id, p.name]));
@@ -1140,6 +1141,6 @@ load().then(async () => {
   try { state.orch = await call('orchStatus'); } catch { /* engine loading */ }
   call('checkUpdate').catch(() => {}).finally(renderDeploy);
   renderDeploy();
-  if (isWorkspace) ws = initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction, importSupervisionPacket });
+  if (isWorkspace) ws = initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction, importSupervisionPacket, openSupervisorInbox });
   renderAll();
 });

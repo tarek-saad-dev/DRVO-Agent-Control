@@ -1,5 +1,9 @@
 # DRVO implementation status
 
+## v0.5.9 project cockpit candidate
+
+v0.5.8 published and local backend activation verified on the operator node. Project-first dashboard, exact-path team discovery, explicit setup, board and inbox shortcuts added to extension Workspace. Existing task model, safety controls, Auto Continue, SQL schema and backend runtime unchanged. Candidate CI and installed verification pending.
+
 ## v0.5.8 project chat supervision release candidate — PR #34
 
 Existing ChatGPT conversations are registered as worker/supervisor pairs. The candidate includes scoped report routing, explicit next-chat handoff, derived project memory, supervisor loop detection and team overview, prerequisites and shared resource locks. No extra runtime dependencies, database schema changes or backend runtime version change. Automatic live reply extraction and unattended supervised sends remain unsupported. Candidate verification, merge, exact-main builds, owner-authorized signed release and installed verification are separate gates.

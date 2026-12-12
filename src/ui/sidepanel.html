@@ -18,12 +18,13 @@
       <div class="nav-identity"><span class="nav-mark" aria-hidden="true">D</span><div><strong>DRVO</strong><small>COMPANY OS</small></div></div>
       <nav aria-label="Workspace sections">
         <span class="nav-caption">WORKSPACE</span>
+        <a href="#project-cockpit">Dashboard</a>
+        <a href="#advanced-workspace">Projects</a>
         <a href="#h-agents">Agents</a>
         <a href="#h-ws">Browser Workspace</a>
         <a href="#h-cmd">Command Controller</a>
         <a href="#h-queues">Needs attention</a>
-        <span class="nav-caption">MANAGEMENT</span>
-        <a href="#advanced-workspace">Projects &amp; tasks</a>
+        <a href="#cockpit-inbox">Supervisor Inbox</a>
         <span class="nav-caption">SYSTEM</span>
         <a href="#approved-update-button" id="inline-update-nav">Update Center</a>
         <a href="#h-set">Settings</a>
@@ -32,6 +33,13 @@
       <div class="nav-footer">DRVO TECH<br>Local workspace</div>
     </aside>
     <div class="col col-main">
+      <section id="project-cockpit" class="card ws-only" aria-labelledby="h-cockpit">
+        <div class="card-h"><h2 id="h-cockpit">Operations dashboard</h2><button id="cockpit-new" class="primary">New project</button></div>
+        <div id="cockpit-stats" class="cockpit-stats"></div>
+        <h3>Your projects</h3><div id="cockpit-projects" class="cockpit-grid"></div>
+        <h3>Set up from existing ChatGPT chats</h3><div id="cockpit-discovery" class="cockpit-grid"></div>
+        <h3 id="cockpit-inbox">Supervisor Inbox</h3><div id="cockpit-supervisors" class="cockpit-grid"></div>
+      </section>
       <!-- Agents: the primary controller. Each card is a compact agent controller; no project or
            task is required for the standalone flow. -->
       <section class="card agents-primary" aria-labelledby="h-agents">
@@ -65,7 +73,7 @@
            checkpoints and orchestration controls. Collapsed by default — the agent cards above
            are the primary interface and need none of this. -->
       <details id="advanced-workspace" class="card ws-only adv" data-testid="advanced-workspace">
-        <summary>Advanced Workspace — projects, tasks, communication &amp; checkpoints</summary>
+        <summary>Project management — team, tasks &amp; activity</summary>
 
         <div class="global" data-testid="global-controls">
           <span class="muted small">Task work</span>
@@ -92,7 +100,7 @@
           <div class="card-h"><h2 id="h-team">Project agents</h2></div>
           <ul id="team-list" class="list" data-testid="team-list"></ul>
           <details id="assign-box" data-testid="assign-box">
-            <summary>Assign a registered conversation</summary>
+            <summary>Add a saved chat to this project</summary>
             <label>Conversation agent <select id="assign-agent" data-testid="assign-agent"></select></label>
             <label>Role <select id="assign-role" data-testid="assign-role"><option value="executor">Executor</option><option value="supervisor">Supervisor</option></select></label>
             <div class="row"><button id="assign-submit" data-testid="assign-submit">Assign to project</button></div>
@@ -110,9 +118,11 @@
             <button class="tab" data-view="history" data-testid="tab-history" role="tab">History</button>
           </nav>
           <div id="view-tasks" class="view" data-testid="view-tasks">
+            <div class="row"><button class="ghost" id="cockpit-board-toggle" aria-pressed="false">Board view</button></div>
+            <div id="cockpit-board" class="cockpit-board" hidden></div>
             <div id="orch-projects" data-testid="orch-projects"></div>
             <details id="task-form-box" data-testid="task-form-box">
-              <summary>New task</summary>
+              <summary>Create task</summary>
               <form id="task-form" class="grid2" data-testid="task-form">
                 <label class="span2">Title <input id="tf-title" maxlength="120" required data-testid="tf-title" /></label>
                 <label class="span2">Original requirements <textarea id="tf-req" rows="3" maxlength="8000" data-testid="tf-req"></textarea></label>
