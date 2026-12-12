@@ -152,21 +152,61 @@ try {
   await context.route('https://chatgpt.com/**',route=>{
     const pathname=new URL(route.request().url()).pathname;
     if(pathname==='/mock/mock.js')return route.fulfill({contentType:'text/javascript',body:js});
-    if(/^\/c\/[a-f0-9-]+$/.test(pathname))return route.fulfill({contentType:'text/html',body:html});
+    if(/^\/(?:g\/g-p-[a-f0-9]{32}-fixture\/)?c\/[a-f0-9-]+$/.test(pathname))return route.fulfill({contentType:'text/html',body:html});
     return route.abort();
   });
-  const bindLocal=async(suffix,name,role)=>{
-    const url='https://chatgpt.com/c/00000000-0000-4000-8000-0000000000'+suffix;
+  const projectPath='https://chatgpt.com/g/g-p-'+'a'.repeat(32)+'-fixture/c/';
+  const otherPath='https://chatgpt.com/g/g-p-'+'b'.repeat(32)+'-fixture/c/';
+  const bindLocal=async(suffix,name,role,viaUI=false)=>{
+    const url=projectPath+'00000000-0000-4000-8000-0000000000'+suffix;
     const tab=await context.newPage();await tab.goto(url);await tab.waitForSelector('#composer-input');
     const tabId=await page.evaluate(async url=>(await chrome.tabs.query({})).find(t=>t.url===url)?.id,url);
     assert.ok(tabId);
+    if(viaUI){
+      await page.bringToFront();
+      const add=page.locator('[data-testid=add-box]');
+      if(!(await add.evaluate(d=>d.open)))await add.locator('summary').click();
+      const candidate=page.locator('[data-testid=tab-item]').filter({hasText:url});
+      await candidate.locator('[data-testid=use-tab]').click();
+      await page.fill('[data-testid=add-name]',name);
+      await page.selectOption('[data-testid=add-orch-project]',projectId);
+      await page.selectOption('[data-testid=add-role]',role);
+      await page.click('[data-testid=add-submit]');
+      await page.waitForFunction(n=>[...document.querySelectorAll('[data-testid=agent]')].some(a=>a.querySelector('.name')?.textContent.startsWith(n)&&a.querySelector('[data-testid=supervisor-summary]')),name);
+      const id=await page.evaluate(async n=>(await chrome.storage.local.get('agents')).agents.find(a=>a.name===n).id,name);
+      return {id,tab,url};
+    }
     const r=await request('addAgent',{tabId,name,project:'Supervisor fixture',projectId,role,environment:'Test'});
     assert.equal(r.ok,true,JSON.stringify(r));
-    return {id:r.data.id,tab};
+    return {id:r.data.id,tab,url};
   };
   const w=await bindLocal('11','Packet worker','executor');
-  const s=await bindLocal('12','Packet supervisor','supervisor');
-  assert.equal((await request('setAgentSupervisor',{agentId:w.id,supervisorId:s.id})).ok,true);
+  const s=await bindLocal('12','Packet supervisor','supervisor',true);
+  assert.equal((await request('orchStatus')).data.agents[s.id].role,'supervisor');
+  const supCard=page.locator('[data-agent-id="'+s.id+'"][data-testid=agent]');
+  await supCard.locator('[data-testid=configure-supervisor]').click();
+  await page.selectOption('[data-testid=supervisor-link-worker]',w.id);
+  await page.click('[data-testid=dlg-ok]');
+  const workerCard=page.locator('[data-agent-id="'+w.id+'"][data-testid=agent]');
+  await workerCard.locator('[data-testid=open-supervisor-chat]').waitFor();
+  assert.match(await workerCard.locator('[data-testid=supervisor-summary]').textContent(),/Matching ChatGPT Project paths/);
+  await supCard.locator('[data-testid=open-worker-chat]').waitFor();
+  assert.equal((await request('orchStatus')).data.agents[w.id].defaultSupervisorId,s.id);
+  // Closing and reopening uses the real bound chat, not a generated API session.
+  await s.tab.close();
+  await workerCard.locator('[data-testid=open-supervisor-chat]').click();
+  const reopened=await context.waitForEvent('page',{predicate:p=>p.url()===s.url,timeout:5000}).catch(()=>context.pages().find(p=>p.url()===s.url));
+  assert.ok(reopened,'Supervisor conversation reopened');
+  await reopened.waitForSelector('#composer-input');s.tab=reopened;
+  assert.equal(await reopened.evaluate(()=>window.__mock?.submitted?.length),0);
+  await page.bringToFront();
+  // Visible conflicting project URL is refused even though DRVO project assignment matches.
+  await w.tab.goto(w.url.replace(projectPath,otherPath));await w.tab.waitForSelector('#composer-input');
+  const wrongProject=await request('setAgentSupervisor',{agentId:w.id,supervisorId:s.id});
+  assert.equal(wrongProject.ok,false,JSON.stringify(wrongProject));assert.match(JSON.stringify(wrongProject),/supervisor-chat-project-mismatch/);
+  await w.tab.goto(w.url);await w.tab.waitForSelector('#composer-input');
+  await request('revalidate');
+  console.log('PASS direct supervisor chat registration, worker linking, reopen and visible project mismatch guard; no sends');
   await request('orchStart');
   const created=await request('createTask',{projectId,executorId:w.id,title:'Packet lifecycle fixture',criteria:['Verify regression'],mission:{objective:'Verify regression',scope:'Regression only'}});
   assert.equal(created.ok,true,JSON.stringify(created));
