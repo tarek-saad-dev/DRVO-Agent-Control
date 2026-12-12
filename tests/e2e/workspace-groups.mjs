@@ -293,12 +293,30 @@ try {
   await page.locator('[data-testid=supervision-open-source]').click();
   await page.bringToFront();
   assert.equal(await page.locator('[data-testid=supervision-packet]').inputValue(),wrong,'opening source preserves pasted text');
-  await paste('```json\n'+await raw(u,workerResult('FAIL'))+'\n```',true);await doneImport();
+  // A single explicit handoff reopens the saved destination and loads, but never submits.
+  await s.tab.close();
+  const nextOpened=context.waitForEvent('page',{timeout:15000});
+  await paste('```json\n'+await raw(u,workerResult('FAIL'))+'\n```',true);
+  s.tab=await nextOpened;await s.tab.waitForURL(s.url);await s.tab.waitForSelector('#composer-input');
+  await doneImport();await page.bringToFront();
+  assert.equal(await s.tab.evaluate(()=>window.__mock?.submitted?.length),0);
   await page.waitForFunction(()=>document.querySelector('[data-testid=cmd]').value.includes('Regression'));
   u=await step('review');
   assert.equal(await page.locator('[data-testid=cmd]').inputValue(),u.prepared);
   assert.equal((await snap()).tasks[u.id].attempts,0);
   assert.equal(await page.locator('[data-testid=live-confirm]').isChecked(),false);
+  // Switching to another agent must not leave the staged supervisor command as an untracked draft.
+  assert.equal((await request('selectAgent',{agentId:w.id})).ok,true);
+  await page.waitForFunction(()=>document.querySelector('[data-testid=cmd]').value==='');
+  assert.equal(await page.locator('[data-testid=live-confirm]').isChecked(),false);
+  // Even an explicit load cannot overwrite an unrelated draft.
+  await page.locator('[data-testid=cmd]').fill('Unrelated draft before manual load');
+  await importCard.locator('[data-testid=mission-load]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-testid=status]').textContent.includes('draft was preserved'));
+  assert.equal(await page.locator('[data-testid=cmd]').inputValue(),'Unrelated draft before manual load');
+  await page.locator('[data-testid=cmd]').fill('');
+  await importCard.locator('[data-testid=mission-load]').click();
+  await page.waitForFunction(text=>document.querySelector('[data-testid=cmd]').value===text,u.prepared);
   await page.locator('[data-testid=detach-task]').click();assert.equal(u.agentId,s.id);await acknowledge(u);await startImport();
   const approve={action:'COMPLETE',verdict:'approved',notes:'Fixture approval',reworkCriteria:[],evidence:'Fixture evidence'};
   await paste(await raw(u,approve));await expectError('mission-reported-tests-failed');
@@ -320,7 +338,7 @@ try {
   assert.equal(final.tasks[rootId].lastSupervisorDecision.evidenceAssessment.independentlyVerified,false);
   assert.equal((await page.evaluate(()=>chrome.storage.local.get('settings'))).settings.liveEnabled,false);
   await w.tab.close();await s.tab.close();
-  console.log('PASS packaged supervised lifecycle: identity rejection, retained input, fenced import, failed evidence refusal, correction, acceptance; no live sends');
+  console.log('PASS packaged supervised lifecycle: exact next-chat recovery, draft and agent-switch protection, identity rejection, failed evidence refusal, correction, acceptance; no live sends');
 
 
 
