@@ -153,7 +153,7 @@ function supervisionCards(o) {
     const u = o.tasks[next.unitId];
     const p = o.progress?.tasks?.[r.id] || {};
     return { id:r.id, worker:r.agentId, supervisor:r.supervisorId, title:r.title, objective:r.mission.objective,
-      version:r.mission.version, status:o.rootStatus?.[r.id] || r.status, verified:p.verified || 0, total:p.items || 0,
+      version:r.mission.version, paused:!!r.missionPaused, status:o.rootStatus?.[r.id] || r.status, verified:p.verified || 0, total:p.items || 0,
       decision:r.lastSupervisorDecision?.action || null, notes:r.lastSupervisorDecision?.notes || '',
       next:next.text || '', unitId:u?.id || null, nextAgent:u?.agentId || null, unitStatus:u?.status || null,
       blockerId:next.blockerId || null, rereview:!!next.rereview };
@@ -176,6 +176,7 @@ function renderSupervisionCard(agentId) {
     el('div',{class:'row'},
       r.unitStatus==='awaiting-operator' ? el('button',{class:'primary','data-testid':'mission-load','data-unit-id':r.unitId,onclick:e=>loadInstruction(e.currentTarget.dataset.unitId).catch(showErr)},'Load next instruction') : null,
       r.unitStatus==='awaiting-response' ? el('button',{class:'primary','data-testid':'mission-import','data-unit-id':r.unitId,onclick:e=>importSupervisionPacket(e.currentTarget.dataset.unitId)},'Import response') : null,
+      el('button',{'data-testid':'mission-pause-toggle','data-root-id':r.id,'data-paused':String(r.paused),onclick:e=>call('setMissionPaused',{taskId:e.currentTarget.dataset.rootId,paused:e.currentTarget.dataset.paused!=='true'}).then(()=>setStatus('Mission state updated. No message sent.','ok')).catch(showErr)},r.paused?'Resume mission':'Pause mission'),
       r.blockerId ? el('button',{'data-testid':'mission-resolve','data-root-id':r.id,'data-blocker-id':r.blockerId,onclick:e=>missionActionDialog(e.currentTarget.dataset.rootId,'resolve',e.currentTarget.dataset.blockerId)},'Resolve hold') : null,
       el('button',{class:'ghost','data-testid':'mission-cancel','data-root-id':r.id,onclick:e=>missionActionDialog(e.currentTarget.dataset.rootId,'cancel')},'Cancel mission'),
       r.rereview ? el('button',{'data-testid':'mission-review','data-root-id':r.id,onclick:e=>call('requestReview',{taskId:e.currentTarget.dataset.rootId}).then(ok=>setStatus(ok?'Review requested.':'Review not available.',ok?'ok':'warn')).catch(showErr)},'Request review') : null)));
