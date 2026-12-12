@@ -6,6 +6,7 @@
 // results / reviews are entered by the operator. ChatGPT output is never read.
 import { autoContinueSendPolicy } from '../lib/auto-continue-policy.js';
 import { classifyUrl, sameConversation, LIMITS } from '../lib/policy.js';
+import { assertChatProjectPair } from '../lib/chat-project.js';
 import { getAgents, getAgent, addAgent, removeAgent, updateAgent, setAgentWorkspaceGroup, replaceConversation as replaceRegistryConversation } from '../lib/registry.js';
 import { Orchestrator, ChromeStorageStore, RoutingTransport } from '../orchestrator/orchestrator.js';
 import { MockPageTransport } from '../orchestrator/mock-page-transport.js';
@@ -484,6 +485,15 @@ async function ensureOrchAgent(reg, { projectId, role }) {
   return o.state.agents[reg.id];
 }
 
+// Use current registry URLs, not the orchestrator's potentially older conversation URL.
+async function assertRegisteredChatPair(workerId, supervisorId) {
+  if (!supervisorId) return;
+  const worker=await getAgent(workerId), supervisor=await getAgent(supervisorId);
+  if (worker?.targetId==='chatgpt' && supervisor?.targetId==='chatgpt') {
+    assertChatProjectPair(worker.conversationUrl,supervisor.conversationUrl);
+  }
+}
+
 const commitChecks=new Map(); // coalesce explicit reads only; no polling or automatic network calls
 const orchHandlers = {
   async orchStatus() { return workspaceStatus(await getOrch()); },
@@ -517,6 +527,7 @@ const orchHandlers = {
   },
   async setAgentSupervisor({ agentId, supervisorId = null }) {
     const o = await getOrch();
+    await assertRegisteredChatPair(agentId,supervisorId);
     const a = o.setAgentSupervisor(agentId, supervisorId);
     await o.flush();
     return a;
@@ -557,6 +568,7 @@ const orchHandlers = {
     const o = await getOrch();
     if (spec.mission && Object.values(spec.mission).some(v=>typeof v==='string'&&v.trim())) {
       const supervisorId = spec.supervisorId === undefined ? o.state.agents[spec.executorId]?.defaultSupervisorId : spec.supervisorId;
+      await assertRegisteredChatPair(spec.executorId,supervisorId);
       await requireIdleAutoContinue([spec.executorId,supervisorId]);
     }
     const id = newId('t');
@@ -580,7 +592,11 @@ const orchHandlers = {
   },
   async updateTask({ taskId, patch }) {
     const o=await getOrch(), r=o.state.tasks[taskId];
-    if(r?.mission && (patch.executorId || patch.supervisorId !== undefined)) await requireIdleAutoContinue([patch.executorId || r.agentId,patch.supervisorId === undefined ? r.supervisorId : patch.supervisorId]);
+    if(r?.mission && (patch.executorId || patch.supervisorId !== undefined)) {
+      const worker=patch.executorId || r.agentId, supervisor=patch.supervisorId === undefined ? r.supervisorId : patch.supervisorId;
+      await assertRegisteredChatPair(worker,supervisor);
+      await requireIdleAutoContinue([worker,supervisor]);
+    }
     o.updateTask(taskId,patch);
   },
   async addBlocker({ taskId, text }) { return (await getOrch()).addBlocker(taskId, text); },
