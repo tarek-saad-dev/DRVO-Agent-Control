@@ -193,3 +193,111 @@ test('mission cannot change scope or start competing work while awaiting supervi
   assert.match(review.prepared,/reported by worker/);
   assert.equal(o.state.tasks.t.supervisorId,'s');
 });
+
+
+test('mission pause persists, refuses new sends and resumes without duplicate work',async()=>{
+  const store=new MemoryStore();const {o,transport}=setup(store);
+  assert.equal(o.state.tasks.t.status,'awaiting-operator');
+  assert.equal(o.setMissionPaused('t',true),true);
+  assert.equal(o.rootStatus('t'),'paused');
+  assert.equal(o.state.tasks.t.status,'queued');
+  assert.throws(()=>o.beginOperatorSend('t','w'),/not-awaiting-send/);
+  await o.flush();
+  const restored=await Orchestrator.restore({store,transport});
+  assert.equal(restored.rootStatus('t'),'paused');
+  assert.match(restored.handover('w'),/Mission paused by owner/);
+  restored.setMissionPaused('t',false);
+  assert.equal(restored.state.tasks.t.status,'awaiting-operator');
+  assert.equal(restored.state.tasks.t.attempts,0);
+  assert.equal(transport.sent.length,0);
+});
+test('mission pause accepts already-sent result but does not prepare supervisor review until resumed',()=>{
+  const {o}=setup();
+  markSent(o,'t');
+  o.setMissionPaused('t',true);
+  assert.equal(o.nextAction('t').record,true);
+  o.operatorPacket('t',packet(o,'t',workerResult(['t:c1'])));
+  assert.equal(pending(o,'review'),undefined);
+  assert.equal(o.rootStatus('t'),'paused');
+  assert.match(o.handover('s'),/Last worker report/);
+  assert.match(o.handover('s'),/Pending steps/);
+  o.setMissionPaused('t',false);
+  assert.equal(pending(o,'review').agentId,'s');
+});
+test('pausing one mission does not pause its worker or shared supervisor session',()=>{
+  const {o}=setup();
+  o.setMissionPaused('t',true);
+  o.createTask({id:'independent',projectId:'p',title:'Second mission',executorId:'w',criteria:['Second check'],mission});
+  assert.equal(o.state.tasks.independent.status,'awaiting-operator');
+  assert.equal(o.state.agents.w.session,'active');
+  assert.equal(o.state.agents.s.session,'active');
+  assert.equal(o.state.tasks.t.status,'queued');
+});
+
+test('paused mission refuses conversation replacement until pending result is recorded',()=>{
+  const {o}=setup();markSent(o,'t');o.setMissionPaused('t',true);
+  assert.throws(()=>o.replaceConversation('w',{key:'new-worker',url:'https://chatgpt.com/c/new'}),/mission-result-pending-before-replacement/);
+  assert.equal(o.state.agents.w.conversation.key,'w');
+  o.operatorPacket('t',packet(o,'t',workerResult(['t:c1'])));
+  const r=o.replaceConversation('w',{key:'new-worker',url:'https://chatgpt.com/c/new'});
+  assert.equal(r.agentId,'w');
+  assert.match(r.handover,/Last worker report/);
+  assert.equal(o.state.tasks.t.missionPaused,true);
+  assert.equal(o.state.tasks.t.supervisorId,'s');
+});
+test('claimed send stopped before submission cannot revive a paused or cancelled mission',async()=>{
+  for(const cancel of [false,true]){
+    const {o}=setup();
+    await o.beginOperatorSend('t','w');
+    if(cancel)o.cancelTask('t');else o.setMissionPaused('t',true);
+    o.operatorSent('t',{agentId:'w',outcome:'stopped',code:'fixture'});
+    assert.equal(o.state.tasks.t.status,cancel?'cancelled':'queued');
+    assert.equal(o.state.tasks.t.attempts,0);
+    assert.equal(pending(o,'work'),undefined);
+  }
+});
+
+
+test('shared supervisor serializes worker reviews in FIFO order and rejects cross-worker packets',async()=>{
+  const store=new MemoryStore();const {o,transport}=setup(store);
+  o.addAgent({id:'w2',projectId:'p',role:'executor',adapterId:'chrome-chatgpt'});
+  o.addAgent({id:'w3',projectId:'p',role:'executor',adapterId:'chrome-chatgpt'});
+  for(const id of ['w2','w3']){
+    o.setAgentSupervisor(id,'s');
+    o.createTask({id:'task-'+id,projectId:'p',title:'Mission '+id,executorId:id,criteria:['Independent check'],mission});
+  }
+  const pkg=(engine,id,result)=>JSON.stringify({...packetIdentity(engine.state.tasks[id],engine.state.tasks[engine.state.tasks[id].rootId]),result});
+  markSent(o,'t');
+  o.operatorPacket('t',packet(o,'t',workerResult(['t:c1'])));
+  markSent(o,'task-w2');
+  o.operatorPacket('task-w2',pkg(o,'task-w2',workerResult(['task-w2:c1'])));
+  markSent(o,'task-w3');
+  o.operatorPacket('task-w3',pkg(o,'task-w3',workerResult(['task-w3:c1'])));
+  let q=o.supervisorQueues().s;
+  assert.equal(q.current.rootId,'t');
+  assert.deepEqual(q.waiting.map(x=>x.rootId),['task-w2','task-w3']);
+  o.setMissionPaused('task-w2',true);
+  q=o.supervisorQueues().s;
+  assert.deepEqual(q.waiting.map(x=>x.rootId),['task-w3']);
+  assert.deepEqual(q.held.map(x=>x.rootId),['task-w2']);
+  await o.flush();
+  const restored=await Orchestrator.restore({store,transport});
+  q=restored.supervisorQueues().s;
+  assert.equal(q.current.rootId,'t');
+  assert.equal(q.held[0].rootId,'task-w2');
+  const first=q.current.unitId;
+  markSent(restored,first);
+  assert.throws(()=>restored.operatorPacket(first,pkg(restored,q.waiting[0].unitId,{...reviewResult(),action:'COMPLETE'})),/packet-identity-mismatch/);
+  restored.operatorPacket(first,pkg(restored,first,{...reviewResult(),action:'CONTINUE'}));
+  q=restored.supervisorQueues().s;
+  assert.equal(q.current.rootId,'task-w3');
+  assert.equal(restored.state.tasks['task-w2'].criteria[0].state,'under-review');
+  assert.equal(restored.state.tasks['task-w3'].criteria[0].state,'under-review');
+  restored.setMissionPaused('task-w2',false);
+  assert.equal(restored.supervisorQueues().s.current.rootId,'task-w3');
+  markSent(restored,q.current.unitId);
+  restored.operatorPacket(q.current.unitId,pkg(restored,q.current.unitId,{...reviewResult(),action:'COMPLETE'}));
+  assert.equal(restored.rootStatus('task-w3'),'accepted');
+  assert.equal(restored.supervisorQueues().s.current.rootId,'task-w2');
+  assert.equal(transport.sent.length,0);
+});

@@ -1,5 +1,13 @@
 # Architecture — DRVO Agent Control 0.2.5 (Phase 02 + readiness and Auto Continue)
 
+## Shared supervisor review queue candidate
+
+The review queue is derived from existing task order, not a second persisted scheduler. Each supervisor sees one outstanding review plus FIFO runnable and held reviews. Paused missions do not block eligible reviews from other workers; a resumed review returns to its original queue position without preempting an outstanding review. The Agents UI shows the current review first and bounded waiting/held lists. Existing task association and per-send confirmation remain mandatory. The operator preparation loop builds one agent index per pump rather than scanning all tasks per agent.
+
+## Supervisor session recovery candidate
+
+A single supervised work root can be paused/resumed independently of the assigned agents and shared supervisor. Pause removes unsent prepared instructions and gates new dispatch; already-sent results remain recordable. An armed mission send is stopped where possible, but submitted work cannot be recalled. State and pending unit identities are retained in the existing checkpoint and handover. Conversation replacement is refused while a mission has an unresolved send/result; no automatic assistant text extraction or live sends. Global/project/agent pauses are not overridden by mission resume.
+
 ## Primary Agents supervision controls
 
 The primary Agents view derives its mission cards from the existing orchestration snapshot: both the worker and supervisor see verified criteria, current status, latest decision and next step. Workers can create a standalone mission with their assigned supervisor; import a response, load a prepared instruction, resolve a hold, request review and cancel with explicit confirmation. The cards show up to three open work missions per agent; additional tasks remain in Advanced Workspace. The service-worker serializes mission creation/reassignment and Auto Continue start/resume commands, refusing active Auto Continue or busy agents at assignment and refusing standalone Auto Continue while a mission is active. The signed Auto Continue policy is unchanged. This is operator-mediated execution, not unattended supervision.

@@ -593,6 +593,26 @@ export class Orchestrator {
     return true;
   }
 
+  /** Pause a single mission, not its shared supervisor or unrelated work. Sent results remain recordable. */
+  setMissionPaused(rootId, paused) {
+    const root = this.#rootTask(rootId);
+    if (!root.mission || root.kind !== 'work' || root.cancelled || this.#rootAccepted(rootId)) throw new Error('mission-not-active');
+    if (typeof paused !== 'boolean') throw new Error('mission-invalid-pause');
+    if (!!root.missionPaused === paused) return false;
+    root.missionPaused = paused;
+    if (paused) {
+      for (const u of Object.values(this.state.tasks)) {
+        if (u.rootId !== rootId || u.status !== 'awaiting-operator') continue;
+        u.prepared = null;
+        this.#set(u, 'queued', { missionPaused: true });
+      }
+    }
+    this.#emit(paused ? 'mission.paused' : 'mission.resumed', { taskId: rootId, projectId: root.projectId, audit: true });
+    this.#checkpoint();
+    this.#pump();
+    return true;
+  }
+
   pauseProject(projectId) {
     const p = this.state.projects[projectId];
     if (!p) return;
@@ -692,7 +712,7 @@ export class Orchestrator {
     if (u.status !== 'awaiting-operator') throw new Error('not-awaiting-send');
     const a = this.state.agents[agentId];
     const p = u.projectId ? this.state.projects[u.projectId] : null;
-    if (['paused', 'stopped'].includes(this.state.run) || a?.session !== 'active' || p?.paused) throw new Error('orchestration-paused');
+    if (['paused', 'stopped'].includes(this.state.run) || a?.session !== 'active' || p?.paused || this.state.tasks[u.rootId]?.missionPaused) throw new Error('orchestration-paused');
     this.#set(u, 'sending', { by: 'operator' });
     return this.#checkpoint();
   }
@@ -719,7 +739,12 @@ export class Orchestrator {
       this.#needsReview(this.state.agents[agentId], u, 'live send outcome unknown');
     } else {
       // nothing was sent (refused / stopped / failed before the click): the step stays prepared
-      if (u.status === 'sending') this.#set(u, 'awaiting-operator', { notSent: outcome, code });
+      if (u.status === 'sending') {
+        if (root?.mission && (root.cancelled || root.missionPaused)) {
+          u.prepared=null;
+          this.#set(u, root.cancelled ? 'cancelled' : 'queued', {notSent:outcome,code,audit:true});
+        } else this.#set(u, 'awaiting-operator', { notSent: outcome, code });
+      }
       this.#emit('task.send-not-completed', { taskId: unitId, agentId, outcome, code });
     }
     this.#checkpoint();
@@ -795,11 +820,19 @@ export class Orchestrator {
    * The complete handover is queued FIRST for the new conversation (prepared for live agents,
    * dispatched automatically for mock agents).
    */
+  assertMissionReplacementAllowed(agentId) {
+    // A pasted packet identifies a unit, not the conversation that actually authored it.
+    // Do not move an outstanding result into another conversation by replacing its binding.
+    if (Object.values(this.state.tasks).some(u=>u.agentId===agentId && this.state.tasks[u.rootId]?.mission &&
+        ['awaiting-response','needs-review','sending','dispatching'].includes(u.status))) throw new Error('mission-result-pending-before-replacement');
+  }
+
   replaceConversation(agentId, { key = null, url = null, reason = 'replacement' } = {}, internal = false) {
     const a = this.#agent(agentId);
     if (a.session === 'retired') throw new Error('agent-retired');
     // (internal: called from the agent's own context-limit handling, where nothing was sent)
     if ((this.inflight.has(agentId) || this.#sending(agentId)) && !internal) throw new Error('agent-busy');
+    if (!internal) this.assertMissionReplacementAllowed(agentId);
     const old = { ...a.conversation, until: this.now(), reason };
     a.conversations.push(old);
     if (a.conversations.length > 20) a.conversations.splice(0, a.conversations.length - 20);
@@ -841,7 +874,9 @@ export class Orchestrator {
       return {
         rootId: r.id, title: group ? `${group.title} › ${r.title}` : r.title, role: r.agentId === agentId ? 'executor' : 'supervisor',
         status: this.rootStatus(r.id), requirements: r.requirements || (group?.requirements ?? ''),
-        ...(r.mission ? { mission: { ...r.mission }, lastSupervisorDecision: r.lastSupervisorDecision || null } : {}),
+        ...(r.mission ? { mission: { ...r.mission }, missionPaused: !!r.missionPaused, lastSupervisorDecision: r.lastSupervisorDecision || null,
+          lastWorkerReport: this.#latestWork(r.id)?.workerReport || null,
+          pendingUnits: units.filter(u=>!TERMINAL.has(u.status) || u.status==='needs-review').map(u=>({id:u.id,kind:u.kind,agentId:u.agentId,round:u.round,status:u.status})).slice(0,8) } : {}),
         checklist: group ? group.children.map((c) => ({ title: this.state.tasks[c].title, status: this.rootStatus(c) })) : [],
         criteria: r.criteria.map((c) => ({ id: c.id, text: c.text, state: c.state, evidence: c.evidence.filter((e) => !e.superseded).slice(-1)[0] || null })),
         verifiedWork: r.criteria.filter((c) => c.state === 'verified').map((c) => c.text),
@@ -882,12 +917,38 @@ export class Orchestrator {
   // ======================= queries =======================
   busy() { return this.inflight.size > 0; }
 
+  /** Derived queue only. The existing scheduler order remains the single source of truth. */
+  supervisorQueues() {
+    const queues={};
+    for (const id of this.state.order) {
+      const u=this.state.tasks[id];
+      const root=u && this.state.tasks[u.rootId];
+      if (u?.kind!=='review' || !root?.mission || root.cancelled ||
+          (TERMINAL.has(u.status) && u.status!=='needs-review')) continue;
+      const sv=this.state.agents[u.agentId];
+      if (!sv || sv.role!=='supervisor' || sv.projectId!==root.projectId || root.supervisorId!==sv.id) continue;
+      const q=queues[sv.id] ||= {current:null,waiting:[],held:[]};
+      const row={unitId:u.id,rootId:root.id,workerId:root.agentId,projectId:root.projectId,
+        title:root.title,round:u.round,status:u.status};
+      if (['sending','dispatching','awaiting-response','awaiting-operator','needs-review'].includes(u.status)) {
+        if (!q.current) q.current=row;
+        else q.held.push({...row,reason:'Another review is outstanding'});
+      } else if (root.missionPaused || u.status==='blocked' || u.status==='awaiting-approval' ||
+          sv.session!=='active' || !sv.availability.ok || this.state.projects[root.projectId]?.paused ||
+          root.blockers?.some(b=>!b.resolvedAt) || u.waitingOn?.length) {
+        q.held.push({...row,reason:root.missionPaused?'Mission paused':u.blockedReason || 'Waiting for approval or availability'});
+      } else q.waiting.push(row);
+    }
+    return queues;
+  }
+
   status() {
     const s = JSON.parse(JSON.stringify(this.state));
     // the UI needs only a summary of stored checkpoints (full ones via checkpoint()/handover())
     for (const c of Object.values(s.contexts)) c.checkpoints = (c.checkpoints || []).map((x) => ({ at: x.at, reason: x.reason, tasks: x.checkpoint.tasks.length }));
     s.progress = this.progress();
     s.agentStates = this.agentStates();
+    s.supervisorQueues = this.supervisorQueues();
     s.pendingApprovals = Object.values(this.state.tasks).filter((t) => t.status === 'awaiting-approval' || t.status === 'needs-review').map((t) => ({ taskId: t.id, kind: t.status }));
     s.pendingReviews = Object.values(this.state.tasks).filter((t) => t.kind === 'review' && !TERMINAL.has(t.status)).map((t) => ({ taskId: t.id, rootId: t.rootId, agentId: t.agentId, status: t.status }));
     s.awaitingOperator = Object.values(this.state.tasks).filter((t) => t.status === 'awaiting-operator' || (t.status === 'awaiting-response' && !this.#autonomous(this.state.agents[t.agentId]))).map((t) => ({ taskId: t.id, agentId: t.agentId, status: t.status, kind: t.kind }));
@@ -951,6 +1012,7 @@ export class Orchestrator {
     if (!r) return 'unknown';
     if (r.cancelled) return 'cancelled';
     if (this.#rootAccepted(rootId)) return 'accepted';
+    if (r.missionPaused) return 'paused';
     if (r.kind === 'group') {
       if (!r.children.length) return this.state.tasks[`${rootId}#plan`] ? 'planning' : 'queued';
       const st = r.children.map((c) => this.rootStatus(c));
@@ -980,6 +1042,11 @@ export class Orchestrator {
       }
       for (const c of r.children) if (!this.#rootAccepted(c)) { const n = this.nextAction(c); if (n.actor) return { ...n, text: `${this.state.tasks[c].title}: ${n.text}` }; }
       return { actor: null, text: 'Waiting for subtasks' };
+    }
+    if (r.missionPaused) {
+      const sent = Object.values(this.state.tasks).find(u=>u.rootId===rootId && ['awaiting-response','needs-review','sending','dispatching'].includes(u.status));
+      if (sent) return { actor:'operator', text:'Mission paused — record or resolve the existing outcome before resuming', unitId:sent.id, record:sent.status==='awaiting-response' };
+      return { actor:'operator', text:'Mission paused — resume when ready', resumeMission:true };
     }
     const active = r.blockers.find((b) => !b.resolvedAt);
     if (active) return { actor: 'operator', text: `Resolve blocker: ${active.text}`, blockerId: active.id };
@@ -1040,7 +1107,7 @@ export class Orchestrator {
     const raw = store ? await store.load() : null;
     if (!raw) return o;
     const snap = migrate(raw, o.now());
-    for (const k of ['progress', 'agentStates', 'pendingApprovals', 'pendingReviews', 'awaitingOperator', 'blocked', 'nextActions', 'rootStatus', 'delivery']) delete snap[k];
+    for (const k of ['progress', 'agentStates', 'pendingApprovals', 'pendingReviews', 'awaitingOperator', 'blocked', 'nextActions', 'rootStatus', 'delivery', 'supervisorQueues']) delete snap[k];
     o.state = { ...emptyState(), ...snap };
     let changed = (raw.schema || 1) !== SCHEMA || snap.run === 'running';
     o.state.run = snap.run === 'running' ? 'paused' : snap.run; // never auto-resume after a restart
@@ -1157,6 +1224,8 @@ export class Orchestrator {
   #runnable(t, now = this.now()) {
     const a = this.state.agents[t.agentId];
     const p = t.projectId ? this.state.projects[t.projectId] : null;
+    const root=this.state.tasks[t.rootId];
+    if (root?.mission && (root.missionPaused || root.cancelled)) return false;
     if (!(t.status === 'queued' && !t.waitingOn.length && (!t.requiresApproval || t.approvedToRun) && t.notBefore <= now
       && a && a.session === 'active' && a.availability.ok && !(p && p.paused))) return false;
     const busy = this.#resourceBusy(t);
@@ -1220,10 +1289,19 @@ export class Orchestrator {
   #prepareOperatorUnits() {
     if (this.state.run === 'paused' || this.state.run === 'stopped') return;
     const now = this.now();
+    // Index the existing order once per pump, not once per agent. Keep FIFO
+    // among runnable units, including first-position handovers.
+    const byAgent = new Map();
+    for (const id of this.state.order) {
+      const t=this.state.tasks[id];
+      if (!t || t.kind==='group') continue;
+      if (!byAgent.has(t.agentId)) byAgent.set(t.agentId,[]);
+      byAgent.get(t.agentId).push(t);
+    }
     for (const agent of Object.values(this.state.agents)) {
       if (this.#autonomous(agent) || agent.session !== 'active') continue;
-      const mine = this.state.order.map((id) => this.state.tasks[id]).filter((t) => t && t.agentId === agent.id && t.kind !== 'group');
-      if (mine.some((t) => t.status === 'awaiting-operator' || t.status === 'awaiting-response' || t.status === 'sending')) continue;
+      const mine = byAgent.get(agent.id) || [];
+      if (mine.some((t) => t.status === 'awaiting-operator' || t.status === 'awaiting-response' || t.status === 'sending' || (t.status==='needs-review' && this.state.tasks[t.rootId]?.mission))) continue;
       const next = mine.find((t) => this.#runnable(t, now));
       if (!next) continue;
       next.prepared = this.#instructionFor(next);
