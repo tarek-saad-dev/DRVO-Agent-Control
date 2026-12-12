@@ -670,11 +670,11 @@ $('supervision-import-form').addEventListener('submit',async e=>{
     if(loadNext&&rootId){
       try{nextAgentId=await loadNextAfterImport(rootId);}catch(err){setStatus('Response recorded. Next instruction could not be loaded: '+(err?.message||err),'warn');}
     }
-    packetDialog.close();
     if(nextAgentId && state.taskRef?.agentId===nextAgentId && state.settings.selectedAgentId===nextAgentId){
       try{await call('focusAgentTab',{agentId:nextAgentId});}
       catch(err){setStatus('Response recorded and instruction loaded. Could not open next chat: '+(err?.message||err),'warn');}
     }
+    packetDialog.close();
   }catch(err){
     packetError.textContent=String(err?.message||err);
     showErr(err);
