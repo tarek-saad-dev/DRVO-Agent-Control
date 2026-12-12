@@ -100,6 +100,21 @@ export class Orchestrator {
     return this.#checkpoint();
   }
 
+  /** Owner-authored template for new missions only. Never modifies a running mission. */
+  setSupervisorMissionDefaults(agentId, input, expectedVersion) {
+    const a=this.#agent(agentId);
+    if(a.role!=='supervisor'||a.session==='retired'||!a.projectId)throw new Error('invalid-supervisor');
+    const old=a.missionDefaults;
+    const version=old?.version||0;
+    if(expectedVersion!==version)throw new Error('supervisor-defaults-version-conflict');
+    const mission=normalizeMission(input);
+    if(!mission)throw new Error('mission-objective-and-scope-required');
+    a.missionDefaults={...mission,version:version+1,projectId:a.projectId};
+    this.#emit('supervisor.defaults-updated',{agentId,projectId:a.projectId,version:a.missionDefaults.version,audit:true});
+    this.#checkpoint();
+    return {...a.missionDefaults};
+  }
+
   /** Persistent default for NEW tasks only; existing task assignments are unchanged. */
   setAgentSupervisor(workerId, supervisorId = null) {
     const worker = this.#agent(workerId);
@@ -140,7 +155,11 @@ export class Orchestrator {
     if ((role && role !== a.role) || (projectId !== undefined && projectId !== a.projectId)) {
       if (assigned || this.inflight.has(id)) throw new Error('agent-has-assigned-work');
       if (a.defaultSupervisorId || Object.values(this.state.agents).some((w) => w.defaultSupervisorId === id && w.session !== 'retired')) throw new Error('agent-has-supervisor-link');
-      if (role) { if (!ROLES.includes(role)) throw new Error('invalid-role'); a.role = role; }
+      if (role && !ROLES.includes(role)) throw new Error('invalid-role');
+      if (projectId !== undefined && projectId && !this.state.projects[projectId]) throw new Error('unknown-project');
+      // Defaults belong to their original project and supervisory role.
+      if ((role && role!==a.role)||(projectId!==undefined&&projectId!==a.projectId)) delete a.missionDefaults;
+      if (role) a.role = role;
       if (projectId !== undefined) { if (projectId && !this.state.projects[projectId]) throw new Error('unknown-project'); a.projectId = projectId; }
     }
     if (name) a.name = String(name).slice(0, 60);
