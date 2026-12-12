@@ -61,15 +61,17 @@ function renderAgents() {
   const list = $('agent-list');
   // Rebuild only when something shown in the list changed (log writes and other updates do not
   // re-create the buttons under the operator's pointer), and never under the operator's cursor.
+  const missions=supervisionCards(state.orch);
+  const dashboards=supervisorDashboards(state.orch, missions);
   const sig = JSON.stringify([state.agents, [...readiness], state.ac, state.settings.selectedAgentId,
-    state.orch ? Object.entries(state.orch.agents || {}).map(([id, x]) => [id, x.name, x.role, x.projectId, x.session, x.defaultSupervisorId, x.missionDefaults?.version, state.orch.agentStates?.[id]]) : null, projectLabels(), supervisionCards(state.orch), state.orch?.supervisorQueues]);
+    state.orch ? Object.entries(state.orch.agents || {}).map(([id, x]) => [id, x.name, x.role, x.projectId, x.session, x.defaultSupervisorId, x.missionDefaults?.version, state.orch.agentStates?.[id]]) : null, projectLabels(), missions, dashboards, state.orch?.supervisorQueues]);
   if (sig === agentsSig && list.childElementCount) return;
   if (list.contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]), textarea')) { agentsDeferred = true; return; }
   agentsDeferred = false;
   agentsSig = sig;
   const target = list;
   const list2 = document.createElement('ul');
-  renderAgentItems(list2);
+  renderAgentItems(list2, missions, dashboards);
   morphChildren(target, list2);
 }
 
@@ -97,7 +99,7 @@ function morphChildren(a, b) {
   x.forEach((n, i) => morph(n, y[i]));
 }
 
-function renderAgentItems(list) {
+function renderAgentItems(list, missions, dashboards) {
   $('agents-empty').hidden = state.agents.length > 0;
   // Presentation groups only; case-insensitive names, Default last.
   for (const group of workspaceAgentGroups(state.agents, projectLabels())) {
@@ -122,7 +124,7 @@ function renderAgentItems(list) {
       a.review ? el('div', { class: 'review small', 'data-testid': 'agent-review' }, a.review.reason) : null,
       el('div', { class: 'meta' }, `${workspaceGroupLabel(a)} · ${a.targetId === 'chatgpt' ? 'ChatGPT' : 'Local mock'}${state.orch?.agents[a.id] && state.orch.agents[a.id].session !== 'retired' ? ` · ${state.orch.agents[a.id].role} · ${state.orch.agentStates?.[a.id] || ''}` : ''} · ${a.conversationUrl}`),
       supervisorSummary(a.id),
-      renderSupervisionCard(a.id),
+      renderSupervisionCard(a.id, missions, dashboards[a.id]),
       reason ? el('div', { class: 'block-reason', 'data-testid': 'block-reason' }, reason) : null,
       last ? el('div', { class: 'last-action', 'data-testid': 'last-action' }, `Last action: ${last}`) : null,
       autoContinueBox(a),
@@ -190,11 +192,62 @@ function supervisionCards(o) {
   });
 }
 
-function renderSupervisionCard(agentId) {
+// Presentation only: use the exact orchestration project, never a workspace display group.
+function supervisorDashboards(o, missions) {
+  const out=Object.create(null);
+  if (!o) return out;
+  for (const a of Object.values(o.agents || {})) {
+    if (a.role==='supervisor' && a.session!=='retired') out[a.id]={projectId:a.projectId, workers:[], active:0, accepted:0, blocked:0, verified:0, total:0};
+  }
+  const workerRows=new Map();
+  const addWorker=(supervisorId, workerId)=>{
+    const d=out[supervisorId], w=o.agents[workerId];
+    if (!d || !w || w.role!=='executor' || w.projectId!==d.projectId) return null;
+    const key=JSON.stringify([supervisorId,workerId]);
+    if (!workerRows.has(key)) {
+      const row={id:w.id,name:w.name||w.id,state:o.agentStates?.[w.id]||'unknown',active:0,blocked:0,accepted:0,mission:null};
+      workerRows.set(key,row);d.workers.push(row);
+    }
+    return workerRows.get(key);
+  };
+  for (const w of Object.values(o.agents || {})) if (w.session!=='retired' && w.defaultSupervisorId) addWorker(w.defaultSupervisorId,w.id);
+  const byId=new Map(missions.map(m=>[m.id,m]));
+  for (const root of Object.values(o.tasks || {})) {
+    const d=out[root.supervisorId];
+    if (!d || root.projectId!==d.projectId || root.kind!=='work' || root.id!==root.rootId || !root.mission || root.cancelled) continue;
+    const progress=o.progress?.tasks?.[root.id]||{};
+    d.verified+=progress.verified||0;d.total+=progress.items||0;
+    const row=addWorker(root.supervisorId,root.agentId);
+    if (o.rootStatus?.[root.id]==='accepted') {d.accepted++;if(row)row.accepted++;continue;}
+    d.active++;if(row)row.active++;
+    const m=byId.get(root.id);
+    const held=['blocked','needs-review','paused','awaiting-approval','rework-limit'].includes(m?.status);
+    if(held){d.blocked++;if(row)row.blocked++;}
+    if(row && m && (!row.mission || (held && !row.mission.held))) row.mission={id:m.id,title:m.title,status:m.status,next:m.next,decision:m.decision,held};
+  }
+  for(const d of Object.values(out)) d.workers.sort((a,b)=>b.blocked-a.blocked||b.active-a.active||a.name.localeCompare(b.name));
+  return out;
+}
+function renderSupervisorDashboard(d) {
+  if(!d)return null;
+  return el('div',{class:'taskstep','data-testid':'supervisor-dashboard'},
+    el('strong',null,'Team overview'),
+    el('div',{class:'small','data-testid':'supervisor-team-counts'},d.workers.length+' workers · '+d.active+' active · '+d.accepted+' accepted · '+d.blocked+' held'),
+    el('div',{class:'small muted','data-testid':'supervisor-team-progress'},d.verified+' / '+d.total+' criteria verified (supervisor-reviewed; not independent evidence)'),
+    el('progress',{value:d.verified,max:Math.max(1,d.total),'aria-label':'Team verified acceptance criteria'}),
+    ...d.workers.slice(0,8).map(w=>el('div',{class:'taskstep','data-testid':'supervisor-worker-row','data-worker-id':w.id},
+      el('div',{class:'row'},el('strong',null,w.name),registryPeer(w.id)?peerChatButton(w.id,'Open chat','supervisor-team-open'):null),
+      el('div',{class:'small muted'},w.state+' · '+w.active+' active · '+w.blocked+' held'),
+      w.mission?el('div',{class:'small',dir:'auto'},w.mission.title+' · '+w.mission.status,
+        el('div',null,w.mission.next),w.mission.decision?el('div',null,'Last decision: '+w.mission.decision):null):null)),
+    d.workers.length>8?el('div',{class:'small muted'},(d.workers.length-8)+' more workers in Agents / Projects & tasks'):null);
+}
+
+function renderSupervisionCard(agentId, allMissions, dashboard) {
   const o = state.orch;
   const a = o?.agents?.[agentId];
   if (!a || a.session === 'retired') return null;
-  const missions = supervisionCards(o).filter(r=>r.worker===agentId || r.supervisor===agentId);
+  const missions = allMissions.filter(r=>r.worker===agentId || r.supervisor===agentId);
   const queue=o.supervisorQueues?.[agentId];
   const ordered=queue?.current ? [...missions].sort((x,y)=>Number(y.id===queue.current.rootId)-Number(x.id===queue.current.rootId)) : missions;
   const active = ordered.slice(0,3);
@@ -224,6 +277,7 @@ function renderSupervisionCard(agentId) {
   if (!missions.length && !canCreate && a.role!=='supervisor') return null;
   return el('div',{class:'ac','data-testid':'supervision-control'},
     el('div',null,el('strong',null,'Supervised Execution'),el('div',{class:'muted small'},'Operator-mediated · no automatic conversation reads or sends')),
+    a.role==='supervisor' ? renderSupervisorDashboard(dashboard) : null,
     a.role==='supervisor' ? renderReviewQueue(queue, o.agents) : null,
     ...nodes, missions.length>active.length ? el('div',{class:'small muted'},(missions.length-active.length)+' more active missions in Projects & tasks') : null,
     canCreate ? el('div',{class:'row'},el('button',{class:'ghost','data-testid':'new-mission',onclick:()=>createMissionDialog(agentId)},'New mission')) : null);
