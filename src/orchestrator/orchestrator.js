@@ -21,7 +21,7 @@
 //   PROGRESS  counts VERIFIED acceptance criteria only (supervisor review or operator verification
 //             with evidence). Messages, turns, time and executor claims never count.
 
-import { parseSupervisionPacket, validateSupervisorAction, HOLD_ACTIONS } from './supervision-packet.js';
+import { parseSupervisionPacket, validateSupervisorAction, HOLD_ACTIONS, assessWorkerEvidence } from './supervision-packet.js';
 import { ADAPTERS, supports } from '../adapters/capabilities.js';
 import { parseMockResponse, buildInstruction, buildHandover, emptyRefs, textHash, normalizeMission } from './work-model.js';
 
@@ -787,6 +787,7 @@ export class Orchestrator {
     const root = this.state.tasks[u.rootId];
     if (u.kind === 'review' && root?.mission) {
       if (u.parentId !== this.#latestWork(root.id)?.id || u.agentId !== root.supervisorId) throw new Error('mission-stale-review');
+      if (result.verdict==='approved' && assessWorkerEvidence(this.state.tasks[u.parentId]?.workerReport).failed.length) throw new Error('mission-reported-tests-failed');
     }
     if (u.kind === 'review' && root?.mission && result.action != null) {
       validateSupervisorAction(result.action, result.verdict);
@@ -876,6 +877,7 @@ export class Orchestrator {
         status: this.rootStatus(r.id), requirements: r.requirements || (group?.requirements ?? ''),
         ...(r.mission ? { mission: { ...r.mission }, missionPaused: !!r.missionPaused, lastSupervisorDecision: r.lastSupervisorDecision || null,
           lastWorkerReport: this.#latestWork(r.id)?.workerReport || null,
+          evidenceAssessment: assessWorkerEvidence(this.#latestWork(r.id)?.workerReport),
           pendingUnits: units.filter(u=>!TERMINAL.has(u.status) || u.status==='needs-review').map(u=>({id:u.id,kind:u.kind,agentId:u.agentId,round:u.round,status:u.status})).slice(0,8) } : {}),
         checklist: group ? group.children.map((c) => ({ title: this.state.tasks[c].title, status: this.rootStatus(c) })) : [],
         criteria: r.criteria.map((c) => ({ id: c.id, text: c.text, state: c.state, evidence: c.evidence.filter((e) => !e.superseded).slice(-1)[0] || null })),
@@ -1422,7 +1424,7 @@ export class Orchestrator {
           remaining: String(r.remaining || '').slice(0,300), proposedNext: String(r.proposedNext || '').slice(0,300),
           // Keep current-round evidence separate from the accumulated task evidence.
           refs: Object.fromEntries(Object.keys(emptyRefs()).map(k=>[k, (r.refs?.[k] || []).slice(0,4).map(v=>String(v).slice(0,150))])),
-          tests: (r.tests || []).slice(0,8).map(t=>({name:String(t.name || '').slice(0,120),result:String(t.result || '').slice(0,12),note:String(t.note || '').slice(0,150)})),
+          tests: (r.tests || []).slice(0,10).map(t=>({name:String(t.name || '').slice(0,120),result:String(t.result || '').slice(0,12),note:String(t.note || '').slice(0,150)})),
         };
       }
       for (const c of root.criteria) {
@@ -1527,6 +1529,7 @@ export class Orchestrator {
       reviewTask.supervisorDecision = { action, requestedAction: r.action || null, unitId: reviewTask.id, workerUnitId: parent.id, round: reviewTask.round,
         agentId: reviewTask.agentId, missionVersion: root.mission.version, verdict: r.verdict,
         source, notes: String(r.notes || '').slice(0,600), evidence: String(evidenceNote || '').slice(0,500) };
+      reviewTask.supervisorDecision.evidenceAssessment=assessWorkerEvidence(report);
       root.lastSupervisorDecision = { ...reviewTask.supervisorDecision };
       this.#emit('supervisor.decision', { taskId: parent.id, rootId: root.id, action, audit: true });
       if (root.cancelled) return;
