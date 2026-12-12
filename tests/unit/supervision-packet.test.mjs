@@ -535,3 +535,26 @@ test('oversized review cannot strand the next eligible worker at a shared superv
   assert.equal(restored.supervisorQueues().s.held[0].rootId,'t');
   assert.equal(transport.sent.length,0);
 });
+
+test('owner supervisor defaults are versioned, scoped, persistent and never mutate active missions',async()=>{
+  const store=new MemoryStore();
+  const {o,transport}=setup(store);
+  const first=o.setSupervisorMissionDefaults('s',{objective:'Improve delivery',scope:'Booking only',instructions:'CORE first',authority:'Review and correct'},0);
+  assert.equal(first.version,1);
+  assert.equal(first.projectId,'p');
+  assert.throws(()=>o.setSupervisorMissionDefaults('w',mission,0),/invalid-supervisor/);
+  assert.throws(()=>o.setSupervisorMissionDefaults('s',mission,0),/supervisor-defaults-version-conflict/);
+  assert.throws(()=>o.setSupervisorMissionDefaults('s',{objective:'x'},1),/mission-objective-and-scope-required/);
+  const second=o.setSupervisorMissionDefaults('s',{...mission,instructions:'New priority'},1);
+  assert.equal(second.version,2);
+  assert.equal(o.state.tasks.t.mission.instructions,mission.instructions);
+  await o.flush();
+  const restored=await Orchestrator.restore({store,transport});
+  assert.deepEqual(restored.state.agents.s.missionDefaults,second);
+  assert.equal(restored.state.tasks.t.mission.instructions,mission.instructions);
+  restored.addProject({id:'other'});
+  restored.addAgent({id:'unused',role:'supervisor',projectId:'p',adapterId:'chrome-chatgpt'});
+  restored.setSupervisorMissionDefaults('unused',mission,0);
+  restored.updateAgent('unused',{projectId:'other'});
+  assert.equal(restored.state.agents.unused.missionDefaults,undefined);
+});
