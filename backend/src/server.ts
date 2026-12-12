@@ -163,6 +163,7 @@ export async function start() {
         if (url.pathname === '/meetings') return send(200, { meetings: await C.meetingsList(pool, sp.get('project')) });
         if (parts[0] === 'meetings' && parts[1]) { const r = await C.meetingDetail(pool, Number(parts[1])); return r ? send(200, r) : send(404, { error: 'meeting-not-found' }); }
         if (url.pathname === '/office') return send(200, await C.office(pool));
+        if (url.pathname === '/evidence/github/commit') return send(200, await G.verifyCommitEvidence(pool, sp.get('project') || '', sp.get('repo') || '', sp.get('sha') || ''), { 'Cache-Control': 'no-store' });
         if (url.pathname === '/repos') return send(200, { repos: await G.reposList(pool, sp.get('project')), commits: await G.commitsList(pool, sp.get('project')) });
         if (url.pathname === '/files') return send(200, { files: await filesList(pool, { projectId: sp.get('project'), taskId: sp.get('task'), agentId: sp.get('agent') }) });
         if (url.pathname === '/meta') return send(200, { roles: M.AGENT_ROLES, statuses: K.TASK_STATUSES });
