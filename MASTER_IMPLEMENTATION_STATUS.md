@@ -1,5 +1,9 @@
 # DRVO implementation status
 
+## v0.5.1 supervisor control candidate — PR #26
+
+v0.5.0 tag verified at df63dfeaa71b13ac3b14b7fb8690393143a688a8; installed version not verified. PR #26 adds eight management actions and lifecycle guards (prior Clean build passed), plus primary Agents mission controls and mutual exclusion with standalone Auto Continue. Runtime candidate 0.5.1. Latest combined checks, merge, signed build and installed verification pending. Next: complete supervised session lifecycle, recovery and multi-agent scheduling. Automatic response transfer is still unresolved; no private APIs or automatic response extraction.
+
 ## v0.5.0 consolidated supervisor mission and communication candidate
 
 - PR #25 passed Clean build (48917001830) and merged into the mission branch at 5adbd3e98c2f2b42f9f95a743349963bb9f68f86. PR #24 combines owner mission contracts, revisions and structured operator-pasted result/decision packets, with per-round supervisor review, including partial results.

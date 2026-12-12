@@ -102,3 +102,94 @@ test('review packets cannot approve unreviewed criterion IDs or combine approval
   assert.throws(()=>o.operatorPacket(review.id,packet(o,review.id,reviewResult('approved',['t:c1']))),/packet-conflicting-verdict/);
   assert.equal(o.state.tasks[review.id].status,'awaiting-response');
 });
+
+
+test('explicit COMPLETE cannot approve incomplete work; CONTINUE and COMPLETE are separate actions',()=>{
+  const {o}=setup();
+  markSent(o,'t');
+  o.operatorPacket('t',packet(o,'t',workerResult(['t:c1'])));
+  const review=pending(o,'review');markSent(o,review.id);
+  assert.throws(()=>o.operatorPacket(review.id,packet(o,review.id,{...reviewResult(),action:'COMPLETE'})),/mission-completion-criteria-not-met/);
+  assert.throws(()=>o.operatorPacket(review.id,packet(o,review.id,{...reviewResult(),action:'REDIRECT'})),/packet-action-verdict-mismatch/);
+  assert.equal(o.state.tasks[review.id].status,'awaiting-response');
+  o.operatorPacket(review.id,packet(o,review.id,{...reviewResult(),action:'CONTINUE'}));
+  const next=pending(o,'work');markSent(o,next.id);
+  o.operatorPacket(next.id,packet(o,next.id,workerResult(['t:c2'])));
+  const finalReview=pending(o,'review');markSent(o,finalReview.id);
+  assert.throws(()=>o.operatorPacket(finalReview.id,packet(o,finalReview.id,{...reviewResult(),action:'CONTINUE'})),/mission-use-complete/);
+  o.operatorPacket(finalReview.id,packet(o,finalReview.id,{...reviewResult(),action:'COMPLETE'}));
+  assert.equal(o.rootStatus('t'),'accepted');
+  assert.equal(o.state.tasks.t.lastSupervisorDecision.action,'COMPLETE');
+});
+for(const action of ['REDIRECT','REWORK','VERIFY','PRIORITIZE']){
+  test(action+' sends correction to remaining work without crediting unverified claims',()=>{
+    const {o}=setup();markSent(o,'t');
+    o.operatorPacket('t',packet(o,'t',workerResult(['t:c1'])));
+    const review=pending(o,'review');markSent(o,review.id);
+    o.operatorPacket(review.id,packet(o,review.id,{...reviewResult('rework',['t:c1']),action}));
+    const next=pending(o,'work');assert.ok(next);
+    assert.match(next.prepared,new RegExp(action));
+    assert.ok(o.state.tasks.t.criteria.every(c=>c.state!=='verified'));
+    assert.equal(o.state.tasks.t.lastSupervisorDecision.action,action);
+  });
+}
+for(const action of ['STOP_LOOP','ESCALATE']){
+  test(action+' holds work for owner and persists decision',async()=>{
+    const store=new MemoryStore();const {o,transport}=setup(store);markSent(o,'t');
+    o.operatorPacket('t',packet(o,'t',workerResult(['t:c1'])));
+    const review=pending(o,'review');markSent(o,review.id);
+    o.operatorPacket(review.id,packet(o,review.id,{...reviewResult('rework'),action}));
+    assert.equal(o.rootStatus('t'),'blocked');
+    assert.equal(pending(o,'work'),undefined);
+    assert.equal(o.requestReview('t'),false);
+    await o.flush();
+    const restored=await Orchestrator.restore({store,transport});
+    assert.equal(restored.state.tasks.t.lastSupervisorDecision.action,action);
+    assert.match(restored.handover('s'),new RegExp(action));
+    restored.resolveBlocker('t',restored.state.tasks.t.blockers[0].id,'Reviewed by owner');
+    assert.equal(restored.requestReview('t'),true);
+    assert.equal(pending(restored,'review').agentId,'s');
+  });
+}
+test('identical no-progress reports in distinct work rounds stop the loop',()=>{
+  const {o}=setup();markSent(o,'t');
+  o.operatorPacket('t',packet(o,'t',workerResult()));
+  let review=pending(o,'review');markSent(o,review.id);
+  o.operatorPacket(review.id,packet(o,review.id,{...reviewResult('rework'),action:'VERIFY'}));
+  const next=pending(o,'work');markSent(o,next.id);
+  o.operatorPacket(next.id,packet(o,next.id,workerResult()));
+  review=pending(o,'review');markSent(o,review.id);
+  o.operatorPacket(review.id,packet(o,review.id,{...reviewResult('rework'),action:'VERIFY'}));
+  assert.equal(o.rootStatus('t'),'blocked');
+  assert.equal(o.state.tasks.t.lastSupervisorDecision.action,'STOP_LOOP');
+  assert.equal(pending(o,'work'),undefined);
+});
+
+
+test('mission packets cannot be bypassed through the legacy manual result endpoint',()=>{
+  const {o}=setup();markSent(o,'t');
+  assert.throws(()=>o.operatorResult('t',workerResult(['t:c1'])),/mission-packet-required/);
+  assert.equal(o.state.tasks.t.status,'awaiting-response');
+  assert.throws(()=>o.verifyCriteria('t',['t:c1'],{note:'Not yet reported'}),/mission-criterion-not-claimed/);
+  o.operatorPacket('t',packet(o,'t',workerResult(['t:c1'])));
+  const review=pending(o,'review');markSent(o,review.id);
+  assert.throws(()=>o.operatorResult(review.id,reviewResult()),/mission-packet-required/);
+  assert.equal(o.state.tasks[review.id].status,'awaiting-response');
+});
+test('mission cannot change scope or start competing work while awaiting supervision',()=>{
+  const {o}=setup();markSent(o,'t');
+  assert.throws(()=>o.updateTask('t',{requirements:'Unrelated project'}),/mission-contract-immutable/);
+  assert.throws(()=>o.updateTask('t',{addCriteria:['Unrelated feature']}),/mission-contract-immutable/);
+  assert.throws(()=>o.updateTask('t',{removeCriteria:['t:c2']}),/mission-contract-immutable/);
+  o.addAgent({id:'replacement',role:'supervisor',projectId:'p',adapterId:'chrome-chatgpt'});
+  assert.throws(()=>o.updateTask('t',{supervisorId:'replacement'}),/mission-assignment-in-flight/);
+  o.operatorPacket('t',packet(o,'t',workerResult(['t:c1'])));
+  const review=pending(o,'review');
+  assert.throws(()=>o.reopenCriteria('t',['t:c1'],{note:'Try again'}),/mission-review-or-work-pending/);
+  assert.equal(pending(o,'work'),undefined);
+  assert.match(review.prepared,/t:c1=under-review/);
+  assert.match(review.prepared,/t:c2=open/);
+  assert.match(review.prepared,/Current-round reported test results/);
+  assert.match(review.prepared,/reported by worker/);
+  assert.equal(o.state.tasks.t.supervisorId,'s');
+});

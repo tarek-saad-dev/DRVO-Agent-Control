@@ -1,5 +1,13 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## v0.5.1 — Supervisor control candidate
+
+Clean build 48917902598 passed for ad405cfd6dbe6e12e217a385e9552139cf159e57 before the Agents control changes. Added isolated packaged browser assertions for mission creation, worker/supervisor visibility, verified progress, persistence, confirmed cancellation and refusal of standalone Auto Continue during active missions. Latest CI and full release verification remain pending. No live message sent.
+
+## Supervisor decision engine — PR #26 candidate
+
+Baseline Clean build 48917505898 passed on a74adb13b2b7d24780000be2bd91914d727c62e0. Subsequent lifecycle hardening adds tests for packet-only mission results, immutable criteria, blocked in-flight reassignment, exclusive review, and current-round evidence. Latest CI and full npm test results must be verified separately; no live conversations were used in these changes. The release tag and installation are separate gates.
+
 ## v0.2.8 — Auto Continue startup
 
 v0.2.7 created ChatGPT runs in waiting-cycle and offered initial preparation only for Auto Prepare. With no prior verified send, an idle ChatGPT agent never entered its first cycle. The ChatGPT Auto Continue Start button now schedules the configured initial prompt through the existing command engine when the exact conversation is Ready and Live sends is on. Enabling Live sends after Start triggers a fresh readiness check. Completed responses queue the next prompt up to Maximum execution cycles. A short response waits for the existing 30-second live-send interval before the next attempt. Stop, pause, drafts, review holds, binding checks and uncertain-outcome handling remain in effect.
