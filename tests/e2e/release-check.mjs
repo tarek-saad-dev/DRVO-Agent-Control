@@ -161,7 +161,7 @@ const fixtureAgents = [
   {id:'release-fixture-one',name:'DRVO Test Agent',project:'Default',targetId:'chatgpt',environment:'Test',conversationId:'00000000-0000-4000-8000-000000000001',conversationUrl:'https://chatgpt.com/c/00000000-0000-4000-8000-000000000001',tabId:null,connection:'unknown',review:null},
   {id:'release-fixture-two',name:'DRVO Project Test Agent',project:'Default',targetId:'chatgpt',environment:'Test',conversationId:'00000000-0000-4000-8000-000000000002',conversationUrl:'https://chatgpt.com/c/00000000-0000-4000-8000-000000000002',tabId:null,connection:'unknown',review:null},
 ];
-const seedFixture = `chrome.storage.local.set({agents:${JSON.stringify(fixtureAgents)},seedApplied:${JSON.stringify(fixtureAgents.map(a=>a.conversationUrl))}})`;
+const seedFixture = `chrome.storage.local.get('profileInstanceId').then(s=>chrome.storage.local.set({agents:${JSON.stringify(fixtureAgents)}.map(a=>({...a,profileInstanceId:s.profileInstanceId,createdAt:Date.now(),lastLiveSubmitAt:null,source:'test-fixture'})),seedApplied:${JSON.stringify(fixtureAgents.map(a=>a.conversationUrl))}}))`;
 await t('Launcher URL opens the workspace window; state set there persists across a restart', async () => {
   let ws = await launchApp();
   await ws.waitFor(`!!document.querySelector('[data-testid=orchestration]') && document.body.classList.contains('workspace')`);
