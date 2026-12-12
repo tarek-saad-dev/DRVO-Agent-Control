@@ -21,7 +21,7 @@
 //   PROGRESS  counts VERIFIED acceptance criteria only (supervisor review or operator verification
 //             with evidence). Messages, turns, time and executor claims never count.
 
-import { parseSupervisionPacket, validateSupervisorAction, HOLD_ACTIONS, assessWorkerEvidence } from './supervision-packet.js';
+import { parseSupervisionPacket, supervisionPacketUnitId, validateSupervisorAction, HOLD_ACTIONS, assessWorkerEvidence } from './supervision-packet.js';
 import { ADAPTERS, supports } from '../adapters/capabilities.js';
 import { parseMockResponse, buildInstruction, buildHandover, emptyRefs, textHash, normalizeMission } from './work-model.js';
 
@@ -816,6 +816,21 @@ export class Orchestrator {
     this.#emit('supervisor.commit-checked',{taskId:current.unitId,rootId:current.rootId,projectId:current.projectId,repo:evidence.repo,sha:evidence.sha,audit:true});
     this.#checkpoint();
     return evidence;
+  }
+
+  /** Route an explicitly pasted packet within one supervisor's assigned missions. */
+  supervisorInboxPacket(supervisorId, raw) {
+    const sv = this.state.agents[supervisorId];
+    if (!sv || sv.role !== 'supervisor' || sv.session === 'retired' || !sv.projectId) throw new Error('invalid-supervisor');
+    const unitId = supervisionPacketUnitId(raw);
+    const u = Object.hasOwn(this.state.tasks, unitId) ? this.state.tasks[unitId] : null;
+    const root = u && this.state.tasks[u.rootId];
+    if (!root?.mission || root.projectId !== sv.projectId || u.projectId !== sv.projectId ||
+      root.supervisorId !== supervisorId || !['work','review'].includes(u.kind) ||
+      u.agentId !== (u.kind === 'review' ? supervisorId : root.agentId)) throw new Error('packet-outside-supervisor-inbox');
+    // Existing operatorPacket validates status, full identity, schema and evidence before mutation.
+    const status = this.operatorPacket(unitId, raw);
+    return { unitId, rootId: root.id, status };
   }
 
   operatorPacket(unitId, raw) {
