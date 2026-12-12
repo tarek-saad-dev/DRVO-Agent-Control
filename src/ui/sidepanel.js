@@ -3,6 +3,7 @@ import { classifyUrl, ERRORS, DEFAULT_SETTINGS } from '../lib/policy.js';
 import { AC_DEFAULTS, AC_LIMITS, STOP_TEXT } from '../lib/auto-continue.js';
 import { supports, adapterForTarget } from '../adapters/capabilities.js';
 
+import { assessWorkerEvidence } from '../orchestrator/supervision-packet.js';
 import { initWorkspaceUI } from './workspace-ui.js';
 import { getUpdateNotice, updateNoticeLabel } from '../lib/update-notice.js';
 import { workspaceAgentGroups, workspaceGroupOptions, workspaceGroupLabel } from '../lib/workspace-groups.js';
@@ -156,8 +157,9 @@ function supervisionCards(o) {
     const u = o.tasks[next.unitId];
     const p = o.progress?.tasks?.[r.id] || {};
     const report=reports.get(r.id)?.workerReport;
-    const failed=(report?.tests || []).filter(t=>t.result==='FAIL').map(t=>t.name);
-    return { evidenceStatus:report?(failed.length?'Reported failing tests: '+failed.join(', '):'Worker evidence reported; external verification not established'):'No worker report yet', id:r.id, worker:r.agentId, supervisor:r.supervisorId, title:r.title, objective:r.mission.objective,
+    const assessment=assessWorkerEvidence(report,r.tests || []);
+    const failed=assessment.failed;
+    return { evidenceStatus:report?(failed.length?'Reported failing tests: '+failed.join(', '):(assessment.status==='no-structured-evidence'?'No structured evidence supplied':'Worker evidence reported; external verification not established')):'No worker report yet', id:r.id, worker:r.agentId, supervisor:r.supervisorId, title:r.title, objective:r.mission.objective,
       version:r.mission.version, paused:!!r.missionPaused, status:o.rootStatus?.[r.id] || r.status, verified:p.verified || 0, total:p.items || 0,
       decision:r.lastSupervisorDecision?.action || null, notes:r.lastSupervisorDecision?.notes || '',
       next:next.text || '', unitId:u?.id || null, nextAgent:u?.agentId || null, unitStatus:u?.status || null,
