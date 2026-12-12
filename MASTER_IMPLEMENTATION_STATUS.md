@@ -1,5 +1,9 @@
 # DRVO implementation status
 
+## Supervisor evidence and import candidate
+
+v0.5.2 merged at 8bcf46f5d56402994ac2baa46d5134b6a07ff819. Main Clean build passed; release artifact run 48919638052 must complete before receipt approval. Evidence gate candidate rejects unresolved worker-reported test failures, preserves provenance and improves explicit paste import. Prior evidence tests passed. Latest candidate tests pending. Independent source verification and automatic transfer between existing ChatGPT conversations remain unsupported; paid API execution or a replacement architecture is outside the approved scope.
+
 ## Shared supervisor review queue candidate
 
 v0.5.1 main builds and artifacts succeeded; owner receipt 7642306917 recorded for c67e6d300b8157fed67a86047b73e318001363a9, publication not yet verified. PR #27 session recovery passed CI. Stacked review-queue candidate derives current/waiting/held reviews and exposes them in Agents, with one-pass preparation indexing and three-worker isolation tests. Automatic live reply transfer and independent evidence validation remain unresolved.
