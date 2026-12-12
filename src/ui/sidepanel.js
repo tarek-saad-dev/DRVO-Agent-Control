@@ -1,5 +1,6 @@
 // UI Controller — renders state from storage; all writes go through the service worker.
-import { classifyUrl, ERRORS, DEFAULT_SETTINGS } from '../lib/policy.js';
+import { classifyUrl, sameConversation, ERRORS, DEFAULT_SETTINGS } from '../lib/policy.js';
+import { chatProjectRelation, chatProjectLabel } from '../lib/chat-project.js';
 import { AC_DEFAULTS, AC_LIMITS, STOP_TEXT } from '../lib/auto-continue.js';
 import { supports, adapterForTarget } from '../adapters/capabilities.js';
 
@@ -135,15 +136,33 @@ function renderAgentItems(list) {
   }
 }
 
+function registryPeer(id) { return state.agents.find(a=>a.id===id); }
+function peerRelation(left,right) {
+  return chatProjectRelation(registryPeer(left)?.conversationUrl,registryPeer(right)?.conversationUrl);
+}
+function peerChatButton(id,label,testid) {
+  return el('button',{class:'ghost','data-testid':testid,'data-peer-id':id,
+    title:'Open the existing conversation. No message is sent.',
+    onclick:e=>call('focusAgentTab',{agentId:e.currentTarget.dataset.peerId}).catch(showErr)},label);
+}
 function supervisorSummary(agentId) {
   const a = state.orch?.agents?.[agentId];
   if (!a || a.session === 'retired') return null;
   if (a.role === 'supervisor') {
-    const count = Object.values(state.orch.agents).filter((w) => w.defaultSupervisorId === agentId && w.session !== 'retired').length;
-    return el('div', { class: 'meta', 'data-testid': 'supervisor-summary' }, 'Supervisor · ' + count + ' linked worker(s)');
+    const workers = Object.values(state.orch.agents).filter(w=>w.defaultSupervisorId===agentId&&w.session!=='retired');
+    return el('div', {class:'meta','data-testid':'supervisor-summary'},
+      'Supervisor · ' + workers.length + ' linked worker(s)',
+      ...workers.slice(0,5).map(w=>el('div',{class:'row'},
+        peerChatButton(w.id,'Open '+w.name,'open-worker-chat'),
+        el('span',{class:'small muted'},chatProjectLabel(peerRelation(agentId,w.id))))),
+      workers.length>5?el('div',{class:'small muted'},'More linked workers in Supervisor settings'):null);
   }
   const supervisor = state.orch.agents[a.defaultSupervisorId];
-  return el('div', { class: 'meta', 'data-testid': 'supervisor-summary' }, 'Default supervisor: ' + (supervisor ? supervisor.name + (supervisor.session === 'retired' ? ' (retired — change required)' : '') : a.defaultSupervisorId ? 'Unavailable — change required' : 'None'));
+  return el('div', {class:'meta','data-testid':'supervisor-summary'},
+    'Default supervisor: ' + (supervisor ? supervisor.name + (supervisor.session === 'retired' ? ' (retired — change required)' : '') : a.defaultSupervisorId ? 'Unavailable — change required' : 'None'),
+    supervisor?.session!=='retired'&&registryPeer(supervisor?.id)?el('div',{class:'row'},
+      peerChatButton(supervisor.id,'Open supervisor chat','open-supervisor-chat'),
+      el('span',{class:'small muted'},chatProjectLabel(peerRelation(agentId,supervisor.id)))):null);
 }
 
 // Derive the compact primary Agents view from the existing orchestration snapshot.
@@ -192,6 +211,7 @@ function renderSupervisionCard(agentId) {
     el('div',{class:'small','data-testid':'mission-next'},r.next),
     el('div',{class:'row'},
       r.canCheckCommit ? el('button',{'data-testid':'mission-check-commit','data-root-id':r.id,onclick:e=>checkMissionCommit(e.currentTarget.dataset.rootId)},r.commitEvidence?'Refresh GitHub evidence':'Check GitHub evidence') : null,
+      r.nextAgent && registryPeer(r.nextAgent) && ['awaiting-operator','awaiting-response'].includes(r.unitStatus) ? peerChatButton(r.nextAgent,'Open '+(o.agents[r.nextAgent]?.name||'assigned')+' chat','mission-open-chat') : null,
       r.unitStatus==='awaiting-operator' ? el('button',{class:'primary','data-testid':'mission-load','data-unit-id':r.unitId,onclick:e=>loadInstruction(e.currentTarget.dataset.unitId).catch(showErr)},'Load next instruction') : null,
       r.unitStatus==='awaiting-response' ? el('button',{class:'primary','data-testid':'mission-import','data-unit-id':r.unitId,onclick:e=>importSupervisionPacket(e.currentTarget.dataset.unitId)},'Import response') : null,
       el('button',{'data-testid':'mission-pause-toggle','data-root-id':r.id,'data-paused':String(r.paused),onclick:e=>call('setMissionPaused',{taskId:e.currentTarget.dataset.rootId,paused:e.currentTarget.dataset.paused!=='true'}).then(()=>setStatus('Mission state updated. No message sent.','ok')).catch(showErr)},r.paused?'Resume mission':'Pause mission'),
@@ -200,7 +220,7 @@ function renderSupervisionCard(agentId) {
       r.rereview ? el('button',{'data-testid':'mission-review','data-root-id':r.id,onclick:e=>call('requestReview',{taskId:e.currentTarget.dataset.rootId}).then(ok=>setStatus(ok?'Review requested.':'Review not available.',ok?'ok':'warn')).catch(showErr)},'Request review') : null)));
   const sv = o.agents[a.defaultSupervisorId];
   const canCreate = a.role==='executor' && sv?.role==='supervisor' && sv.projectId===a.projectId && sv.session!=='retired';
-  if (!missions.length && !canCreate) return null;
+  if (!missions.length && !canCreate && a.role!=='supervisor') return null;
   return el('div',{class:'ac','data-testid':'supervision-control'},
     el('div',null,el('strong',null,'Supervised Execution'),el('div',{class:'muted small'},'Operator-mediated · no automatic conversation reads or sends')),
     a.role==='supervisor' ? renderReviewQueue(queue, o.agents) : null,
@@ -307,8 +327,8 @@ function configureSupervisor(agentId) {
       action = () => call('assignAgent', { agentId, projectId: project.value, role: role.value });
     }
   } else if (a.role === 'executor') {
-    const candidates = Object.values(snapshot.agents).filter((s) => s.id !== agentId && s.projectId === a.projectId && s.role === 'supervisor' && s.session !== 'retired');
-    const options = [['', 'None'], ...candidates.map((s) => [s.id, s.name])];
+    const candidates = Object.values(snapshot.agents).filter((s) => s.id !== agentId && s.projectId === a.projectId && s.role === 'supervisor' && s.session !== 'retired' && !['different-project','same-chat'].includes(peerRelation(agentId,s.id)));
+    const options = [['', 'None'], ...candidates.map((s) => [s.id, s.name+' — '+chatProjectLabel(peerRelation(agentId,s.id))])];
     if (a.defaultSupervisorId && !options.some(([id]) => id === a.defaultSupervisorId)) options.push([a.defaultSupervisorId, 'Current supervisor unavailable — select a replacement or None']);
     const picker = select('supervisor-picker', options, a.defaultSupervisorId || '');
     body.append(el('p', { class: 'small muted' }, 'Default for new tasks. Existing assignments are unchanged. Live review remains operator-mediated.'), el('label', null, 'Supervisor', picker));
@@ -318,8 +338,14 @@ function configureSupervisor(agentId) {
     };
   } else {
     const workers = Object.values(snapshot.agents).filter((w) => w.defaultSupervisorId === agentId && w.session !== 'retired');
-    body.append(el('p', null, 'Linked workers: ' + (workers.map((w) => w.name).join(', ') || 'None')), el('p', { class: 'small muted' }, 'Assign this supervisor from a worker card in the same project. Change roles in Workspace after clearing links and active work.'));
-    save.disabled = true;
+    body.append(el('p', null, 'Linked workers: ' + (workers.map((w) => w.name).join(', ') || 'None')),
+      ...workers.map(w=>el('div',{class:'row'},peerChatButton(w.id,'Open '+w.name,'settings-open-worker'),el('span',{class:'small muted'},chatProjectLabel(peerRelation(agentId,w.id))))));
+    const eligible=Object.values(snapshot.agents).filter(w=>w.role==='executor'&&w.session!=='retired'&&w.projectId===a.projectId&&!w.defaultSupervisorId&&!['different-project','same-chat'].includes(peerRelation(agentId,w.id)));
+    if(eligible.length){
+      const picker=select('supervisor-link-worker',[['','Choose worker'],...eligible.map(w=>[w.id,w.name+' — '+chatProjectLabel(peerRelation(agentId,w.id))])]);
+      body.append(el('label',null,'Link an unassigned worker',picker),el('p',{class:'small muted'},'Applies to new missions only. Existing assignments are unchanged. Verify project membership in ChatGPT if the URL does not confirm it.'));
+      action=()=>{if(!eligible.some(w=>w.id===picker.value))throw Error('Select a worker.');return call('setAgentSupervisor',{agentId:picker.value,supervisorId:agentId});};
+    }else{body.append(el('p',{class:'small muted'},'No unassigned eligible workers. Existing supervisor links can be changed from each worker card.'));save.disabled=true;}
   }
   dlg.onclose = async () => {
     save.disabled = false;
@@ -465,12 +491,12 @@ async function renderTabs() {
   const list = $('tab-list');
   if (!$('add-box').open) return;
   const tabs = await chrome.tabs.query({});
-  const registered = new Set(state.agents.map((a) => a.conversationUrl));
+  const registered = state.agents.map(a=>a.conversationUrl);
   list.replaceChildren();
   const candidates = tabs.map((t) => ({ t, c: classifyUrl(t.url || '') })).filter((x) => x.c.ok);
   if (!candidates.length) list.append(el('li', { class: 'muted small' }, 'No conversation tabs open (chatgpt.com/c/… or the local mock).'));
   for (const { t, c } of candidates) {
-    const taken = registered.has(c.canonicalUrl);
+    const taken = registered.some(url=>sameConversation(c,url));
     list.append(el('li', { class: 'tabitem', 'data-testid': 'tab-item', dataset: { tabId: String(t.id) } },
       el('div', null, t.title || c.canonicalUrl),
       el('div', { class: 'meta' }, `${c.live ? 'ChatGPT' : 'Local mock'} · tab ${t.id} · ${c.canonicalUrl}`),
@@ -483,6 +509,10 @@ function startAdd(tab, c) {
   state.pendingTab = tab.id;
   $('add-target').textContent = `Binding to ${c.canonicalUrl} (tab ${tab.id})`;
   $('add-form').hidden = false;
+  const projects=Object.values(state.orch?.projects||{}).filter(p=>!p.mock);
+  $('add-orch-project').replaceChildren(el('option',{value:''},'Not assigned yet'),...projects.map(p=>el('option',{value:p.id},p.name)));
+  $('add-role').value='executor';
+  $('add-role').disabled=true;
   $('add-name').focus();
 }
 
@@ -843,10 +873,12 @@ $('btn-workspace').addEventListener('click', () => call('openWorkspace').catch(s
 $('btn-clear-log').addEventListener('click', () => call('clearLog').catch(showErr));
 $('add-box').addEventListener('toggle', renderTabs);
 $('add-cancel').addEventListener('click', () => { $('add-form').hidden = true; state.pendingTab = null; });
+$('add-orch-project').addEventListener('change',()=>{$('add-role').disabled=!$('add-orch-project').value;});
 $('add-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   try {
-    await call('addAgent', { tabId: state.pendingTab, name: $('add-name').value, project: $('add-project').value, environment: $('add-env').value });
+    const projectId=$('add-orch-project').value||null;
+    await call('addAgent', { tabId: state.pendingTab, name: $('add-name').value, project: $('add-project').value, environment: $('add-env').value, projectId, role:projectId?$('add-role').value:null });
     $('add-form').reset(); $('add-form').hidden = true; state.pendingTab = null;
     setStatus('Agent registered.', 'ok');
   } catch (e) { showErr(e); }
