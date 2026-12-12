@@ -815,11 +815,19 @@ export class Orchestrator {
    * The complete handover is queued FIRST for the new conversation (prepared for live agents,
    * dispatched automatically for mock agents).
    */
+  assertMissionReplacementAllowed(agentId) {
+    // A pasted packet identifies a unit, not the conversation that actually authored it.
+    // Do not move an outstanding result into another conversation by replacing its binding.
+    if (Object.values(this.state.tasks).some(u=>u.agentId===agentId && this.state.tasks[u.rootId]?.mission &&
+        ['awaiting-response','needs-review','sending','dispatching'].includes(u.status))) throw new Error('mission-result-pending-before-replacement');
+  }
+
   replaceConversation(agentId, { key = null, url = null, reason = 'replacement' } = {}, internal = false) {
     const a = this.#agent(agentId);
     if (a.session === 'retired') throw new Error('agent-retired');
     // (internal: called from the agent's own context-limit handling, where nothing was sent)
     if ((this.inflight.has(agentId) || this.#sending(agentId)) && !internal) throw new Error('agent-busy');
+    if (!internal) this.assertMissionReplacementAllowed(agentId);
     const old = { ...a.conversation, until: this.now(), reason };
     a.conversations.push(old);
     if (a.conversations.length > 20) a.conversations.splice(0, a.conversations.length - 20);
