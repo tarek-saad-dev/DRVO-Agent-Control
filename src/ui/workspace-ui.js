@@ -128,6 +128,10 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     if (!options.supervisors.length || !options.workers.length || group.chats.length<2) return false;
     const currentName=snap()?.projects?.[options.projectId]?.name;
     const preferredSupervisor=options.supervisors.find(a=>a.assigned && a.id!==preferredWorker)?.id||'';
+    // The previous setup result must never represent a newly opened setup.
+    const feedback=$('cockpit-feedback');
+    feedback.textContent='';
+    feedback.dataset.setupState='editing';
     dialog('Set up project team', [
       {type:'note',label:options.projectId?'Add missing team links to '+currentName+'. Existing roles and other supervisor links are preserved.':'Choose existing chats. DRVO creates one local project and links its workers. No messages are sent.'},
       ...(!options.projectId?[{name:'name',label:'Project name',value:group.name==='Default'?'':group.name}]:[]),
@@ -137,8 +141,10 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
       if(setupBusy)return;
       setupBusy=true;
       let projectId=options.projectId;
-      const feedback=$('cockpit-feedback');
+      feedback.dataset.setupState='saving';
       feedback.textContent='Saving team setup…';
+      let saved=false;
+      render();
       try {
         const current=discoverProjectTeams(state.agents,await call('orchStatus')).find(g=>g.key===key);
         const team=validateTeamSetup(current,v.supervisor,v.workers);
@@ -156,15 +162,29 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
           await assign(worker,'executor');
           if(worker.defaultSupervisorId!==team.supervisor.id)await call('setAgentSupervisor',{agentId:worker.id,supervisorId:team.supervisor.id});
         }
-        feedback.textContent='Team saved. No messages sent.';
-        setStatus(feedback.textContent,'ok');
+        saved=true;
       }catch(e){
+        feedback.dataset.setupState='error';
         feedback.textContent=(projectId?'Setup not completed. Review the existing team and retry missing links. ':'Setup not completed. ')+e.message;
         showErr(e);
       }finally{
-        setupBusy=false;
-        try{state.orch=await call('orchStatus');render();}catch(e){showErr(e);}
-        if(projectId && feedback.textContent==='Team saved. No messages sent.')openProject(projectId,'h-team');
+        try{
+          state.orch=await call('orchStatus');
+          if(saved){
+            feedback.dataset.setupState='saved';
+            feedback.textContent='Team saved. No messages sent.';
+            setStatus(feedback.textContent,'ok');
+          }
+        }catch(e){
+          feedback.dataset.setupState='error';
+          if(saved)feedback.textContent='Team saved, but refresh failed. Refresh Status before changing links again.';
+          saved=false;
+          showErr(e);
+        }finally{
+          setupBusy=false;
+          render();
+        }
+        if(projectId && saved)openProject(projectId,'h-team');
         else $('project-cockpit').scrollIntoView({block:'start'});
       }
     });
@@ -217,7 +237,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
       el('h3',null,g.name),el('div',{class:'small muted'},g.chats.length+' registered chats · '+g.chats.filter(a=>!a.assigned).length+' not assigned'),
       el('div',{class:'small'},g.chats.slice(0,5).map(a=>a.name).join(' · ')),
       g.projectIds.length>1?el('p',{class:'small warn-text'},'Chats already assigned to different local projects. Review manually.'):
-      g.chats.length>=2&&teamSetupOptions(g).supervisors.length&&teamSetupOptions(g).workers.length?el('button',{class:'primary',onclick:()=>openSetup(g.key)},g.projectIds.length?'Complete team':'Set up team'):
+      g.chats.length>=2&&teamSetupOptions(g).supervisors.length&&teamSetupOptions(g).workers.length?el('button',{class:'primary',disabled:setupBusy,onclick:()=>openSetup(g.key)},g.projectIds.length?'Complete team':'Set up team'):
       el('button',{class:'ghost',onclick:()=>{$('add-box').open=true;$('add-box').scrollIntoView({block:'start'});}},'Register supervisor chat')
     )):[el('p',{class:'muted small'},'No unassigned chats with a visible ChatGPT Project path. Register chats inside their actual project, or assign manually.')]));
     const supervisors=agents.filter(a=>a.role==='supervisor'&&registry.has(a.id)&&projects.some(p=>p.id===a.projectId));
