@@ -1,5 +1,10 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## v0.5.7 queue and instruction integrity candidate
+
+Exact branch CI 48927697597 passed before version/docs changes: 188 unit passed, one skipped, zero failed; 29 central/update passed; packaged lifecycle passed including rejection of changed and stale structured command before claim. Earlier CI 48926888203 exposed missing final preparation checkpoint after resume; the corrected test passed in 48927036336. v0.5.6 full suite 48926500149 passed with 187 unit, 11 Auto Continue, 28 browser E2E, release suite 7 recorded passes (0.1.0 fixture absent), and explicit v0.5.5 rollback/v0.5.6 upgrade evidence. Final candidate CI and actual installation pending.
+
+
 ## v0.5.6 instruction budget candidate — PR #32
 
 CI 48926035091 passed before the version/docs changes: 187 unit tests passed, one skipped, zero failed; 29 central/update tests passed; packaged supervised lifecycle passed. Overflow retains required content and blocks before dispatch; current worker report and independent observation cannot silently disappear. Full regression of final candidate and installed verification pending. No live conversation sends.
