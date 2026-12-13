@@ -602,3 +602,6 @@ Added offline snapshot-coalescing unit coverage and a compiled backend projectio
 
 ## Workflow P0 — outbox safety candidate
 Added tests for durable failed head retention and recovery, bounded capacity protection, and malformed receipt rejection. Added sync fault visibility without rebuilding mission cards on outbox-only changes. New tests pending CI; no production SQL or live transport verified.
+
+## Workflow setup candidate
+Two pure unit regressions cover closed registered tabs, saved links, role/project isolation, invalid input, and explicit non-autonomous capability. New setup and compact group overview are not yet verified in the packaged browser. No live send or production change.

@@ -1,5 +1,8 @@
 # DRVO implementation status
 
+## v0.6.0 — workflow setup candidate
+Single saved supervisor/worker pair prepares an existing planning group from one form, with a compact evidence-based overview. Existing Chrome adapter remains operator-mediated; no automatic communication, new URL registration, global resume or live submission in this change. Unit and packaged UI verification pending.
+
 ## v0.6.0 P0 — sync safety
 Retain already queued durable records after failure/capacity, reject invalid receipts and show a persistent fault on refused new records. One bounded FIFO, schema unchanged. Remaining: transactional transport result ingestion, recoverable capacity/write failures and supported automatic real chat communication. CI pending.
 

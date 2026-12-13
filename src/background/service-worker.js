@@ -8,6 +8,7 @@ import { autoContinueSendPolicy } from '../lib/auto-continue-policy.js';
 import { classifyUrl, sameConversation, LIMITS } from '../lib/policy.js';
 import { assertChatProjectPair, visibleChatProject } from '../lib/chat-project.js';
 import { validateProjectChatBinding } from '../lib/project-onboarding.js';
+import { buildWorkflowSpec } from '../lib/workflow-setup.js';
 import { getAgents, getAgent, addAgent, removeAgent, updateAgent, setAgentWorkspaceGroup, replaceConversation as replaceRegistryConversation } from '../lib/registry.js';
 import { Orchestrator, ChromeStorageStore, RoutingTransport } from '../orchestrator/orchestrator.js';
 import { MockPageTransport } from '../orchestrator/mock-page-transport.js';
@@ -323,7 +324,7 @@ async function isIdleForUpdate() {
 
 // Serialize only the commands that can acquire a mission/Auto Continue agent.
 let missionModeTail = Promise.resolve();
-const missionModeCommands = new Set(['createTask','updateTask','acStart','acResume','bindProjectChat']);
+const missionModeCommands = new Set(['createTask','updateTask','acStart','acResume','bindProjectChat','prepareWorkflow']);
 function withMissionMode(fn) {
   const next = missionModeTail.then(fn);
   missionModeTail = next.catch(()=>{});
@@ -579,6 +580,29 @@ const orchHandlers = {
   async orchResume({ agentId = null }) { return (await getOrch()).resume(agentId); },
 
   // ----- tasks -----
+  async prepareWorkflow(input) {
+    await storageGuard();
+    const o=await getOrch();
+    const spec=buildWorkflowSpec({...input,registry:await getAgents(),state:o.state});
+    await assertRegisteredChatPair(spec.executorId,spec.supervisorId);
+    await requireIdleAutoContinue([spec.executorId,spec.supervisorId]);
+    // Revalidate after awaited checks; the stored pair is not inferred from the active tab.
+    const latest=buildWorkflowSpec({...input,registry:await getAgents(),state:o.state});
+    if(spec.executorId!==latest.executorId||spec.supervisorId!==latest.supervisorId)throw Error('Team changed. Reopen workflow setup.');
+    for(const id of [latest.executorId,latest.supervisorId]){
+      if(hasActiveMission(o,id))throw Error('This chat already has an active supervised mission. Complete or cancel it first.');
+      if((await getAgent(id))?.review)throw Error('Resolve the existing unknown submission before preparing a workflow.');
+    }
+    // One serialized creation using the existing planning engine. No global resume,
+    // auto-continue change, new chat or live send.
+    const {automatic,...task}=latest;
+    const id=newId('wf');
+    const result=o.createTask({...task,id});
+    if(!result.accepted)throw Error(result.reason);
+    await o.flush();
+    await audit('workflow.prepared','Supervisor-first workflow prepared; no live send',{taskId:id,projectId:task.projectId});
+    return {id,automatic};
+  },
   async createTask(spec) {
     const o = await getOrch();
     if (spec.mission && Object.values(spec.mission).some(v=>typeof v==='string'&&v.trim())) {

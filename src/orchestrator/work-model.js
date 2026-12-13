@@ -152,6 +152,7 @@ export function buildInstruction(unit, ctx) {
       root.requirements ? `Requirements:\n${root.requirements}` : null,
       `${planOwner ? 'You own this plan.' : ''} Break the work into subtasks, each with acceptance criteria, dependencies and the shared resources it changes.`,
       root.mission ? 'Keep the plan within the owner scope. Use 1–12 concrete steps, unique keys, explicit nonempty acceptance criteria and only valid acyclic dependencies. Prefer essential checks over duplicated work. Never remove required safety or production checks.' : null,
+      root.mission ? 'For the current manual plan import, return one plain line per step: key: Title | criterion; criterion | after: key | writes: resource. Omit optional clauses when unused.' : null,
     ];
   } else if (unit.kind === 'comm') {
     body = [`Information request from ${requester || 'another agent'} (same project):`, unit.commBody, 'Please answer precisely; the answer is shared with the requesting agent.'];

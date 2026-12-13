@@ -97,7 +97,8 @@
 
         <!-- Project agents -->
         <section class="card" aria-labelledby="h-team" data-testid="team">
-          <div class="card-h"><h2 id="h-team">Project team</h2><div class="row"><button class="primary" id="onboarding-add-chat">+ Connect chat</button><button class="ghost" id="cockpit-team-add">Add saved chat</button></div></div>
+          <div class="card-h"><h2 id="h-team">Project team</h2><div class="row"><button class="primary" id="new-workflow">+ New workflow</button><button class="ghost" id="onboarding-add-chat">+ Connect chat</button><button class="ghost" id="cockpit-team-add">Add saved chat</button></div></div>
+          <div id="workflow-overview" class="workflow-overview" hidden></div>
           <div id="cockpit-team-map" class="cockpit-team-map"></div>
           <ul id="team-list" class="list" data-testid="team-list"></ul>
           <details id="assign-box" data-testid="assign-box">
@@ -262,6 +263,7 @@
       </section>
     </div>
   </main>
+  <dialog id="workflow-setup" aria-labelledby="workflow-setup-title"><div class="onboarding-head"><div><p class="small muted">WORKFLOW · ONE SUPERVISOR / ONE WORKER</p><h2 id="workflow-setup-title">Prepare workflow</h2></div><button id="workflow-setup-close" type="button" class="ghost">Close</button></div><div id="workflow-setup-body"></div><p id="workflow-setup-feedback" class="status" role="status" aria-live="polite"></p></dialog>
   <dialog id="project-onboarding" aria-labelledby="onboarding-title" data-testid="project-onboarding"><div class="onboarding-head"><div><p id="onboarding-step" class="small muted"></p><h2 id="onboarding-title"></h2></div><button id="onboarding-close" type="button" class="ghost" aria-label="Close setup">Close</button></div><div id="onboarding-body"></div><p id="onboarding-feedback" class="status" role="status" aria-live="polite"></p></dialog>
   <dialog id="dlg" data-testid="dialog"><form method="dialog" id="dlg-form"><div id="dlg-body"></div><div class="row"><button value="ok" class="primary" id="dlg-ok" data-testid="dlg-ok">Save</button><button value="cancel" class="ghost" data-testid="dlg-cancel">Cancel</button></div></form></dialog>
   <dialog id="supervision-import-dialog" aria-labelledby="supervision-import-title">
