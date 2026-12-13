@@ -195,6 +195,12 @@ export async function updateCenter(command, component, options = updatePaths(), 
         deployer.verifyRelease(installed.version);
         if (!state.current.extension) state.current.extension = { version: installed.version };
         deployer.deploy(release.version);
+      } else {
+        // Same version must be byte-identical. A local deploy of the same version leaves foreign
+        // files in installed/; recording the signed package over them would silently diverge.
+        const a = installed.files || {}, b = release.files || {};
+        const same = Object.keys(a).length === Object.keys(b).length && Object.keys(b).every((f) => a[f] === b[f]);
+        if (!same) throw new Error(`Installed v${release.version} content differs from the approved release package; use a newer approved version.`);
       }
     }
     if (updates.includes('vps-backend')) {
