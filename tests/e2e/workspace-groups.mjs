@@ -40,6 +40,7 @@ try {
   assert.equal(stored.settings.liveEnabled,false);
   assert.equal(stored.autoContinue['fixture-one'].maxCycles,7);
   await page.reload();
+  await page.locator('#workspace-advanced').click();
   await card.waitFor();
   await page.locator('#agent-list > .group-h').waitFor();
   assert.equal(await page.locator('#agent-list > .group-h').count(),1);
@@ -78,6 +79,7 @@ try {
   let snapshot = (await request('orchStatus')).data;
   assert.equal(snapshot.tasks[task.data.id].supervisorId, 'fixture-two');
   await page.reload();
+  await page.locator('#workspace-advanced').click();
   await page.waitForFunction(() => document.querySelector('[data-agent-id="fixture-one"] [data-testid=supervisor-summary]')?.textContent.includes('Fixture Two'));
   snapshot = (await request('orchStatus')).data;
   assert.equal(snapshot.agents['fixture-one'].defaultSupervisorId, 'fixture-two');
@@ -91,6 +93,7 @@ try {
   await page.click('[data-testid=dlg-ok]');
   await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-two"] [data-testid=supervisor-mission-defaults]')?.textContent.includes('v1'));
   await page.reload();
+  await page.locator('#workspace-advanced').click();
   await supervisorCard.locator('[data-testid=supervisor-mission-defaults]').waitFor();
   // Primary Agents mission control, synthetic profile, no live sends.
   await card.locator('[data-testid=new-mission]').click();
@@ -173,11 +176,13 @@ try {
   }
 
   await page.reload();
+  await page.locator('#workspace-advanced').click();
   await mission.waitFor();
   await mission.locator('[data-testid=mission-pause-toggle]').click();
   await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-one"] [data-testid=mission-progress]')?.textContent.includes('paused'));
   await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-two"] [data-testid=mission-pause-toggle]')?.textContent==='Resume mission');
   await page.reload();
+  await page.locator('#workspace-advanced').click();
   await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-one"] [data-testid=mission-pause-toggle]')?.textContent==='Resume mission');
   await supervisorCard.locator('[data-testid=mission-pause-toggle]').click();
   await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-one"] [data-testid=mission-pause-toggle]')?.textContent==='Pause mission');

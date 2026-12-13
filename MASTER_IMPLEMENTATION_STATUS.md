@@ -1,5 +1,8 @@
 # DRVO implementation status
 
+## v0.6.0 P0 — supervisor-first workflow
+PR #36 remains draft. Reuse the existing plan/work/review engine and schema. Add whole-plan validation and a simulated supervisor-first lifecycle regression; repair focused workspace reload regression. Supported live transport is unresolved: custom MCP tools do not by themselves trigger turns in existing chats, and API conversations are separate and require explicit paid-execution approval. Do not enable automatic reply extraction, unattended supervised sends or change Auto Continue. No SQL migration, production deployment or live communication proof in this step.
+
 ## v0.5.9 project cockpit candidate
 
 v0.5.8 published and local backend activation verified on the operator node. Project-first dashboard, exact-path team discovery, explicit setup, board and inbox shortcuts added to extension Workspace. Existing task model, safety controls, Auto Continue, SQL schema and backend runtime unchanged. Candidate CI and installed verification pending.

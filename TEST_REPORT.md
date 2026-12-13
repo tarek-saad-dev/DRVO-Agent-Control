@@ -593,3 +593,6 @@ Exact fe7975b4 operator Windows QA passed 205 units, build, 7 layout widths and 
 
 ## v0.6.0 candidate — onboarding
 Five unit scenarios cover empty project, supervisor-first binding, isolation and manual startup text. Packaged workspace regression adds scratch project creation, real-shaped mock URL binding, worker linking, stale-tab refusal, focused navigation and zero sends. Advanced regression selects the Advanced view explicitly. CI and live operator verification pending.
+
+## Workflow P0 and onboarding regression repair
+Clean build 49029718070: Windows, unit, central/update, packaged build and layout passed; workspace-groups failed at line 43 after reload because the new default Projects page hides agent cards. All five existing advanced regression reloads now explicitly reopen Advanced. Added three targeted workflow-plan tests for validation, supervisor-first mock lifecycle with persisted no-replay checkpoint, and malformed-plan refusal. Latest candidate test results pending; no production change or live sends.

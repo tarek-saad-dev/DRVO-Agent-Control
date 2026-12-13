@@ -23,7 +23,7 @@
 
 import { parseSupervisionPacket, supervisionPacketUnitId, validateSupervisorAction, HOLD_ACTIONS, assessWorkerEvidence } from './supervision-packet.js';
 import { ADAPTERS, supports } from '../adapters/capabilities.js';
-import { parseMockResponse, buildInstruction, buildHandover, emptyRefs, textHash, normalizeMission } from './work-model.js';
+import { parseMockResponse, buildInstruction, buildHandover, emptyRefs, textHash, normalizeMission, validateMissionPlan } from './work-model.js';
 
 export const LIVE_ORCHESTRATION_ENABLED = false;
 export const SCHEMA = 2;
@@ -271,7 +271,7 @@ export class Orchestrator {
         if (new Set(values).size !== values.length) throw new Error('mission-duplicate-criteria');
       };
       ensureDistinct(criteria);
-      for (const sub of subtasks) ensureDistinct(sub.criteria || []);
+      if(subtasks.length)subtasks=validateMissionPlan(subtasks);
     }
     for (const d of dependsOn) if (!this.state.tasks[d]) throw new Error(`unknown dependency ${d}`);
     for (const d of dependsOn) if (this.state.tasks[d].projectId !== p.id) throw new Error('cross-project-dependency');
@@ -870,6 +870,10 @@ export class Orchestrator {
         if (result.action === 'CONTINUE' && allCovered) throw new Error('mission-use-complete');
         if (result.action === 'COMPLETE' && (root.blockers.some(b=>!b.resolvedAt) || root.cancelled)) throw new Error('mission-completion-blocked');
       }
+    }
+    if(u.kind==='plan'&&root?.mission){
+      if(root.cancelled)throw Error('mission-plan-cancelled');
+      result={...result,subtasks:validateMissionPlan(result.subtasks)};
     }
     const toText = (x) => root?.criteria?.find((c) => c.id === x)?.text || x;
     const parsed = {
@@ -1552,6 +1556,12 @@ export class Orchestrator {
   #applyResult(agent, task, r, source) {
     const root = this.state.tasks[task.rootId];
     const p = task.projectId ? this.state.projects[task.projectId] : null;
+    // A malformed structured plan must never create partial children or mutate project knowledge.
+    if(task.kind==='plan'&&root?.mission){
+      if(root.cancelled){this.#set(task,'completed',{discarded:'cancelled-plan'});return;}
+      try{r={...r,subtasks:validateMissionPlan(r.subtasks)};}
+      catch(e){this.#set(task,'failed',{code:e.message});this.#emit('mission.plan-rejected',{taskId:task.id,rootId:root.id,reason:e.message,audit:true});return;}
+    }
     // shared project knowledge
     for (const d of r.decisions || []) this.post({ projectId: task.projectId, kind: 'decision', from: agent.id, body: d, taskId: task.rootId });
     for (const c of r.contracts || []) this.post({ projectId: task.projectId, kind: 'contract', from: agent.id, subject: `${c.name} v${c.version}`, body: c.body, contract: c, taskId: task.rootId });
