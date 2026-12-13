@@ -63,21 +63,26 @@ test('static scan: engine.submit has exactly four call sites, all guarded', () =
   const sw = readFileSync(path.join(root, 'src/background/service-worker.js'), 'utf8');
   // 1) operator 'send' from the extension's own pages (live gates in policy.checkSubmissionPolicy);
   //    a prepared task instruction cannot be sent untracked
-  assert.match(sw, /async send\(\{ agentId, command, liveConfirmed, unitId = null, executionRequestId = null, preparedText = null \}\) \{\s*await storageGuard\(\);/);
+  assert.match(sw, /async send\(\{ agentId, command, liveConfirmed, relaySupervisorId, relayToken, unitId = null, executionRequestId = null, preparedText = null \}\) \{\s*await storageGuard\(\);/);
   assert.match(sw, /if \(prepared\) throw new Error\('task-step-not-associated'\);\s*const r = await engine\.submit\(agentId, command, \{ liveConfirmed \}, chromeAdapter\);/);
   assert.match(sw, /sender\.id !== chrome\.runtime\.id \|\| !sender\.url\?\.startsWith\(`chrome-extension:\/\/\$\{chrome\.runtime\.id\}\/`\)/);
-  // 2) task-associated operator send: association + single-send claim BEFORE the engine, same per-send confirmation,
+  // 2) task-associated operator send: association + single-send claim BEFORE the engine, manual confirmation or single-use inbox grant,
   //    and the outcome is always recorded
   const taskStart = sw.indexOf('// Task-associated send');
-  const taskSubmit = sw.indexOf('await engine.submit(agentId, command, { liveConfirmed }, chromeAdapter);', taskStart);
+  const taskSubmit = sw.indexOf('await engine.submit(agentId, command, { liveConfirmed: relayAuthorized || liveConfirmed }, chromeAdapter);', taskStart);
   assert.ok(taskStart >= 0 && taskSubmit > taskStart, 'task send call site exists');
   const block = sw.slice(taskStart, taskSubmit);
   assert.ok(block.length > 100);
+  assert.ok(block.includes("grant.token !== relayToken"));
+  assert.ok(block.includes("grant.expires <= Date.now()"));
+  assert.ok(block.includes("grant.unitId !== unitId"));
+  assert.ok(block.includes("step.agentId !== agentId || step.prepared !== command"));
+  assert.ok(block.includes("relayGrants.delete(relaySupervisorId)"));
   assert.match(block, /if \(u\.agentId !== agentId\)[^\n]*throw new Error\('wrong-task-association'\)/);
   assert.match(block, /if \(u\.status !== 'awaiting-operator'\) throw new Error\('not-awaiting-send'\)/);
   assert.match(block, /if \(u\.evidenceRefreshRequired && preparedText!==u\.prepared\) throw new Error\('mission-reload-updated-instruction'\);/);
   assert.match(block, /const missionRoot=o\.state\.tasks\[u\.rootId\];\s*const structuredMission = missionRoot\?\.mission && \['work','review','plan'\]\.includes\(u\.kind\);\s*if \(structuredMission\) await assertRegisteredChatPair\(missionRoot\.agentId,missionRoot\.supervisorId\);/);
-  assert.match(block, /if \(structuredMission && \(!u\.prepared \|\| preparedText !== u\.prepared \|\| command !== u\.prepared\)\) throw new Error\('mission-instruction-modified'\);\s*if \(o\.state\.tasks\[unitId\]!==u \|\| u\.agentId!==agentId \|\| u\.status!=='awaiting-operator'\) throw Error\('not-awaiting-send'\);\s*if \(structuredMission && \(u\.prepared!==command \|\| u\.prepared!==preparedText\)\)throw Error\('mission-instruction-modified'\);\s*await o\.beginOperatorSend\(unitId, agentId\);/);
+  assert.match(block, /if \(structuredMission && \(!u\.prepared \|\| preparedText !== u\.prepared \|\| command !== u\.prepared\)\) throw new Error\('mission-instruction-modified'\);\s*if \(o\.state\.tasks\[unitId\]!==u \|\| u\.agentId!==agentId \|\| u\.status!=='awaiting-operator'\) throw Error\('not-awaiting-send'\);\s*if \(structuredMission && \(u\.prepared!==command \|\| u\.prepared!==preparedText\)\)throw Error\('mission-instruction-modified'\);\s*let relayAuthorized = false;/);
   assert.match(block, /await o\.beginOperatorSend\(unitId, agentId\);/);
   assert.match(sw, /\} catch \(e\) \{\s*r = \{ status: 'unknown'[^\n]*\n\s*\}\s*o\.operatorSent\(unitId,/);
   // 3) mock-page transport: liveConfirmed is never passed, so a live target would also fail policy (live-not-confirmed)
@@ -85,7 +90,7 @@ test('static scan: engine.submit has exactly four call sites, all guarded', () =
   // the orchestrator has no route to the ChatGPT adapter
   assert.match(sw, /const routes = \{ 'mock-virtual': sim \};/);
   assert.doesNotMatch(sw, /'chrome-chatgpt':/);
-  // Only the isolated Auto Continue policy can supply live authorization.
+  // Auto Continue retains its isolated authorization path.
   assert.match(sw, /engine\.submit\(agentId, prompt, authorization, chromeAdapter\)/);
   assert.match(sw, /modeFor: \(agent\) => \(supports\(adapterForTarget\(agent\.targetId\)\?\.id, 'unattendedSubmission'\) \? 'continue' : 'prepare'\)/);
 });

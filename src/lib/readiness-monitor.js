@@ -36,7 +36,7 @@ export function createReadinessMonitor({
   async function write(agentId, entry) {
     const current = {};
     for (const [id, s] of sessions) {
-      if (s.status) current[id] = { status: s.status, at: s.at, tabId: s.tabId, conversationId: s.conversationId, generation: s.generation };
+      if (s.status) current[id] = { status: s.status, generating: s.generating, at: s.at, tabId: s.tabId, conversationId: s.conversationId, generation: s.generation };
     }
     if (entry) current[agentId] = entry;
     else delete current[agentId];
@@ -46,11 +46,13 @@ export function createReadinessMonitor({
   async function setStatus(agentId, status, extra = {}) {
     const s = sessions.get(agentId);
     if (!s) return;
-    if (s.status === status && extra.generation === undefined) return;
+    const generating = status === 'NOT_READY' && s.reason === 'response-in-progress';
+    if (s.status === status && s.generating === generating && extra.generation === undefined) return;
+    s.generating = generating;
     s.status = status;
     s.at = extra.at || Date.now();
     await write(agentId, {
-      status, at: s.at, tabId: s.tabId, conversationId: s.conversationId, generation: s.generation,
+      status, generating, at: s.at, tabId: s.tabId, conversationId: s.conversationId, generation: s.generation,
     });
   }
 

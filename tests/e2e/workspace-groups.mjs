@@ -374,15 +374,26 @@ try {
   assert.equal(await page.locator('[data-testid=supervision-open-source]').isDisabled(),true);
   assert.equal(await page.locator('[data-testid=cmd]').inputValue(),'Preserve unrelated draft');
   const inboxWrong=await raw(u,workerResult('PASS'),{projectId:'foreign-project'});
-  await paste(inboxWrong);await expectError('packet-identity-mismatch');
+  const pasteInInbox = async raw => {
+    const field = page.locator('[data-testid=supervision-packet]');
+    assert.equal(await field.evaluate(el => el === document.activeElement), true);
+    await field.evaluate((el, value) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', value);
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    }, raw);
+  };
+  await pasteInInbox(inboxWrong);
+  await expectError('packet-identity-mismatch');
   assert.equal(await page.locator('[data-testid=supervision-packet]').inputValue(),inboxWrong);
-  await paste(await raw(u,workerResult('PASS')),true);await doneImport();
+  await page.locator('[data-testid=supervision-packet]').fill('');
+  await pasteInInbox(await raw(u,workerResult('PASS')));await doneImport();
   await page.waitForFunction(()=>document.querySelector('[data-testid=status]').textContent.includes('draft was preserved'));
   assert.equal(await page.locator('[data-testid=cmd]').inputValue(),'Preserve unrelated draft');
   await page.locator('[data-testid=cmd]').fill('');
   u=await step('review');await acknowledge(u);
   await supCard.locator('[data-testid=supervisor-inbox]').click();
-  await paste(await raw(u,approve));await doneImport();
+  await pasteInInbox(await raw(u,approve));await doneImport();
   const final=await snap();
   assert.equal(final.rootStatus[rootId],'accepted');
   assert.equal(final.progress.tasks[rootId].verified,1);

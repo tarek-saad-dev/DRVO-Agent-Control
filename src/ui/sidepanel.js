@@ -5,7 +5,7 @@ import { chatProjectRelation, chatProjectLabel } from '../lib/chat-project.js';
 import { AC_DEFAULTS, AC_LIMITS, STOP_TEXT } from '../lib/auto-continue.js';
 import { supports, adapterForTarget } from '../adapters/capabilities.js';
 
-import { assessWorkerEvidence } from '../orchestrator/supervision-packet.js';
+import { supervisionPacketUnitId, completedInboxTurn, nextRelayStep, assessWorkerEvidence } from '../orchestrator/supervision-packet.js';
 import { initWorkspaceUI } from './workspace-ui.js';
 import { getUpdateNotice, updateNoticeLabel } from '../lib/update-notice.js';
 import { workspaceAgentGroups, workspaceGroupOptions, workspaceGroupLabel } from '../lib/workspace-groups.js';
@@ -702,17 +702,45 @@ const packetSubmit=$('supervision-import-submit');
 const packetCancel=$('supervision-import-cancel');
 const packetNext=$('supervision-import-next');
 const packetSource=$('supervision-open-source');
+let expectedInboxUnit = null;
 let packetUnitId=null, packetSupervisorId=null, packetBusy=false;
 
-function openSupervisorInbox(supervisorId) {
+const relaySupervisors = new Set();
+const relayToggle = $('inbox-relay');
+relayToggle.addEventListener('change', () => {
+  if (!packetSupervisorId) return;
+  if (relayToggle.checked) relaySupervisors.add(packetSupervisorId);
+  else relaySupervisors.delete(packetSupervisorId);
+  packetField.focus();
+});
+
+function openCompletedInbox(change) {
+  if (!relaySupervisors.size || packetBusy || document.querySelector('dialog[open]')) return;
+  if ($('cmd').value.trim() || document.activeElement?.matches('input, textarea, [contenteditable]')) return;
+  for (const [id, current] of Object.entries(change.newValue || {})) {
+    const turn = completedInboxTurn(change.oldValue?.[id], current, registryPeer(id), state.orch);
+    if (!turn || !relaySupervisors.has(turn.supervisorId)) continue;
+    openSupervisorInbox(turn.supervisorId, turn.unitId);
+    if (packetDialog.open) {
+      $('supervision-import-note').textContent = registryPeer(id).name + ' finished responding. Paste the response JSON to record it and advance.';
+    }
+    return;
+  }
+}
+
+function openSupervisorInbox(supervisorId, expectedUnit = null) {
   const sv=state.orch?.agents?.[supervisorId];
   if(!sv||sv.role!=='supervisor'||sv.session==='retired'||packetDialog.open||packetBusy)return;
+  expectedInboxUnit = expectedUnit;
   packetSupervisorId=supervisorId;packetUnitId=null;
+  $('inbox-relay-row').hidden = false;
+  relayToggle.checked = relaySupervisors.has(supervisorId);
   packetField.value='';packetError.textContent='';
   $('supervision-import-title').textContent='Supervisor Inbox';
-  $('supervision-import-note').textContent='Paste one copied supervisor plan, worker report or supervisor decision for '+sv.name+'. DRVO identifies the exact assigned mission and round. Import only accepts a pending response; no automatic reading or sending.';
+  $('supervision-import-note').textContent='Paste one copied supervisor plan, worker report or supervisor decision for '+sv.name+'. DRVO identifies the exact assigned mission and round. Paste into the empty box to import and advance. Automatic sending requires Live sends ON.';
   packetSource.disabled=true;
   packetDialog.showModal();
+  packetField.focus();
 }
 
 function importSupervisionPacket(unitId) {
@@ -721,12 +749,32 @@ function importSupervisionPacket(unitId) {
   if(!u||u.status!=='awaiting-response'||!root?.mission||!(['work','review'].includes(u.kind)||usesPlanPacket(u,root)))return setStatus('No supervision response is awaiting import.','warn');
   if(packetDialog.open||packetBusy)return;
   packetSupervisorId=null;packetUnitId=unitId;
+  $('inbox-relay-row').hidden = true;
+  relayToggle.checked = false;
   packetField.value='';packetError.textContent='';
   $('supervision-import-title').textContent=u.kind==='plan'?'Import supervisor plan':u.kind==='review'?'Import supervisor decision':'Import worker result';
   $('supervision-import-note').textContent='Paste the response JSON (a single code fence is also accepted) from '+(state.orch.agents[u.agentId]?.name||u.agentId)+' for '+root.title+'. No automatic send.';
   packetSource.disabled=!registryPeer(u.agentId);
   packetDialog.showModal();
 }
+// Only a deliberate paste into the empty supervisor inbox advances the workflow.
+packetField.addEventListener('paste', event => {
+  if (!packetDialog.open || !packetSupervisorId) return;
+  if (packetBusy) {
+    event.preventDefault();
+    return;
+  }
+  if (packetField.value) return;
+  const raw = event.clipboardData?.getData('text/plain');
+  if (!raw) return;
+  event.preventDefault();
+  if (raw.length > packetField.maxLength) {
+    packetError.textContent = 'Response exceeds ' + packetField.maxLength + ' characters. Nothing imported.';
+    return;
+  }
+  packetField.value = raw;
+  packetField.form.requestSubmit(packetNext);
+});
 packetSource.addEventListener('click',()=>{
   const u=state.orch?.tasks?.[packetUnitId];
   if(!u||u.status!=='awaiting-response'||!registryPeer(u.agentId))return setStatus('Source conversation is no longer available.','warn');
@@ -786,11 +834,18 @@ $('supervision-import-form').addEventListener('submit',async e=>{
   e.preventDefault();
   if(packetBusy||(!packetUnitId&&!packetSupervisorId)||!packetDialog.open)return;
   const loadNext=e.submitter===packetNext;
+  const relay = loadNext && packetSupervisorId && relaySupervisors.has(packetSupervisorId);
+  relayToggle.disabled = true;
+  let relayToken;
   let rootId=state.orch?.tasks?.[packetUnitId]?.rootId;
   packetBusy=true;packetSubmit.disabled=true;packetCancel.disabled=true;packetNext.disabled=true;packetSource.disabled=true;packetError.textContent='';
   try{
     if(packetSupervisorId){
-      const result=await call('supervisorInboxPacket',{supervisorId:packetSupervisorId,raw:packetField.value});
+      if (expectedInboxUnit && supervisionPacketUnitId(packetField.value) !== expectedInboxUnit) {
+        throw new Error('This response belongs to a different task. Open its inbox separately.');
+      }
+      const result=await call('supervisorInboxPacket',{supervisorId:packetSupervisorId,raw:packetField.value,relay:!!relay});
+      relayToken=result.relayToken;
       rootId=result.rootId;
       setStatus('Response routed to '+(state.orch?.tasks?.[rootId]?.title||rootId)+'. No message sent.','ok');
     }else{
@@ -798,7 +853,27 @@ $('supervision-import-form').addEventListener('submit',async e=>{
       setStatus('Response packet recorded.','ok');
     }
     let nextAgentId=null;
-    if(loadNext&&rootId){
+    if (relay && rootId) {
+      try {
+        const snapshot = await call('orchStatus');
+        const step = nextRelayStep(snapshot, rootId, packetSupervisorId);
+        if (!step) {
+          setStatus('Response recorded. No eligible next instruction.', 'ok');
+        } else if ($('cmd').value.trim() || !state.settings.liveEnabled) {
+          setStatus('Response recorded. Check Live sends and the controller draft before continuing.', 'warn');
+        } else {
+          const result = await call('send', {
+            unitId: step.id, agentId: step.agentId, command: step.prepared,
+            preparedText: step.prepared, relaySupervisorId: packetSupervisorId, relayToken,
+          });
+          if (result.status !== 'verified') throw new Error(result.message || result.code || result.status);
+          setStatus('Response recorded. Next instruction sent once and verified.', 'ok');
+        }
+      } catch (error) {
+        relaySupervisors.delete(packetSupervisorId);
+        setStatus('Response recorded. Automatic sending stopped. Check the task before continuing. ' + error.message, 'warn');
+      }
+    } else if(loadNext&&rootId){
       try{nextAgentId=await loadNextAfterImport(rootId);}catch(err){setStatus('Response recorded. Next instruction could not be loaded: '+(err?.message||err),'warn');}
     }
     if(nextAgentId && state.taskRef?.agentId===nextAgentId && state.settings.selectedAgentId===nextAgentId){
@@ -809,7 +884,7 @@ $('supervision-import-form').addEventListener('submit',async e=>{
   }catch(err){
     packetError.textContent=String(err?.message||err);
     showErr(err);
-  }finally{packetBusy=false;packetSubmit.disabled=false;packetCancel.disabled=false;packetNext.disabled=false;packetSource.disabled=!registryPeer(state.orch?.tasks?.[packetUnitId]?.agentId);}
+  }finally{relayToggle.disabled=false;packetBusy=false;packetSubmit.disabled=false;packetCancel.disabled=false;packetNext.disabled=false;packetSource.disabled=!registryPeer(state.orch?.tasks?.[packetUnitId]?.agentId);}
 });
 packetCancel.addEventListener('click',()=>{if(!packetBusy)packetDialog.close();});
 packetDialog.addEventListener('cancel',e=>{if(packetBusy)e.preventDefault();});
@@ -1169,7 +1244,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'session' && changes.autoContinueRuns) state.ac.runs = changes.autoContinueRuns.newValue || {};
   if (area === 'session' && changes.runtime) state.runtime = changes.runtime.newValue || {};
   if (area === 'session' && changes.orchestrator) state.orch = changes.orchestrator.newValue || null;
-  if (area === 'session' && changes.promptReadiness) applyReadinessMap(changes.promptReadiness.newValue);
+  if (area === 'session' && changes.promptReadiness) {
+    applyReadinessMap(changes.promptReadiness.newValue);
+    openCompletedInbox(changes.promptReadiness);
+  }
   if ((area === 'session' && (changes.updateState || changes.deployInfo)) || (area === 'local' && changes.deployHealth)) renderDeploy();
   renderAll();
 });

@@ -3,6 +3,20 @@
 // the database and holds no SQL credentials. Events wait in a local outbox and are sent in order;
 // the backend ignores anything it already stored (idempotent keys). If the backend is down, nothing
 // breaks: the outbox keeps the events and they are sent later. Never reads ChatGPT page content.
+import { classifyUrl } from './policy.js';
+
+export async function archiveImportedReply(agentId, conversationUrl, raw) {
+  const target = classifyUrl(conversationUrl);
+  if (!target.ok || target.targetId !== 'chatgpt') return false;
+  const agent = (await chrome.storage.local.get('agents')).agents?.find(a => a.id === agentId);
+  if (agent?.targetId !== target.targetId || agent.conversationId !== target.conversationId) return false;
+  const clientKey = 'reply:' + await sha(raw);
+  return enqueue('message.append', {
+    agentId, conversationId: target.conversationId, conversationUrl,
+    clientKey, role: 'assistant', content: raw, source: 'operator-import', at: Date.now(),
+  }, 'msg:' + clientKey + ':' + target.conversationId);
+}
+
 export const BACKEND_URL = 'http://127.0.0.1:47321';
 const OUTBOX_KEY = 'syncOutbox';
 const SNAPSHOT_KEYS = 'syncSnapshotKeys';

@@ -4,6 +4,7 @@
 // automatically (simulation); ChatGPT agents are operator-mediated — DRVO prepares and associates
 // each instruction with its task, the operator confirms every live send (Phase 01 engine), and
 // results / reviews are entered by the operator. ChatGPT output is never read.
+import { nextRelayStep } from '../orchestrator/supervision-packet.js';
 import { autoContinueSendPolicy } from '../lib/auto-continue-policy.js';
 import { classifyUrl, sameConversation, LIMITS } from '../lib/policy.js';
 import { assertChatProjectPair, visibleChatProject } from '../lib/chat-project.js';
@@ -23,7 +24,7 @@ import { resolveBinding, connectionFromCode } from '../lib/binding.js';
 import { createConversationRecovery } from '../lib/conversation-recovery.js';
 import { History, ChromeHistoryBackend, classifyRecord } from '../lib/history.js';
 import * as engine from '../lib/engine.js';
-import { startSync, recordEngineEvent, fetchContext, recordLog, fetchQueue, fetchHub, reportExecutionSent, bfetch } from '../lib/sync.js';
+import { archiveImportedReply, startSync, recordEngineEvent, fetchContext, recordLog, fetchQueue, fetchHub, reportExecutionSent, bfetch } from '../lib/sync.js';
 import { chromeAdapter } from '../adapters/browser-adapter.js';
 import { isReadyForNextPrompt } from '../lib/readiness.js';
 import { HINT_TYPE, createReadinessMonitor, publishReadiness } from '../lib/readiness-monitor.js';
@@ -467,6 +468,15 @@ async function storageGuard() {
   }
 }
 
+async function persistImportedReply(o, unitId, raw) {
+  const agentId = o.state.tasks[unitId].agentId;
+  const url = o.state.agents[agentId].conversation?.url;
+  await o.flush({ required: true });
+  if (!url || classifyUrl(url).targetId !== 'chatgpt') return;
+  const queued = await archiveImportedReply(agentId, url, raw).catch(() => false);
+  if (!queued) throw new Error('Result recorded, but reply archive was not queued. Check the conversation binding and local storage. Do not reimport.');
+}
+
 const newId = (prefix) => `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const audit = (event, msg, extra = {}) => log(event, msg, extra);
 
@@ -499,6 +509,7 @@ async function assertRegisteredChatPair(workerId, supervisorId) {
 }
 
 const commitChecks=new Map(); // coalesce explicit reads only; no polling or automatic network calls
+const relayGrants = new Map();
 const orchHandlers = {
   async orchStatus() { return workspaceStatus(await getOrch()); },
 
@@ -689,16 +700,24 @@ const orchHandlers = {
     commitChecks.set(key,check);
     try{return await check;}finally{commitChecks.delete(key);}
   },
-  async supervisorInboxPacket({ supervisorId, raw }) {
+  async supervisorInboxPacket({ supervisorId, raw, relay = false }) {
     const o = await getOrch();
     const result = o.supervisorInboxPacket(supervisorId, raw);
-    await o.flush({required:true});
+    await persistImportedReply(o, result.unitId, raw);
+    if (relay === true && (await getSettings()).liveEnabled) {
+      const step = nextRelayStep(o.status(), result.rootId, supervisorId);
+      if (step) {
+        const token = crypto.randomUUID();
+        relayGrants.set(supervisorId, { token, rootId: result.rootId, unitId: step.id, expires: Date.now() + 15000 });
+        result.relayToken = token;
+      }
+    }
     return result;
   },
   async operatorPacket({ unitId, raw }) {
     const o = await getOrch();
     const status = o.operatorPacket(unitId, raw);
-    await o.flush({required:true});
+    await persistImportedReply(o, unitId, raw);
     return status;
   },
   async operatorResult({ unitId, result }) {
@@ -905,7 +924,7 @@ const handlers = {
   },
   async executionQueue({ agentId }) { return (await fetchQueue(agentId)) || []; },
   async agentHub({ agentId }) { return await fetchHub(agentId); },
-  async send({ agentId, command, liveConfirmed, unitId = null, executionRequestId = null, preparedText = null }) {
+  async send({ agentId, command, liveConfirmed, relaySupervisorId, relayToken, unitId = null, executionRequestId = null, preparedText = null }) {
     await storageGuard();
     const o = await getOrch();
     if (!unitId) {
@@ -934,12 +953,22 @@ const handlers = {
     if (structuredMission && (!u.prepared || preparedText !== u.prepared || command !== u.prepared)) throw new Error('mission-instruction-modified');
     if (o.state.tasks[unitId]!==u || u.agentId!==agentId || u.status!=='awaiting-operator') throw Error('not-awaiting-send');
     if (structuredMission && (u.prepared!==command || u.prepared!==preparedText))throw Error('mission-instruction-modified');
+    let relayAuthorized = false;
+    if (relaySupervisorId) {
+      const grant = relayGrants.get(relaySupervisorId);
+      if (!grant || grant.token !== relayToken) throw Error('relay-authorization-missing');
+      relayGrants.delete(relaySupervisorId);
+      const step = nextRelayStep(o.status(), grant.rootId, relaySupervisorId);
+      if (!structuredMission || grant.expires <= Date.now() || grant.unitId !== unitId || step?.id !== unitId ||
+          step.agentId !== agentId || step.prepared !== command) throw Error('relay-step-changed');
+      relayAuthorized = true;
+    }
     await o.beginOperatorSend(unitId, agentId); // existing global/project/agent/mission gate
     let r;
     try {
       r = o.missionHold(unitId)
         ? {status:'stopped',code:'mission-paused-or-cancelled-before-submit'}
-        : await engine.submit(agentId, command, { liveConfirmed }, chromeAdapter);
+        : await engine.submit(agentId, command, { liveConfirmed: relayAuthorized || liveConfirmed }, chromeAdapter);
     } catch (e) {
       r = { status: 'unknown', code: 'script-error', message: String(e?.message || e) };
     }

@@ -112,3 +112,40 @@ export function packetPrompt(unit, root) {
     unit.kind === 'work' ? 'claimed contains only completed criterion IDs; tests contain {name,result: PASS or FAIL,note}. Report partial work honestly.' : 'Choose exactly one action. CONTINUE/COMPLETE use approved; all other actions use rework. COMPLETE requires all criteria verified. REDIRECT/REWORK/VERIFY/PRIORITIZE request targeted next work; STOP_LOOP/ESCALATE hold for the owner. Use independently accessible tools, when available, to check the exact commit, CI run, deployment or test result rather than repeating worker claims. State the actual source checked and what remains unverified. A reported failing test must be rerun with the same name and PASS before approval. Never claim evidence you did not check. reworkCriteria contains only affected IDs.'
   ].join('\n');
 }
+
+// Only the scheduler's next prepared step within the imported workflow is eligible.
+export function nextRelayStep(snapshot, rootId, supervisorId) {
+  const root = snapshot.tasks[rootId];
+  if (!root?.mission || root.supervisorId !== supervisorId || root.cancelled || root.missionPaused) return null;
+  const parent = snapshot.tasks[root.parentTaskId];
+  const scope = parent?.kind === 'group' ? parent : root;
+  if (scope.cancelled || scope.missionPaused || scope.supervisorId !== supervisorId) return null;
+  const action = snapshot.nextActions[scope.id];
+  const step = snapshot.tasks[action?.unitId];
+  if (action?.resumeMission || step?.status !== 'awaiting-operator' || !step.prepared) return null;
+  const mission = snapshot.tasks[step.rootId];
+  if (!mission?.mission || mission.supervisorId !== supervisorId || mission.projectId !== root.projectId) return null;
+  if (mission.id !== scope.id && !scope.children?.includes(mission.id)) return null;
+  if (mission.cancelled || mission.missionPaused || step.projectId !== root.projectId) return null;
+  if (!['work', 'review'].includes(step.kind) || (step.requiresApproval && !step.approvedToRun)) return null;
+  return step.agentId === (step.kind === 'work' ? mission.agentId : supervisorId) ? step : null;
+}
+
+export function completedInboxTurn(previous, current, agent, snapshot) {
+  if (!previous?.generating || previous.status !== 'NOT_READY' || current?.status !== 'READY') return null;
+  if (!agent || agent.review || agent.connection !== 'connected' || agent.targetId !== 'chatgpt') return null;
+  if (current.tabId !== agent.tabId || current.conversationId !== agent.conversationId ||
+      previous.tabId !== current.tabId || previous.conversationId !== current.conversationId ||
+      previous.generation !== current.generation) return null;
+  if (!snapshot || ['paused', 'stopped'].includes(snapshot.run)) return null;
+  const pending = Object.values(snapshot.tasks).filter(unit =>
+    unit.agentId === agent.id && unit.status === 'awaiting-response');
+  if (pending.length !== 1) return null;
+  const unit = pending[0];
+  const root = snapshot.tasks[unit.rootId];
+  if (!root?.mission || root.cancelled || root.missionPaused || root.projectId !== unit.projectId ||
+      snapshot.projects?.[root.projectId]?.paused) return null;
+  if (!['work', 'review'].includes(unit.kind) && !usesPlanPacket(unit, root)) return null;
+  if (unit.agentId !== (unit.kind === 'work' ? root.agentId : root.supervisorId)) return null;
+  return { supervisorId: root.supervisorId, unitId: unit.id };
+}

@@ -9,7 +9,7 @@
 <body>
   <header class="top">
     <div class="brand"><span class="dot"></span><strong>DRVO Agent Control</strong></div>
-    <div class="row" style="margin:0"><span id="live-badge" class="pill" data-testid="live-badge" title="Global live-send switch. When ON, every ChatGPT send still needs your per-send confirmation."></span><button class="ghost" id="btn-workspace" data-testid="open-workspace" title="Open the workspace in its own window">Workspace window</button><button class="ghost" id="approved-update-button" data-testid="approved-update-button" title="Open the local signed Update Center">Updates</button><span class="ver" id="version" data-testid="version"></span></div>
+    <div class="row" style="margin:0"><span id="live-badge" class="pill" data-testid="live-badge" title="Enables live sends, including authorized Auto Continue runs and Supervisor Inbox routing."></span><button class="ghost" id="btn-workspace" data-testid="open-workspace" title="Open the workspace in its own window">Workspace window</button><button class="ghost" id="approved-update-button" data-testid="approved-update-button" title="Open the local signed Update Center">Updates</button><span class="ver" id="version" data-testid="version"></span></div>
   </header>
 
   <div id="update-banner" class="update-banner" data-testid="update-banner" hidden></div>
@@ -78,7 +78,7 @@
         <div class="global" data-testid="global-controls">
           <span class="muted small">Task work</span>
           <span id="orch-run" class="pill" data-testid="orch-run">idle</span>
-          <button id="orch-start" class="primary" data-testid="orch-start" title="Start automatic execution for local MOCK agents. ChatGPT agents always wait for your confirmed sends.">Start</button>
+          <button id="orch-start" class="primary" data-testid="orch-start" title="Start automatic execution for local MOCK agents. Configure live routing in Supervisor Inbox.">Start</button>
           <button id="orch-pause" data-testid="orch-pause" title="Pause all task work (no dispatch, no new prepared instructions, task sends refused)">Pause all</button>
           <button id="orch-resume" data-testid="orch-resume">Resume all</button>
           <button id="orch-stop" class="danger" data-testid="orch-stop" title="Safe stop: nothing new starts; work already sent finishes and is recorded">Stop all</button>
@@ -271,11 +271,12 @@
     <form id="supervision-import-form">
       <h3 id="supervision-import-title"></h3>
       <p id="supervision-import-note" class="small muted"></p>
+      <label id="inbox-relay-row" hidden><input type="checkbox" id="inbox-relay"> Send the next ready instruction automatically after importing a reply for this supervisor in this window</label>
       <label>Response JSON <textarea rows="12" maxlength="12000" id="supervision-import-text" data-testid="supervision-packet"></textarea></label>
       <div id="supervision-import-error" role="alert" class="small" data-testid="supervision-packet-error"></div>
       <div class="row"><button type="button" class="ghost" id="supervision-open-source" data-testid="supervision-open-source">Open source chat</button></div>
       <div class="row"><button type="submit" class="primary" id="supervision-import-submit" data-testid="supervision-import-submit">Import</button><button type="submit" id="supervision-import-next" data-testid="supervision-import-next">Import &amp; open next</button><button type="button" class="ghost" id="supervision-import-cancel" data-testid="supervision-import-cancel">Cancel</button></div>
-      <p class="small muted">Copy the response yourself from the source chat. Loading the next instruction never sends it.</p>
+      <p class="small muted">Copy the response from the source chat. Import alone records it without sending.</p>
     </form>
   </dialog>
   <dialog id="inline-update-dialog" aria-labelledby="inline-update-title">
