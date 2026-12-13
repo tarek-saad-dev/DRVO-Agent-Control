@@ -161,3 +161,62 @@ test('malformed receipts cannot remove records or spin the flush loop',async()=>
   assert.equal(chrome._local.syncOutbox[0].key,'expected');
   assert.equal(chrome._session.syncStatus.error,'invalid-sync-receipts');
 });
+
+test('local acknowledgement write failure retains receipt keys; next flush deduplicates committed batch',async()=>{
+  const c=mkChrome();globalThis.chrome=c;
+  c._local.backendToken='fixture-token'.repeat(4);
+  let failWrite=false;
+  const set=c.storage.local.set.bind(c.storage.local);
+  c.storage.local.set=async v=>{
+    if(failWrite&&Object.hasOwn(v,'syncOutbox'))throw Error('fixture quota/write failure');
+    await set(v);
+  };
+  const committed=new Set(),attempts=[];
+  globalThis.fetch=async(url,init)=>{
+    const batch=JSON.parse(init.body).events;
+    attempts.push(batch.map(x=>x.key));
+    return {ok:true,json:async()=>({results:batch.map(e=>{
+      const status=committed.has(e.key)?'duplicate':'applied';
+      committed.add(e.key);
+      return {key:e.key,status};
+    })})};
+  };
+  const sync=await import('../../src/lib/sync.js?ack-write');
+  await sync.enqueue('message.append',{content:'fixture'},'message');
+  await sync.enqueue('orchestrator.snapshot',{state:{run:'paused'}},'snapshot');
+  failWrite=true;
+  await sync.flush();
+  assert.equal(c._session.syncStatus.state,'error');
+  assert.equal(c._session.syncStatus.error,'outbox-storage-unavailable');
+  assert.deepEqual(c._local.syncOutbox.map(e=>e.key),['message','snapshot']);
+  assert.equal(committed.size,2);
+  failWrite=false;
+  await sync.flush();
+  assert.deepEqual(attempts,[['message','snapshot'],['message','snapshot']]);
+  assert.equal(committed.size,2);
+  assert.equal(c._local.syncOutbox.length,0);
+  assert.equal(c._session.syncStatus.state,'synced');
+  assert.equal(c._session.syncStatus.error,null);
+  assert.equal(c._local.syncQueueFault,undefined);
+});
+
+test('temporary outbox read failure is surfaced and recoverable',async()=>{
+  const c=mkChrome();globalThis.chrome=c;
+  c._local.backendToken='fixture-token'.repeat(4);
+  const sync=await import('../../src/lib/sync.js?ack-read');
+  await sync.enqueue('message.append',{},'retained');
+  const get=c.storage.local.get.bind(c.storage.local);
+  let fail=true;
+  c.storage.local.get=async k=>{
+    if(fail&&k==='syncOutbox')throw Error('fixture read failure');
+    return get(k);
+  };
+  globalThis.fetch=async(url,init)=>({ok:true,json:async()=>({results:JSON.parse(init.body).events.map(e=>({key:e.key,status:'applied'}))})});
+  await sync.flush();
+  assert.equal(c._session.syncStatus.error,'outbox-storage-unavailable');
+  assert.equal(c._local.syncOutbox[0].key,'retained');
+  fail=false;
+  await sync.flush();
+  assert.equal(c._local.syncOutbox.length,0);
+  assert.equal(c._session.syncStatus.error,null);
+});

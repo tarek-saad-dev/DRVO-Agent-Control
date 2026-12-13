@@ -1,5 +1,9 @@
 # Architecture — DRVO Agent Control 0.2.5 (Phase 02 + readiness and Auto Continue)
 
+## Outbox receipt recovery (v0.6.0 candidate)
+
+A temporary local outbox read/write failure, including after a backend receipt, surfaces a sync error and schedules a retry using the existing backoff mechanism. Records retain their original idempotency keys; duplicate receipts may safely acknowledge a previously committed batch. A rejected durable enqueue also requests a flush, but its persistent loss warning is not silently cleared. No command replay, new queue, service, schema or runtime dependency.
+
 ## Late supervisor decision audit (v0.6.0 candidate)
 
 A stopped structured mission may record a valid identity-bound late supervisor packet for audit only. The review unit preserves the reported decision and evidence assessment, with auditOnly=true; it does not change the root's last applied decision, verified criteria, progress or scheduling. Active missions retain completion and failed-test gates. No response retrieval or autonomous live transport is added.

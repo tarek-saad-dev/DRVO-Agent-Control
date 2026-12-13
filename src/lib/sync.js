@@ -83,7 +83,7 @@ export function enqueue(type, payload, key) {
     }
     await writeBox([...box,event]);
     return true;
-  }).then(ok => { if(ok) scheduleFlush(); return ok; })
+  }).then(ok => { if(ok || !disposable({type,payload})) scheduleFlush(); return ok; })
     .catch(async () => { if(!disposable({type,payload})) await recordQueueFault(type,key,'outbox-write-failed'); return false; });
 }
 
@@ -95,14 +95,22 @@ function scheduleFlush(delay = 300) {
 }
 
 let flushing = null;
-export function flush() { return (flushing ||= doFlush().finally(() => { flushing = null; })); }
+export function flush() {
+  return (flushing ||= doFlush().catch(async () => {
+    // Local storage can fail after the backend committed a batch. Keep its
+    // original receipt keys and retry the sync, never the underlying command.
+    // This is a recoverable sync fault, not evidence of a lost enqueue.
+    await setStatus({ state: 'error', error: 'outbox-storage-unavailable', at: Date.now() });
+    scheduleFlush(RETRY_MS);
+  }).finally(() => { flushing = null; }));
+}
 
 async function doFlush() {
   for (let guard = 0; guard < 200; guard++) {
     const box = await readBox();
     if (!box.length) {
       const fault = (await chrome.storage.local.get(FAULT_KEY))[FAULT_KEY] || null;
-      await setStatus({ state: fault ? 'blocked' : 'synced', fault, pending: 0, blockedEvent: null, at: Date.now() });
+      await setStatus({ state: fault ? 'blocked' : 'synced', fault, pending: 0, blockedEvent: null, error: fault?.reason || null, at: Date.now() });
       return;
     }
     const batch = box.slice(0, BATCH);
@@ -132,10 +140,10 @@ async function doFlush() {
     await locked(async () => {
       const cur = await readBox();
       const next = [];
-      for (const e of cur) {
+      for (let e of cur) {
         if (done.has(e.key)) continue;
         if (failed && e.key === failed.key) {
-          e.tries = Math.min(MAX_TRIES,(e.tries || 0) + 1);
+          e = { ...e, tries: Math.min(MAX_TRIES,(e.tries || 0) + 1) };
           if (e.tries >= MAX_TRIES) {
             if (durable(e)) {
               blockedEvent = { key: e.key, type: e.type, error: String(failed.error||'').slice(0,160) };

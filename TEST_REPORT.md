@@ -1,5 +1,9 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## v0.6.0 outbox receipt recovery candidate — PR #36
+
+Added isolated local storage read and post-receipt write failure fixtures. Verify that committed events retain their keys and duplicate receipts clear them on recovery, with no command replay. Exact candidate CI pending; real SQL/Chrome integration and automatic conversation transport remain unverified.
+
 ## v0.6.0 structured cycle and late review candidate — PR #36
 
 Added isolated structured plan/worker/review checkpoint lifecycle and late decision audit tests. Active failed-test approvals remain rejected; stopped missions may retain identity-validated decisions for audit only with no progress or new dispatch. Previous candidate 766121dee1a5fb66a0e1c0f766a7b0b8203696b7 Clean build 49061423554 was in progress at this checkpoint. New candidate CI pending; no live conversation integration or deployment claimed.
