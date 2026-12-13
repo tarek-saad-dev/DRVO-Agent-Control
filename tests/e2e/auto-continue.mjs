@@ -309,9 +309,9 @@ async function main() {
     await waitReady('DRVO Project Test Agent', 20000);
     await configure('DRVO Project Test Agent', { max: 5 });
     assert(!/Auto Prepare/.test(await card('DRVO Project Test Agent').locator('[data-testid=ac-mode]').textContent()), 'Auto Continue, not Auto Prepare');
-    await msg('setSettings', { patch: { liveEnabled: true } });
+    await msg('setSettings', { patch: { liveEnabled: true, liveAutoConfirm: false } });
     const refused = await msg('send', { agentId: seeded.id, command: PROMPT });
-    assert(refused?.data?.code === 'live-not-confirmed', 'manual sends still require confirmation');
+    assert(refused?.data?.code === 'live-not-confirmed', 'manual sends still require confirmation when auto-confirm is off');
     await card('DRVO Project Test Agent').locator('[data-testid=ac-start]').click();
     await live.bringToFront();
     const end = await waitRun(seeded.id, (r) => r?.phase === 'awaiting-approval' ||
@@ -355,6 +355,146 @@ async function main() {
     await page.close();
     await context.unroute('https://chatgpt.com/**');
     return { stopped: run.stopReason, attempts: state.swallowed };
+  });
+
+  await t('Auto Pilot: a supervised mission on two ChatGPT conversations closes the loop — worker packet, supervisor review packet, verified criteria, centrally linked reply records', async () => {
+    await interceptChatGPT();
+    const urlW = 'https://chatgpt.com/c/dddddddd-0000-4000-8000-000000000011';
+    const urlS = 'https://chatgpt.com/c/eeeeeeee-0000-4000-8000-000000000012';
+    const pW = await context.newPage(); await pW.goto(urlW + '?ui=live&duration=600');
+    await pW.waitForSelector('.composer .ProseMirror');
+    const pS = await context.newPage(); await pS.goto(urlS + '?ui=live&duration=600&packetRework=1');
+    await pS.waitForSelector('.composer .ProseMirror');
+    const aW = await register(urlW, 'Pilot Worker');
+    const aS = await register(urlS, 'Pilot Supervisor');
+    await waitReady('Pilot Worker', 20000); await waitReady('Pilot Supervisor', 20000);
+    const proj = (await msg('createProject', { name: 'Pilot Project' })).data.id;
+    assert((await msg('assignAgent', { agentId: aW.id, projectId: proj, role: 'executor' })).ok);
+    assert((await msg('assignAgent', { agentId: aS.id, projectId: proj, role: 'supervisor' })).ok);
+    await msg('setSettings', { patch: { liveEnabled: true, liveAutoConfirm: true } });
+    await msg('autoPilotConfig', { agentId: aW.id, patch: { enabled: true, maxSteps: 20 } });
+    await msg('autoPilotConfig', { agentId: aS.id, patch: { enabled: true, maxSteps: 20 } });
+    await msg('orchStart');
+    const rootId = (await msg('createTask', {
+      projectId: proj, title: 'Pilot mission', requirements: 'Ship the pilot feature',
+      executorId: aW.id, supervisorId: aS.id,
+      mission: { objective: 'Ship the pilot feature', scope: 'extension code only' },
+      criteria: ['worker delivers result', 'supervisor verifies it'],
+    })).data.id;
+    // The loop: autopilot sends the work unit → captures the worker packet → routes it →
+    // sends the review unit to the supervisor → captures the verdict → criteria verified.
+    const accepted = async () => {
+      const snap = (await msg('orchStatus')).data;
+      const root = snap.tasks[rootId];
+      // root.accepted = orchestrator #rootAccepted: latest work completed AND every criterion verified.
+      return !!(root && (root.accepted === true || (root.criteria || []).length && (root.criteria || []).every((c) => c.state === 'verified')));
+    };
+    const t0 = Date.now();
+    while (!(await accepted()) && Date.now() - t0 < 120000) await sleep(500);
+    const dbgSnap = (await msg('orchStatus')).data;
+    const dbgUnits = Object.values(dbgSnap.tasks || {}).filter((u) => u.rootId === rootId || u.id === rootId).map((u) => ({ id: u.id, kind: u.kind, status: u.status, agent: u.agentId, err: u.blockedReason || null }));
+    const dbgAp = await msg('autoPilotStatus');
+    const dbgLog = ((await storage()).log || []).filter((e) => /autopilot|packet|task\.send/.test(e.event)).slice(-15).map((e) => `${e.event}:${e.msg}`);
+    assert(await accepted(), `mission did not reach verified/accepted — units ${JSON.stringify(dbgUnits)} ap ${JSON.stringify(dbgAp?.data)} log ${JSON.stringify(dbgLog)}`);
+    const snap = (await msg('orchStatus')).data;
+    const root = snap.tasks[rootId];
+    assert((root.criteria || []).every((c) => c.state === 'verified'), `criteria ${JSON.stringify(root.criteria)}`);
+    const sW = await mockState(pW); const sS = await mockState(pS);
+    // packetRework=1: work → review(REWORK) → rework round → review(APPROVED). Two sends per leg.
+    assert(sW.submitted.length === 2 && sS.submitted.length === 2, `sends per leg: ${sW.submitted.length}/${sS.submitted.length}`);
+    assert(sW.submitted[0].includes('drvo-supervision/1'), 'worker instruction carries the packet protocol');
+    assert(sS.submitted[0].includes('drvo-supervision/1'), 'supervisor instruction carries the packet protocol');
+    // The rework round actually happened (orchestrator logged it, worker got round-2 instruction).
+    const evts0 = ((await storage()).log || []).map((e) => e.event);
+    assert(evts0.includes('orch.supervisor.rework'), 'supervisor rework verdict was applied by the orchestrator');
+    assert(/REWORK|rework/i.test(sW.submitted[1]), 'worker received the rework instruction');
+    // Replies are stored with full text + orchestration linkage.
+    const replies = (await storage()).agentReplies || {};
+    const wReplies = replies[aW.id] || []; const sReplies = replies[aS.id] || [];
+    assert(wReplies.length === 2 && sReplies.length === 2, `stored replies ${wReplies.length}/${sReplies.length}`);
+    assert(wReplies[0].unitId && wReplies[0].rootId === rootId && wReplies[0].projectId === proj, `worker reply linkage ${JSON.stringify({ u: wReplies[0].unitId, r: wReplies[0].rootId })}`);
+    assert(sReplies[0].unitId && sReplies[0].rootId === rootId, 'supervisor reply linkage');
+    assert(wReplies[0].text.includes('"unitId"') && wReplies[0].packetStatus !== 'truncated', 'full packet reply stored');
+    // Central outbox carries the agent.reply events for the backend.
+    const outbox = (await storage()).syncOutbox || [];
+    const replyEvents = outbox.filter((e) => e.type === 'agent.reply' && e.payload.rootId === rootId);
+    assert(replyEvents.length === 4, `agent.reply outbox events for this mission ${replyEvents.length}`);
+    assert(replyEvents.every((e) => e.payload.rootId === rootId && e.payload.unitId && e.payload.content.length > 50), 'central records linked to root/unit with full content');
+    const evts = ((await storage()).log || []).map((e) => e.event);
+    assert(evts.includes('autopilot.sent') && evts.includes('autopilot.packet-accepted') && evts.includes('autopilot.reply-captured'), `autopilot events ${evts.filter((e) => e.startsWith('autopilot'))}`);
+    await pW.screenshot({ path: path.join(evidenceDir, 'autopilot-worker.png') }).catch(() => {});
+    await msg('setSettings', { patch: { liveEnabled: false } });
+    for (const x of [aW, aS]) await msg('removeAgent', { agentId: x.id });
+    await pW.close(); await pS.close();
+    await context.unroute('https://chatgpt.com/**');
+    return { workerSends: sW.submitted.length, supervisorSends: sS.submitted.length, criteria: root.criteria.length };
+  });
+
+  await t('Auto Pilot recovery: mission pause stops auto sends; a restart mid-cycle never duplicates a send', async () => {
+    await interceptChatGPT();
+    const urlW = 'https://chatgpt.com/c/ffffffff-0000-4000-8000-000000000021';
+    const urlS = 'https://chatgpt.com/c/ffffffff-0000-4000-8000-000000000022';
+    const pW = await context.newPage(); await pW.goto(urlW + '?ui=live&duration=600&persist=1');
+    await pW.waitForSelector('.composer .ProseMirror');
+    const pS = await context.newPage(); await pS.goto(urlS + '?ui=live&duration=600&persist=1');
+    await pS.waitForSelector('.composer .ProseMirror');
+    const aW = await register(urlW, 'Recovery Worker');
+    const aS = await register(urlS, 'Recovery Supervisor');
+    await waitReady('Recovery Worker', 20000); await waitReady('Recovery Supervisor', 20000);
+    const proj = (await msg('createProject', { name: 'Recovery Project' })).data.id;
+    await msg('assignAgent', { agentId: aW.id, projectId: proj, role: 'executor' });
+    await msg('assignAgent', { agentId: aS.id, projectId: proj, role: 'supervisor' });
+    await msg('setSettings', { patch: { liveEnabled: true, liveAutoConfirm: true } });
+    await msg('autoPilotConfig', { agentId: aW.id, patch: { enabled: true, maxSteps: 20 } });
+    await msg('autoPilotConfig', { agentId: aS.id, patch: { enabled: true, maxSteps: 20 } });
+    await msg('orchStart');
+    const rootId = (await msg('createTask', {
+      projectId: proj, title: 'Recovery mission', requirements: 'Recover cleanly',
+      executorId: aW.id, supervisorId: aS.id,
+      mission: { objective: 'Recover cleanly', scope: 'extension code only' },
+      criteria: ['one criterion'],
+    })).data.id;
+    // Wait for the worker's single auto send, then restart the browser mid-cycle.
+    const t0 = Date.now();
+    let sent = false;
+    while (Date.now() - t0 < 60000) {
+      if (((await mockState(pW)).submitted || []).length >= 1) { sent = true; break; }
+      await sleep(300);
+    }
+    assert(sent, 'autopilot did not send the work unit');
+    await context.close();
+    await launch();
+    await interceptChatGPT();
+    const pW2 = await context.newPage(); await pW2.goto(urlW + '?ui=live&duration=600&persist=1');
+    await pW2.waitForSelector('.composer .ProseMirror');
+    const pS2 = await context.newPage(); await pS2.goto(urlS + '?ui=live&duration=600&persist=1');
+    await pS2.waitForSelector('.composer .ProseMirror');
+    await msg('revalidate');
+    await waitReady('Recovery Worker', 30000); await waitReady('Recovery Supervisor', 30000);
+    // After restart: autopilot state reloads, the awaiting-response unit is NOT re-sent,
+    // and the reply cycle (or probe) still routes the packet exactly once.
+    await sleep(9000); // settle + probe window (chatgpt settle is 4s)
+    const sW2 = await mockState(pW2); const sS2 = await mockState(pS2);
+    assert(sW2.submitted.length === 1, `worker re-sent after restart: ${sW2.submitted.length}`);
+    // The reply may already have been generated before restart; the probe captures it once.
+    const replies = (await storage()).agentReplies || {};
+    const wReplies = replies[aW.id] || [];
+    assert(wReplies.filter((r) => r.rootId === rootId).length <= 1, 'reply recorded at most once per turn');
+    const snap = (await msg('orchStatus')).data;
+    const packets = ((await storage()).log || []).filter((e) => e.event === 'autopilot.packet-accepted' && (e.data?.unitId || '').length);
+    assert(packets.length <= 2, `packet accepted at most once per unit leg: ${packets.length}`);
+    void snap; void sS2;
+    // Pause the mission: no further auto sends may happen.
+    await msg('setMissionPaused', { taskId: rootId, paused: true });
+    const before = (await mockState(pW2)).submitted.length + (await mockState(pS2)).submitted.length;
+    await sleep(6000);
+    const after = (await mockState(pW2)).submitted.length + (await mockState(pS2)).submitted.length;
+    assert(after === before, `paused mission still sent: ${before} -> ${after}`);
+    await msg('setSettings', { patch: { liveEnabled: false } });
+    for (const x of [aW, aS]) await msg('removeAgent', { agentId: x.id });
+    await pW2.close(); await pS2.close();
+    await context.unroute('https://chatgpt.com/**');
+    return { workerSendsAfterRestart: sW2.submitted.length, pauseHolds: true };
   });
 
   await t('Browser restart: an active run is never resumed', async () => {

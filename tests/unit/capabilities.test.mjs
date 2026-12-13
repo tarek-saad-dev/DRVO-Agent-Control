@@ -11,9 +11,10 @@ test('three adapter categories exist and every adapter declares every capability
   }
 });
 
-test('ChatGPT adapter: no autonomous execution, no response reading, per-send approval', () => {
+test('ChatGPT adapter: no autonomous execution, bounded response reading, per-send approval', () => {
   assert.equal(supports('chrome-chatgpt', 'autonomousExecution'), false);
-  assert.equal(supports('chrome-chatgpt', 'readResponse'), false);
+  // Bounded last-reply capture for Auto Pilot is declared; task orchestration stays operator-mediated.
+  assert.equal(supports('chrome-chatgpt', 'readResponse'), true);
   assert.equal(supports('chrome-chatgpt', 'submitCommand'), true);
   assert.equal(ADAPTERS['chrome-chatgpt'].capabilities.submitCommand.approval, 'per-send');
   assert.equal(adapterForTarget('chatgpt').id, 'chrome-chatgpt');

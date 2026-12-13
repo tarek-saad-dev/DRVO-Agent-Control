@@ -1,5 +1,16 @@
-# Test Report — DRVO Agent Control 0.2.7
+# Test Report - DRVO Agent Control 0.6.1
 
+## v0.6.1 Auto Relay + auto-confirm (this branch)
+
+Ported the bounded Auto Relay onto the 0.6.0 supervised-mission architecture and shipped it as 0.6.1. Verified locally on this machine:
+
+- Unit: 249/249 (incl. 9 relay tests: turn-key dedupe, full-reply storage, hop limit, AC/mission yield, unknown-outcome no-retry, rate-limit retry).
+- Auto Continue E2E: 12/12 — new "Auto Relay" case drives two mock agents through a full hop-limited chain (6 sends A-side, 5 B-side, replies stored per turn).
+- Main E2E: 28/28 — Live ChatGPT path now proves auto-confirm: a live send on the seeded project conversation verifies with NO per-send tick and no liveConfirmed flag; explicit-confirm path still verified with auto-confirm OFF.
+- Browser reliability: 20 checks; conversation-state acceptance: passed.
+- Release: build:release produced DRVO-Agent-Control-0.6.1 (57 files runtime-only, no mock/localhost); test:release 7/7 incl. 0.1.0 and 0.6.0 upgrade/rollback with data preserved.
+
+Behavior notes: capture reads the FULL last reply (was ~3.5k); dedupe is by turn identity so identical reply text in a new turn relays normally; relay yields sends (still captures/stores) while Auto Continue or a supervised mission is active; liveAutoConfirm defaults ON and can be switched off in Settings.
 ## v0.6.0 required result acknowledgement candidate — PR #36
 
 Added persistent checkpoint failure/recovery fixture for a validated plan: no duplicate child or command, explicit acknowledgement failure, later successful save and restore. Previous 6208a98011f980c9af3601e87c8c01ea2c070fe9 unit and release-build steps passed in run 49063742929 at observation. New exact-commit CI pending. Local checkpoint confirmation does not establish SQL delivery or unattended live communication.

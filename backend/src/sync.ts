@@ -250,6 +250,38 @@ async function applyOrchestrator(tx: Tx, state: any) {
   }
 }
 
+/** Auto Pilot captured reply: full last-assistant-reply text linked to the exact
+ * orchestration unit/root/project/agent and the instruction hash it answers.
+ * Content is stored whole (NVARCHAR(MAX)); Truncated is only set when the page-side
+ * capture bound was hit, and the extension logs that explicitly — never silent. */
+async function upsertCapturedReply(tx: Tx, r: any) {
+  if (!r.agentId || !r.conversationId || !r.turnKey) throw new Error('reply-missing-ids');
+  const content = String(r.content ?? '');
+  if (!content.trim()) throw new Error('reply-empty');
+  const agent = await q(tx, 'SELECT ProjectId FROM core.Agents WHERE AgentId = @a', { a: [T.id(), r.agentId] });
+  const projectId = r.projectId || (agent.length ? agent[0].ProjectId : null);
+  await upsertConversation(tx, { conversationId: r.conversationId, agentId: r.agentId, projectId, url: r.conversationUrl || '' });
+  const rows = await q(tx, `
+    UPDATE chat.CapturedReplies SET
+      AgentId = @agent, ProjectId = ISNULL(@project, ProjectId), RootId = ISNULL(@root, RootId), UnitId = ISNULL(@unit, UnitId),
+      InstructionHash = ISNULL(@ih, InstructionHash), PacketStatus = ISNULL(@ps, PacketStatus), FromAgentId = ISNULL(@from, FromAgentId),
+      Content = @content, ContentHash = @hash, ContentLength = @len, Truncated = @trunc, CapturedAt = ISNULL(@at, CapturedAt)
+    WHERE ConversationId = @c AND TurnKey = @t;
+    IF @@ROWCOUNT = 0
+      INSERT chat.CapturedReplies (AgentId, ConversationId, ProjectId, RootId, UnitId, TurnKey, InstructionHash, PacketStatus, FromAgentId, Content, ContentHash, ContentLength, Truncated, CapturedAt)
+      VALUES (@agent, @c, @project, @root, @unit, @t, @ih, @ps, @from, @content, @hash, @len, @trunc, ISNULL(@at, SYSUTCDATETIME()));
+    SELECT ReplyId AS id FROM chat.CapturedReplies WHERE ConversationId = @c AND TurnKey = @t;`,
+  {
+    agent: [T.id(), r.agentId], c: [T.id(), r.conversationId], project: [T.str(100), projectId || null],
+    root: [T.str(150), cut(r.rootId, 150)], unit: [T.str(150), cut(r.unitId, 150)],
+    t: [T.str(200), cut(r.turnKey, 200)], ih: [T.str(64), cut(r.instructionHash, 64)],
+    ps: [T.str(30), cut(r.packetStatus, 30)], from: [T.id(), r.fromAgentId || null],
+    content: [T.text(), content], hash: [T.bin(), sha(content)], len: [T.int(), content.length],
+    trunc: [T.bit(), r.truncated ? 1 : 0], at: [T.time(), toDate(r.at)],
+  });
+  return { replyId: Number(rows[0]?.id ?? rows[0]?.ReplyId ?? 0) };
+}
+
 async function logEvent(tx: Tx, e: any) {
   await q(tx, `
     IF NOT EXISTS (SELECT 1 FROM audit.ActivityEvents WHERE ClientKey = @key)
@@ -285,6 +317,7 @@ const HANDLERS: Record<string, (tx: Tx, p: any) => Promise<any>> = {
   'settings.upsert': upsertSetting,
   'event.log': logEvent,
   'execution.sent': markRequestSent,
+  'agent.reply': upsertCapturedReply,
 };
 export const EVENT_TYPES = Object.keys(HANDLERS);
 

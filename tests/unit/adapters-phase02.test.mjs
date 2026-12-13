@@ -10,10 +10,11 @@ import { resolveBinding } from '../../src/lib/binding.js';
 test('every adapter declares every capability; ChatGPT web is operator-mediated, never autonomous', () => {
   for (const a of Object.values(ADAPTERS)) for (const c of CAPABILITIES) assert.ok(a.capabilities[c.id], `${a.id}.${c.id}`);
   assert.equal(supports('chrome-chatgpt', 'autonomousExecution'), false);
-  assert.equal(supports('chrome-chatgpt', 'readResponse'), false);
+  // Bounded last-reply capture for Auto Pilot is declared; task steps stay operator-mediated.
+  assert.equal(supports('chrome-chatgpt', 'readResponse'), true);
   assert.equal(supports('chrome-chatgpt', 'preparedInstructions'), true);
   assert.equal(capabilityCell('chrome-chatgpt', 'preparedInstructions').text, 'Supported · approval: per-send');
-  assert.equal(capabilityCell('chrome-chatgpt', 'agentCommunication').cls, 'limited');
+  assert.equal(capabilityCell('chrome-chatgpt', 'agentCommunication').cls, 'yes');
   assert.equal(supports('official-api', 'submitCommand'), false);
   for (const c of CAPABILITIES) assert.equal(capabilityCell('official-api', c.id).available, false, `official-api ${c.id} never shown as available`);
 });

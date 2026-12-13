@@ -60,9 +60,10 @@ test('policy: live ChatGPT requires enable + per-send confirmation + rate limit'
   assert.equal(checkSubmissionPolicy({ agent: { ...liveAgent, lastLiveSubmitAt: now - 31_000 }, command: 'hi', settings: on, liveConfirmed: true, now }), null);
 });
 
-test('orchestration and response reading are mock-only', () => {
+test('orchestration stays mock-only; response reading is bounded on ChatGPT (Auto Pilot)', () => {
   assert.equal(canOrchestrate('mock'), true);
   assert.equal(canOrchestrate('chatgpt'), false);
   assert.equal(canReadResponseText('mock'), true);
-  assert.equal(canReadResponseText('chatgpt'), false);
+  // Bounded last-reply capture after a verified cycle is the only ChatGPT read (v0.6.x Auto Pilot).
+  assert.equal(canReadResponseText('chatgpt'), true);
 });

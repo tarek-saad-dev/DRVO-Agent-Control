@@ -4,9 +4,12 @@
 // What it reads: whether the composer exists/is empty/is enabled, whether the
 // send button is available, user-message counts and opaque DOM identities, location.pathname,
 // and short status/alert banners (for limit detection).
-// What it never reads: message text - with ONE exception, mode 'rollover-collect': only when the
-// conversation shows its maximum-length notice, it copies the last few assistant replies so Auto
-// Continue can hand them to the replacement chat (operator decision, v0.2.9).
+// What it never reads: message text - with TWO bounded exceptions, both operator-authorized:
+//   'rollover-collect': only when the conversation shows its maximum-length notice, it copies
+//     the last few assistant replies so Auto Continue can hand them to the replacement chat.
+//   'capture' (Auto Pilot): after generation finishes, reads ONLY the last assistant reply
+//     (full text, cfg.maxChars safety bound) plus its opaque turn identity, for local storage
+//     and orchestrator packet routing. Never streams, never reads while a stop control is present.
 
 // Verified against live chatgpt.com on 2026-12-09 (composer = ProseMirror div with role=textbox,
 // send = button[type=submit][aria-label="Send"] that only appears once text is present,
@@ -57,7 +60,7 @@ export const SELECTORS = {
 };
 
 /**
- * @param {'probe'|'submit'|'readiness'} mode
+ * @param {'probe'|'submit'|'readiness'|'capture'|'rollover-collect'|'rollover-send'} mode
  * @param {{ expectedPath:string, command?:string, selectors:object, verifyTimeoutMs?:number }} cfg
  * @returns {Promise<{status:string, code?:string, clicked:boolean, evidence?:object}>}
  */
@@ -219,6 +222,38 @@ export async function pageAgent(mode, cfg) {
     const send = pickNear(S.sendButton, composer);
     if (sendEnabled(pickNear(S.idleControl, composer)) || sendEnabled(send)) return out('READY');
     return out('UNKNOWN', send ? 'send-control-visible' : 'idle-control-missing');
+  }
+
+  if (mode === 'capture') {
+    // Read ONLY the last assistant reply (full text up to a generous safety bound), after
+    // generation has finished. Used by Auto Pilot / reply storage (operator-authorized).
+    // Never streams, never reads while a stop/generating control is present, never touches
+    // the composer. Also returns the turn's opaque identity so identical reply text in a NEW
+    // turn is not mistaken for the same reply.
+    if (location.origin !== cfg.expectedOrigin || pathNow() !== cfg.expectedPath) return fail('wrong-page');
+    if (pick(S.stopButton)) return fail('response-in-progress');
+    if (document.readyState === 'loading') return fail('input-unavailable');
+    // Live markup: the assistant element wraps a .markdown body. Mock/heading markup:
+    // an H1-H6 label ("ChatGPT said:", often sr-only) followed by a text node in the turn wrapper.
+    const replyText = (h) => {
+      let el = h;
+      if (/^H[1-6]$/.test(h.tagName)) el = h.parentElement;
+      else el = h.querySelector('.markdown') || h;
+      if (!el || !visible(el)) return '';
+      return (el.innerText || '')
+        .split('\n').filter((l) => !/^\s*(You|ChatGPT) said:\s*$/i.test(l)).join('\n').trim();
+    };
+    const turns = [...document.querySelectorAll(S.assistantTurn)].filter((h) => !h.closest(S.sidebar));
+    for (let i = turns.length - 1; i >= 0; i--) {
+      const text = replyText(turns[i]);
+      if (!text) continue;
+      const max = Math.max(1000, Math.min(200000, cfg.maxChars || 100000));
+      const turnKey = turns[i].closest('[data-turn-key]')?.getAttribute('data-turn-key') ||
+        turns[i].closest('[data-message-id]')?.getAttribute('data-message-id') ||
+        `reply-turn-${turns.length}`;
+      return { status: 'ok', clicked: false, text: text.slice(0, max), truncated: text.length > max, turnKey };
+    }
+    return fail('no-replies-found');
   }
 
   if (mode === 'rollover-collect') {
