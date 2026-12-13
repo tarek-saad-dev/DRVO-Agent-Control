@@ -23,13 +23,15 @@ import { resolveBinding, connectionFromCode } from '../lib/binding.js';
 import { createConversationRecovery } from '../lib/conversation-recovery.js';
 import { History, ChromeHistoryBackend, classifyRecord } from '../lib/history.js';
 import * as engine from '../lib/engine.js';
-import { startSync, recordEngineEvent, fetchContext, recordLog, fetchQueue, fetchHub, reportExecutionSent, bfetch } from '../lib/sync.js';
+import { startSync, recordEngineEvent, fetchContext, recordLog, fetchQueue, fetchHub, reportExecutionSent, bfetch, enqueue } from '../lib/sync.js';
 import { chromeAdapter } from '../adapters/browser-adapter.js';
 import { isReadyForNextPrompt } from '../lib/readiness.js';
 import { HINT_TYPE, createReadinessMonitor, publishReadiness } from '../lib/readiness-monitor.js';
 import { checkReloadReadiness, inspectDeployment, chromeDeps } from '../lib/updater.js';
 import { HOLD_KEY, extensionUpdateJob, holdForVersion, updateIsIdle } from '../lib/inline-update.js';
 import { createAutoContinue, rolloverText, ROLLOVER_REPLIES } from '../lib/auto-continue.js';
+import { createAutoPilot, AUTOPILOT_LIMITS } from '../lib/auto-pilot.js';
+import { pageAgent, SELECTORS } from '../adapters/page-agent.js';
 
 chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 chrome.runtime.onInstalled.addListener(async ({ reason, previousVersion }) => {
@@ -112,7 +114,7 @@ const readinessMonitor = createReadinessMonitor({
   getAgent,
   isBusy: engine.isBusy,
   publish: publishReadiness,
-  onSample: (agentId, sample) => autoContinue.onSample(agentId, sample),
+  onSample: (agentId, sample) => { autoContinue.onSample(agentId, sample); autoPilot.onSample(agentId, sample); },
   onOrphanHint: () => resyncReadinessSoon(),
 });
 
@@ -137,7 +139,13 @@ const autoContinue = createAutoContinue({
   ...autoContinueSendPolicy({
     getAgent, getSettings, checkStorage: storageGuard,
     canContinue: (agent) => supports(adapterForTarget(agent.targetId)?.id, 'unattendedSubmission'),
-    submit: (agentId, prompt, authorization) => engine.submit(agentId, prompt, authorization, chromeAdapter),
+    submit: async (agentId, prompt, authorization) => {
+      const r = await engine.submit(agentId, prompt, authorization, chromeAdapter);
+      // Fresh sample after every verified Auto Continue send so readiness listeners (Auto Pilot)
+      // observe the generation window instead of missing it between "engine busy" and "reply finished".
+      if (r?.status === 'verified') void readinessMonitor.sampleNow(agentId).catch(() => {});
+      return r;
+    },
     afterSend: () => runUpdateCheck('after-send'),
     liveIntervalMs: LIMITS.liveMinIntervalMs,
   }),
@@ -169,6 +177,89 @@ const autoContinue = createAutoContinue({
   },
 });
 autoContinue.ready().catch(console.error);
+
+// ---------- Auto Pilot: bounded unattended mission loop for ChatGPT agents. The orchestrator
+// decides every step; Auto Pilot only sends prepared packet units and feeds captured replies
+// back as supervision packets. Same engine guards as every other send ----------
+const AUTOPILOT_CONFIG_KEY = 'autoPilot';      // local: per-agent { enabled, maxSteps }
+const AUTOPILOT_STATE_KEY = 'autoPilotState';  // session: cycle/retry state (survives worker restarts)
+const REPLIES_KEY = 'agentReplies';            // local: bounded per-agent reply store (last N per agent)
+
+async function captureLastReply(agentId) {
+  const agent = await getAgent(agentId);
+  if (!agent) return null;
+  const bound = await resolveBinding(agent, chromeAdapter);
+  if (!bound.ok) return null;
+  const url = new URL(bound.canonicalUrl);
+  const out = await chromeAdapter.runInTab(bound.tab.id, pageAgent, ['capture', {
+    expectedPath: url.pathname, expectedOrigin: url.origin, selectors: SELECTORS,
+    maxChars: AUTOPILOT_LIMITS.replyMaxChars,
+  }]);
+  return out?.status === 'ok' && typeof out.text === 'string' && out.text.trim()
+    ? { text: out.text, turnKey: out.turnKey || null, truncated: !!out.truncated } : null;
+}
+
+async function storeReply(agentId, entry) {
+  const all = (await chrome.storage.local.get(REPLIES_KEY))[REPLIES_KEY] || {};
+  all[agentId] = [...(all[agentId] || []), entry].slice(-20);
+  await chrome.storage.local.set({ [REPLIES_KEY]: all });
+  // Central record: full reply text linked to agent/conversation/project/root/unit.
+  // Idempotent by (conversationId, turnKey); the backend stores NVARCHAR(MAX) — no truncation.
+  const agent = await getAgent(agentId).catch(() => null);
+  if (agent?.conversationId && entry.turnKey) {
+    await enqueue('agent.reply', {
+      agentId, conversationId: agent.conversationId, conversationUrl: agent.conversationUrl || null,
+      projectId: entry.projectId || agent.projectId || null, rootId: entry.rootId || null, unitId: entry.unitId || null,
+      turnKey: entry.turnKey, instructionHash: entry.instructionHash || null,
+      packetStatus: entry.packetStatus || null, fromAgentId: entry.fromAgentId || null,
+      content: entry.text, truncated: !!entry.truncated, at: entry.at || Date.now(),
+    }, `reply:${agent.conversationId}:${entry.turnKey}`).catch(() => {});
+  }
+}
+
+const autoPilot = createAutoPilot({
+  getAgent,
+  getAgents,
+  getOrch,
+  isAcActive: async (agentId) => {
+    const snap = await autoContinue.snapshot();
+    const r = snap?.runs?.[agentId];
+    return !!r && ['running', 'paused'].includes(r.status);
+  },
+  isBusy: engine.isBusy,
+  resample: (agentId) => readinessMonitor.sampleNow(agentId),
+  settleMs: (agent) => (agent?.targetId === 'chatgpt' ? 4000 : 700),
+  capture: captureLastReply,
+  // The orchestrator is the only router: Auto Pilot sends the unit the engine prepared and
+  // feeds the captured reply back through operatorPacket — never peer-to-peer forwarding.
+  sendUnit: async (unitId) => {
+    await storageGuard();
+    const o = await getOrch();
+    const u = o.state.tasks[unitId];
+    if (!u?.prepared) return { status: 'failed', code: 'no-prepared-instruction' };
+    // Internal Auto Pilot authorization (explicit per-agent opt-in); every other guard applies.
+    return dispatchUnitSend({ agentId: u.agentId, unitId, command: u.prepared, preparedText: u.prepared, liveConfirmed: true, source: 'autopilot' });
+  },
+  packetResult: async (unitId, raw) => {
+    const o = await getOrch();
+    const status = o.operatorPacket(unitId, raw);
+    await o.flush({ required: true }).catch(() => {});
+    return status;
+  },
+  storeReply: async (agentId, entry) => {
+    await storeReply(agentId, entry);
+    await log('autopilot.reply-captured', `Reply stored (${entry.text.length} chars${entry.truncated ? ', TRUNCATED at capture bound' : ''}${entry.unitId ? `, unit ${entry.unitId}` : ''})`, { agentId });
+  },
+  log: (event, msg, opts) => log(event, msg, opts),
+  store: {
+    loadConfig: async () => (await chrome.storage.local.get(AUTOPILOT_CONFIG_KEY))[AUTOPILOT_CONFIG_KEY] || {},
+    saveConfig: (c) => chrome.storage.local.set({ [AUTOPILOT_CONFIG_KEY]: c }),
+    loadState: async () => (await chrome.storage.session.get(AUTOPILOT_STATE_KEY))[AUTOPILOT_STATE_KEY] || {},
+    saveState: (s) => chrome.storage.session.set({ [AUTOPILOT_STATE_KEY]: s }),
+  },
+});
+autoPilot.ready().then(() => autoPilot.kick()).catch(console.error);
+
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local' || !changes.agents) return;
   const before = new Map((changes.agents.oldValue || []).map((a) => [a.id, a]));
@@ -281,7 +372,14 @@ function publishOrch() {
   // coalesce bursts of events into one session-storage write per microtask turn
   if (publishQueued) return;
   publishQueued = true;
-  queueMicrotask(async () => { publishQueued = false; await chrome.storage.session.set({ orchestrator: orch ? workspaceStatus(orch) : null }); });
+  queueMicrotask(async () => {
+    publishQueued = false;
+    await chrome.storage.session.set({ orchestrator: orch ? workspaceStatus(orch) : null });
+    // Any orchestration mutation may have prepared a packet unit for an Auto Pilot agent
+    // (task created, result recorded, review queued, round dispatched). Kick is idempotent
+    // and guarded; coalescing keeps it to one scan per event burst.
+    void autoPilot.kick().catch(() => {});
+  });
 }
 
 function onOrchEvent(e) {
@@ -344,7 +442,7 @@ async function requireNoMission(agentId) {
   if(hasActiveMission(await getOrch(),agentId)) throw new Error('This agent has an active supervised mission. Complete or cancel it before starting Auto Continue.');
 }
 let inlineUpdateAction = false, pendingMutations = 0;
-const updateReads = new Set(['inlineUpdateStatus','inlineUpdateStart','inlineUpdateReload','deployStatus','checkUpdate','orchStatus','acStatus','isReadyForNextPrompt','refreshReadiness','executionQueue','agentHub','storageStats','historyStats','historyQuery']);
+const updateReads = new Set(['inlineUpdateStatus','inlineUpdateStart','inlineUpdateReload','deployStatus','checkUpdate','orchStatus','acStatus','autoPilotStatus','autoPilotReplies','isReadyForNextPrompt','refreshReadiness','executionQueue','agentHub','storageStats','historyStats','historyQuery']);
 const runningVersion = () => chrome.runtime.getManifest().version;
 async function currentUpdateHold() {
   return holdForVersion((await chrome.storage.local.get(HOLD_KEY))[HOLD_KEY], runningVersion());
@@ -699,12 +797,14 @@ const orchHandlers = {
     const o = await getOrch();
     const status = o.operatorPacket(unitId, raw);
     await o.flush({required:true});
+    void autoPilot.kick().catch(() => {});
     return status;
   },
   async operatorResult({ unitId, result }) {
     const o=await getOrch();
     const status=o.operatorResult(unitId,result||{});
     await o.flush({required:true});
+    void autoPilot.kick().catch(() => {});
     return status;
   },
   /** The operator sent the prepared text themselves (outside DRVO); recorded as such. */
@@ -724,6 +824,7 @@ const orchHandlers = {
     const st = o.operatorSent(unitId, { agentId, outcome: 'verified', commandHash: null, code: 'manual' });
     await o.flush();
     await log('task.sent-manually', `Operator states ${unitId} was sent manually`, { agentId, taskId: o.state.tasks[unitId]?.rootId });
+    void autoPilot.kick().catch(() => {});
     return st;
   },
 
@@ -810,6 +911,43 @@ async function finishRecoveredTab(a) {
 }
 
 // ---------- messages from the side panel ----------
+/**
+ * The ONE guarded path for sending a prepared orchestration unit through the command engine.
+ * Used by the operator 'send' handler AND by Auto Pilot's internal sendUnit — identical checks:
+ * association, awaiting-operator status, mission integrity, beginOperatorSend claim, engine
+ * submit, operatorSent recording. `source` only changes attribution in Auto Continue's view.
+ */
+async function dispatchUnitSend({ agentId, unitId, command, preparedText, liveConfirmed, source = 'operator' }) {
+  const o = await getOrch();
+  const u = o.state.tasks[unitId];
+  if (!u) throw new Error('unknown-task');
+  if (u.agentId !== agentId) { await log('command.rejected', `Instruction ${unitId} belongs to another agent`, { agentId, level: 'warn' }); throw new Error('wrong-task-association'); }
+  if (u.status !== 'awaiting-operator') throw new Error('not-awaiting-send');
+  const missionRoot=o.state.tasks[u.rootId];
+  const structuredMission = missionRoot?.mission && ['work','review','plan'].includes(u.kind);
+  if (structuredMission) await assertRegisteredChatPair(missionRoot.agentId,missionRoot.supervisorId);
+  if (u.evidenceRefreshRequired && preparedText!==u.prepared) throw new Error('mission-reload-updated-instruction');
+  if (structuredMission && (!u.prepared || preparedText !== u.prepared || command !== u.prepared)) throw new Error('mission-instruction-modified');
+  if (o.state.tasks[unitId]!==u || u.agentId!==agentId || u.status!=='awaiting-operator') throw Error('not-awaiting-send');
+  if (structuredMission && (u.prepared!==command || u.prepared!==preparedText))throw Error('mission-instruction-modified');
+  await o.beginOperatorSend(unitId, agentId); // existing global/project/agent/mission gate
+  let r;
+  try {
+    r = o.missionHold(unitId)
+      ? {status:'stopped',code:'mission-paused-or-cancelled-before-submit'}
+      : await engine.submit(agentId, command, { liveConfirmed }, chromeAdapter);
+  } catch (e) {
+    r = { status: 'unknown', code: 'script-error', message: String(e?.message || e) };
+  }
+  o.operatorSent(unitId, { agentId, outcome: r.status, commandHash: textHash(command), code: r.code || null });
+  await log(`task.send.${r.status}`, `${unitId}: ${r.status}${r.code ? ` (${r.code})` : ''}`, { agentId, taskId: u.rootId, projectId: u.projectId, level: r.status === 'verified' ? 'info' : 'warn', audit: true });
+  if (r.status === 'unknown') syncAvailability(await getAgent(agentId));
+  if (r.status === 'verified') void readinessMonitor.sampleNow(agentId).catch(() => {});
+  await autoContinue.onSubmission(agentId, r, { command, source }).catch(() => {});
+  runUpdateCheck('after-send');
+  return { ...r, unitStatus: o.state.tasks[unitId]?.status };
+}
+
 const handlers = {
   async bindProjectChat({projectId,role,name,tabId,expectedUrl}) {
     const verify=async()=>{
@@ -907,6 +1045,9 @@ const handlers = {
   async agentHub({ agentId }) { return await fetchHub(agentId); },
   async send({ agentId, command, liveConfirmed, unitId = null, executionRequestId = null, preparedText = null }) {
     await storageGuard();
+    // The operator may enable auto-confirm for live sends (Settings); the tick then becomes
+    // optional. Live toggle, 30 s interval, draft/review/binding guards are unchanged.
+    if (liveConfirmed !== true && (await getSettings()).liveAutoConfirm === true) liveConfirmed = true;
     const o = await getOrch();
     if (!unitId) {
       // A prepared task instruction must be sent as its task step (association + single-send record).
@@ -914,6 +1055,9 @@ const handlers = {
       const prepared = Object.values(o.state.tasks).find((t) => t.agentId === agentId && t.prepared && ['awaiting-operator', 'sending'].includes(t.status) && textHash(t.prepared) === h);
       if (prepared) throw new Error('task-step-not-associated');
       const r = await engine.submit(agentId, command, { liveConfirmed }, chromeAdapter);
+      // A verified send starts generation: take one fresh sample now so readiness listeners
+      // (Auto Pilot) observe NOT_READY response-in-progress instead of missing the window.
+      if (r.status === 'verified') void readinessMonitor.sampleNow(agentId).catch(() => {});
       await autoContinue.onSubmission(agentId, r, { command, source: 'operator' }).catch(() => {});
       if (executionRequestId && r.status === 'verified') {
         const ag = await getAgent(agentId);
@@ -923,32 +1067,9 @@ const handlers = {
     }
     // Task-associated send: claim the step (persisted 'sending') BEFORE the engine runs, so it cannot be
     // re-gated, reassigned, cancelled or prepared again while the submission is in progress.
-    const u = o.state.tasks[unitId];
-    if (!u) throw new Error('unknown-task');
-    if (u.agentId !== agentId) { await log('command.rejected', `Instruction ${unitId} belongs to another agent`, { agentId, level: 'warn' }); throw new Error('wrong-task-association'); }
-    if (u.status !== 'awaiting-operator') throw new Error('not-awaiting-send');
-    const missionRoot=o.state.tasks[u.rootId];
-    const structuredMission = missionRoot?.mission && ['work','review','plan'].includes(u.kind);
-    if (structuredMission) await assertRegisteredChatPair(missionRoot.agentId,missionRoot.supervisorId);
-    if (u.evidenceRefreshRequired && preparedText!==u.prepared) throw new Error('mission-reload-updated-instruction');
-    if (structuredMission && (!u.prepared || preparedText !== u.prepared || command !== u.prepared)) throw new Error('mission-instruction-modified');
-    if (o.state.tasks[unitId]!==u || u.agentId!==agentId || u.status!=='awaiting-operator') throw Error('not-awaiting-send');
-    if (structuredMission && (u.prepared!==command || u.prepared!==preparedText))throw Error('mission-instruction-modified');
-    await o.beginOperatorSend(unitId, agentId); // existing global/project/agent/mission gate
-    let r;
-    try {
-      r = o.missionHold(unitId)
-        ? {status:'stopped',code:'mission-paused-or-cancelled-before-submit'}
-        : await engine.submit(agentId, command, { liveConfirmed }, chromeAdapter);
-    } catch (e) {
-      r = { status: 'unknown', code: 'script-error', message: String(e?.message || e) };
-    }
-    o.operatorSent(unitId, { agentId, outcome: r.status, commandHash: textHash(command), code: r.code || null });
-    await log(`task.send.${r.status}`, `${unitId}: ${r.status}${r.code ? ` (${r.code})` : ''}`, { agentId, taskId: u.rootId, projectId: u.projectId, level: r.status === 'verified' ? 'info' : 'warn', audit: true });
-    if (r.status === 'unknown') syncAvailability(await getAgent(agentId));
-    await autoContinue.onSubmission(agentId, r, { command, source: 'operator' }).catch(() => {});
-    runUpdateCheck('after-send');
-    return { ...r, unitStatus: o.state.tasks[unitId]?.status };
+    const r = await dispatchUnitSend({ agentId, unitId, command, preparedText, liveConfirmed, source: 'operator' });
+    void autoPilot.kick().catch(() => {});
+    return r;
   },
   async stop({ agentId }) {
     const r = engine.stop(agentId);
@@ -963,6 +1084,7 @@ const handlers = {
   async setSettings({ patch }) {
     const allowed = {};
     if ('liveEnabled' in patch) allowed.liveEnabled = !!patch.liveEnabled;
+    if ('liveAutoConfirm' in patch) allowed.liveAutoConfirm = !!patch.liveAutoConfirm;
     if ('armDelayMs' in patch) allowed.armDelayMs = Math.min(10_000, Math.max(500, Number(patch.armDelayMs) || 1500));
     const s = await patchSettings(allowed);
     if ('liveEnabled' in allowed) {
@@ -999,6 +1121,16 @@ const handlers = {
   async acStop({ agentId }) {
     engine.stop(agentId); // also cancels a continuation still in its armed window
     return autoContinue.stop(agentId, 'operator');
+  },
+  // ----- Auto Pilot -----
+  async autoPilotStatus() { return autoPilot.snapshot(); },
+  async autoPilotConfig({ agentId, patch }) {
+    if (!(await getAgent(agentId))) throw new Error('agent-not-found');
+    return autoPilot.setConfig(agentId, patch || {});
+  },
+  async autoPilotReplies({ agentId }) {
+    const all = (await chrome.storage.local.get(REPLIES_KEY))[REPLIES_KEY] || {};
+    return all[agentId] || [];
   },
   async clearLog() { await clearLog(); },
   async openWorkspace() {

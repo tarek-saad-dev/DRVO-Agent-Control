@@ -35,6 +35,7 @@ export const LIMITS = {
 
 export const DEFAULT_SETTINGS = {
   liveEnabled: false,
+  liveAutoConfirm: true,  // live sends need no per-send tick; toggle off in Settings to require it
   armDelayMs: 1500,       // window in which Stop cancels a prepared command
   verifyTimeoutMs: 10_000,
   selectedAgentId: null,

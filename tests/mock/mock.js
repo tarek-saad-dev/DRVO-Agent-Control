@@ -24,12 +24,22 @@
   window.__mock = { sendClicks: 0, submitted: [] };
   window.__hiddenText = () => document.getElementById('hidden-composer').innerText;
 
-  const add = (role, text) => {
+  // ?persist=1: the conversation transcript and submitted list survive page reloads and browser
+  // restarts (localStorage is per-origin), like a real ChatGPT conversation. Opt-in only.
+  const persistKey = q.get('persist') ? `drvo-mock:${location.pathname}` : null;
+  let saved = null;
+  if (persistKey) { try { saved = JSON.parse(localStorage.getItem(persistKey) || 'null'); } catch { saved = null; } }
+  const persist = () => {
+    if (!persistKey) return;
+    try { localStorage.setItem(persistKey, JSON.stringify({ turns: window.__mockTurns || [], submitted: window.__mock.submitted })); } catch { /* quota */ }
+  };
+
+  const add = (role, text, turnKey = null) => {
     const d = document.createElement('div');
     d.className = `turn ${role}`;
     if (legacy) d.dataset.messageAuthorRole = role;
     else {
-      d.dataset.turnKey = crypto.randomUUID();
+      d.dataset.turnKey = turnKey || crypto.randomUUID();
       const h = document.createElement('h4');
       h.className = 'sr-only';
       h.dataset.conversationRole = role;
@@ -38,9 +48,16 @@
     }
     d.append(document.createTextNode(text));
     thread.append(d);
+    (window.__mockTurns ||= []).push({ role, text, key: d.dataset.turnKey || null });
+    persist();
   };
-  add('user', 'Earlier message in this mock conversation.');
-  add('assistant', 'Earlier mock reply.');
+  if (saved?.turns?.length) {
+    window.__mock.submitted = Array.isArray(saved.submitted) ? [...saved.submitted] : [];
+    for (const tn of saved.turns) add(tn.role, tn.text, tn.key || null);
+  } else {
+    add('user', 'Earlier message in this mock conversation.');
+    add('assistant', 'Earlier mock reply.');
+  }
 
   if (q.get('draft')) input.textContent = q.get('draft');
   if (q.get('attachment')) {
@@ -127,7 +144,44 @@
   // Deterministic local "model": completes every '- item' checklist line; reviews are approved
   // unless ?rework=N asks for N rework rounds first.
   let reworksLeft = Number(q.get('rework') || 0);
+  // Auto Pilot fixture: a mission instruction embeds the drvo-supervision/1 packet template.
+  // Echo it back as the assistant reply with a deterministic valid result so the captured
+  // reply can be routed through orchestrator.operatorPacket like a real ChatGPT answer.
+  let packetReworksLeft = Number(q.get('packetRework') || 0);
+  function supervisionReply(text) {
+    const m = /\{[^\n]*"protocol"\s*:\s*"drvo-supervision\/1"[^\n]*\}/.exec(text);
+    if (!m) return null;
+    let p;
+    try { p = JSON.parse(m[0]); } catch { return null; }
+    if (p.kind === 'worker-result') {
+      const ids = (/Allowed criterion IDs:([^\n]*)/.exec(text) || [, ''])[1].split(',').map((s) => s.trim()).filter(Boolean);
+      p.result = {
+        summary: 'mock completed the assigned step', claimed: ids,
+        refs: { repos: [], files: [], branches: [], commits: [], prs: [] },
+        tests: [], remaining: '', proposedNext: '',
+      };
+    } else if (p.kind === 'supervisor-decision') {
+      const ids = (/Allowed criterion IDs:([^\n]*)/.exec(text) || [, ''])[1].split(',').map((s) => s.trim()).filter(Boolean);
+      if (packetReworksLeft > 0) {
+        packetReworksLeft -= 1;
+        p.result = {
+          verdict: 'rework', notes: 'mock supervisor requests one correction round',
+          reworkCriteria: ids.slice(0, 1), evidence: 'mock fixture review; criterion needs another pass',
+        };
+      } else {
+        p.result = {
+          verdict: 'approved', notes: 'mock supervisor review: criteria are covered by the worker report',
+          reworkCriteria: [], evidence: 'mock fixture reply; no external verification',
+        };
+      }
+    } else {
+      return null; // plan packets are not part of this fixture
+    }
+    return JSON.stringify(p);
+  }
   function mockReply(text) {
+    const packet = supervisionReply(text);
+    if (packet) return packet;
     if (/^REVIEW /.test(text)) {
       if (reworksLeft > 0) { reworksLeft -= 1; return 'REWORK: mock supervisor wants more detail\nDONE: verdict'; }
       return 'APPROVED\nDONE: verdict';
@@ -142,6 +196,7 @@
     const text = input.innerText.trim();
     if (!text) return;
     window.__mock.submitted.push(text);
+    persist();
     const cycle = window.__mock.submitted.length;
     state.accepted = String(cycle);
     add('user', text);

@@ -34,7 +34,8 @@ test('a mock agent spoofing a chatgpt.com URL is still classified as ChatGPT (ta
   const c2 = classifyUrl('https://chatgpt.com/c/00000000-0000-4000-8000-000000000001');
   assert.equal(c2.targetId, 'chatgpt');
   assert.equal(canOrchestrate(c2.targetId), false);
-  assert.equal(canReadResponseText(c2.targetId), false);
+  // Bounded last-reply capture (Auto Pilot) is the single declared ChatGPT read.
+  assert.equal(canReadResponseText(c2.targetId), true);
   assert.equal(classifyUrl('http://127.0.0.1:4173/mock/c/x').targetId, 'mock');
 });
 
@@ -66,9 +67,10 @@ test('static scan: engine.submit has exactly four call sites, all guarded', () =
   assert.match(sw, /async send\(\{ agentId, command, liveConfirmed, unitId = null, executionRequestId = null, preparedText = null \}\) \{\s*await storageGuard\(\);/);
   assert.match(sw, /if \(prepared\) throw new Error\('task-step-not-associated'\);\s*const r = await engine\.submit\(agentId, command, \{ liveConfirmed \}, chromeAdapter\);/);
   assert.match(sw, /sender\.id !== chrome\.runtime\.id \|\| !sender\.url\?\.startsWith\(`chrome-extension:\/\/\$\{chrome\.runtime\.id\}\/`\)/);
-  // 2) task-associated operator send: association + single-send claim BEFORE the engine, same per-send confirmation,
-  //    and the outcome is always recorded
-  const taskStart = sw.indexOf('// Task-associated send');
+  // 2) task-associated send: ONE shared guarded dispatch (dispatchUnitSend) used by both the
+  //    operator 'send' handler and Auto Pilot's internal sendUnit — association + single-send
+  //    claim BEFORE the engine, same per-send confirmation, outcome always recorded.
+  const taskStart = sw.indexOf('async function dispatchUnitSend(');
   const taskSubmit = sw.indexOf('await engine.submit(agentId, command, { liveConfirmed }, chromeAdapter);', taskStart);
   assert.ok(taskStart >= 0 && taskSubmit > taskStart, 'task send call site exists');
   const block = sw.slice(taskStart, taskSubmit);
@@ -80,6 +82,8 @@ test('static scan: engine.submit has exactly four call sites, all guarded', () =
   assert.match(block, /if \(structuredMission && \(!u\.prepared \|\| preparedText !== u\.prepared \|\| command !== u\.prepared\)\) throw new Error\('mission-instruction-modified'\);\s*if \(o\.state\.tasks\[unitId\]!==u \|\| u\.agentId!==agentId \|\| u\.status!=='awaiting-operator'\) throw Error\('not-awaiting-send'\);\s*if \(structuredMission && \(u\.prepared!==command \|\| u\.prepared!==preparedText\)\)throw Error\('mission-instruction-modified'\);\s*await o\.beginOperatorSend\(unitId, agentId\);/);
   assert.match(block, /await o\.beginOperatorSend\(unitId, agentId\);/);
   assert.match(sw, /\} catch \(e\) \{\s*r = \{ status: 'unknown'[^\n]*\n\s*\}\s*o\.operatorSent\(unitId,/);
+  // the operator handler routes unit sends through the same dispatch
+  assert.match(sw, /const r = await dispatchUnitSend\(\{ agentId, unitId, command, preparedText, liveConfirmed, source: 'operator' \}\)/);
   // 3) mock-page transport: liveConfirmed is never passed, so a live target would also fail policy (live-not-confirmed)
   assert.match(sw, /submit: \(id, cmd\) => engine\.submit\(id, cmd, \{\}, chromeAdapter\)/);
   // the orchestrator has no route to the ChatGPT adapter
@@ -88,6 +92,18 @@ test('static scan: engine.submit has exactly four call sites, all guarded', () =
   // Only the isolated Auto Continue policy can supply live authorization.
   assert.match(sw, /engine\.submit\(agentId, prompt, authorization, chromeAdapter\)/);
   assert.match(sw, /modeFor: \(agent\) => \(supports\(adapterForTarget\(agent\.targetId\)\?\.id, 'unattendedSubmission'\) \? 'continue' : 'prepare'\)/);
+  // 4) Auto Pilot sendUnit: internal callback only — it delegates to the SAME guarded
+  //    dispatchUnitSend with the exact prepared instruction; it has no engine.submit of its own
+  //    and runtime messages cannot reach it.
+  const apStart = sw.indexOf('sendUnit: async (unitId) => {');
+  assert.ok(apStart >= 0, 'autopilot sendUnit call site exists');
+  const apBlock = sw.slice(apStart, apStart + 1200);
+  assert.match(apBlock, /dispatchUnitSend\(\{ agentId: u\.agentId, unitId, command: u\.prepared, preparedText: u\.prepared, liveConfirmed: true, source: 'autopilot' \}\)/);
+  assert.ok(!/engine\.submit/.test(apBlock), 'autopilot sendUnit must not call the engine directly');
+  // 5) Auto Pilot packet routing goes through orchestrator.operatorPacket — the same validated
+  //    path as an operator paste; there is no peer-to-peer forwarding left.
+  assert.match(sw, /packetResult: async \(unitId, raw\) => \{\s*const o = await getOrch\(\);\s*const status = o\.operatorPacket\(unitId, raw\);/);
+  assert.ok(!sw.includes('createRelay'), 'peer-to-peer relay must be gone');
 });
 
 test('no test-only code ships: tests/, tools/ and route interception are absent from runtime sources', () => {

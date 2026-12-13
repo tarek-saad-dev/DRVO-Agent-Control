@@ -136,6 +136,16 @@ Each connected agent gets one `readiness-monitor` session (`lib/readiness-monito
 - **State.** Settings per agent in `chrome.storage.local.autoContinue` (`enabled` false by default, `prompt` "كمل تنفيذ", `maxCycles` 5, range 1–50). Run state lives in `chrome.storage.session.autoContinueRuns`, which survives service-worker restarts. `chrome.storage.local.autoContinueActive` marks agents with an active run. A marker without a session run means the browser restarted, so the run is recorded as stopped (`browser-restart`) and never resumed. A worker restart during a submission is recorded as uncertain.
 - **Cycle count.** "Maximum execution cycles" counts completed response cycles in the run, including the one started by the operator's instruction. With 5, DRVO adds at most 4 continuations.
 
+### Auto Pilot (orchestrator-driven mission loop, bounded)
+`lib/auto-pilot.js` is the unattended path for ChatGPT agents inside supervised missions. It is NOT peer-to-peer chat relay: the orchestrator remains the only decision-maker for steps and targets. Peer-to-peer forwarding does not exist.
+
+- **Trigger.** Every readiness sample goes to `autoPilot.onSample` next to `autoContinue.onSample`. A `NOT_READY / response-in-progress` marks generation; a `READY` that is still `READY` on a fresh sample after the settle window (700 ms mock, 4 s ChatGPT) completes the cycle. The service worker takes one extra `sampleNow` after every verified send so the generation window is never missed. A catch-up probe re-checks `awaiting-response` packet units once per turn when no generation was observed (covers restarts and missed windows).
+- **Send.** Auto Pilot sends ONLY prepared packet units (`awaiting-operator`, mission `work`/`review`/plan-packet) through `dispatchUnitSend` — the SAME guarded path as the operator `send` handler: association, mission-integrity, `beginOperatorSend` claim, `engine.submit`, `operatorSent` recording. Live toggle, 30 s interval, draft/review/binding/unknown-outcome guards all apply; Auto Pilot supplies `liveConfirmed` internally because enabling it per agent IS the operator authorization. Every orchestrator event burst (`publishOrch`) kicks a coalesced, idempotent send scan, so newly prepared units are picked up no matter which handler created them.
+- **Capture.** The page agent `capture` mode reads ONLY the last assistant reply — full text under a generous safety bound (~100k chars) plus an opaque turn identity. It refuses while a stop/generating control exists, never touches the composer, never streams. Replies persist locally (`agentReplies`, last 20 per agent) AND centrally: sync event `agent.reply` → `chat.CapturedReplies` (migration 007) stores the FULL text `NVARCHAR(MAX)` linked to agent/conversation/project/root/unit/turnKey/instructionHash. A reply over the capture bound is stored with `Truncated=1` and logged — never silently clipped.
+- **Dedupe by turn, not content.** Identical reply TEXT in a NEW turn is a different reply; the same turn is never processed twice (turn identity + per-unit probe marks).
+- **Route.** Mission instructions embed the `drdo-supervision/1` packet template; the captured reply is fed to `orchestrator.operatorPacket(unitId, raw)` — the same validated path as an operator paste (identity, schema, criteria, evidence checks). Invalid packets are stored, logged (`autopilot.packet-rejected`) and left for the operator; they are never retried. The orchestrator then decides the next unit (rework, review, continuation) and Auto Pilot sends it the same way — worker → supervisor → worker, until the mission is accepted, blocked, paused or the budget is spent.
+- **Bounds.** Per-agent `maxSteps` (default 30, max 200, resets when the agent is mission-idle), global 60 Auto Pilot sends/hour, turn-key dedupe, retries (max 3) only for safe pre-click refusals — `unknown` outcomes mark the unit blocked forever (never resent), `orchestration-paused` never retries. Yields sends while an Auto Continue run is active. Disabled by default per agent.
+- **UI.** Each agent card has an Auto Pilot toggle, step budget and live status (last reply, pending unit, last packet verdict, errors). Settings keeps the `liveAutoConfirm` toggle (default ON).
 ### Data model (schema 2, `orchestrator.v2`)
 - **Project** `{ id, name, paused, decisions[], contracts{} }`. Isolation is enforced by the engine (`cross-project-*` errors).
 - **Agent identity** `{ id, name, role executor|supervisor, projectId, adapterId, session, conversation{key,url}, conversations[], availability }`.
@@ -306,12 +316,12 @@ Older markers are kept as fallbacks and covered by a "legacy markup" e2e test.
 
 ## Compliance notes
 The OpenAI Terms of Use prohibit automatically or programmatically extracting data or Output, circumventing rate limits or protective measures, and reverse engineering. This design:
-- never reads assistant output, and verification uses only counts and composer state;
+- reads assistant output ONLY through the bounded `capture` mode (last reply, full text under a safety bound, after a verified completed cycle, operator-enabled Auto Pilot); all other verification uses only counts and composer state;
 - uses no private APIs; it types into the visible composer and clicks the visible send button once;
-- enforces single, operator-confirmed live submissions with a 30 s per-agent minimum interval, and no loops or retries;
+- enforces single live submissions with a 30 s per-agent minimum interval; per-send confirmation can be the operator tick, the operator-enabled auto-confirm setting, an explicit Auto Continue Start, or an enabled Auto Pilot send;
 - stops on signed-out, usage-limit and conversation-limit states and does not try to get around them.
 
-Whether automated input into ChatGPT's web UI is permitted for a given account is ultimately governed by OpenAI's terms and the user's own judgment. Live mode is therefore **off by default** and requires per-send confirmation.
+Whether automated input into ChatGPT's web UI is permitted for a given account is ultimately governed by OpenAI's terms and the user's own judgment. Live mode is therefore **off by default**; per-send confirmation defaults to the operator-enabled auto-confirm setting and can be narrowed to the explicit tick in Settings.
 
 ## Adapters
 | Adapter | Status | Notes |
@@ -330,7 +340,7 @@ Conclusion: keep the extension as the product architecture. Use the external pag
 
 ## Adapter capability model
 `src/adapters/capabilities.js` declares, for each adapter, every capability as `yes | limited | no | not-implemented`, along with its approval requirement (`none | per-send | operator`). There are three categories:
-- **Chrome ChatGPT Adapter** (`chrome-chatgpt`): association, per-send-approved submission and checkpoints are available. Response reading, task context and autonomous execution are **not supported**.
+- **Chrome ChatGPT Adapter** (`chrome-chatgpt`): association, per-send-approved submission and checkpoints are available. Bounded bounded last-reply capture for Auto Pilot is supported; task context and autonomous execution are **not supported**.
 - **Local Mock Adapter**: `mock-page` (real engine against local mock tabs) and `mock-virtual` (in-process agents). Everything is supported, simulation only.
 - **Official API Adapter** (`official-api`): an interface only, with every capability *not implemented*. `OfficialApiAdapter` methods reject with `official-api-not-configured`.
 

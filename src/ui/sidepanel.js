@@ -3,6 +3,7 @@ import { usesPlanPacket } from '../orchestrator/mission-plan.js';
 import { classifyUrl, sameConversation, ERRORS, DEFAULT_SETTINGS } from '../lib/policy.js';
 import { chatProjectRelation, chatProjectLabel } from '../lib/chat-project.js';
 import { AC_DEFAULTS, AC_LIMITS, STOP_TEXT } from '../lib/auto-continue.js';
+import { AUTOPILOT_DEFAULTS, AUTOPILOT_LIMITS } from '../lib/auto-pilot.js';
 import { supports, adapterForTarget } from '../adapters/capabilities.js';
 
 import { assessWorkerEvidence } from '../orchestrator/supervision-packet.js';
@@ -26,7 +27,7 @@ if(isWorkspace){
   navigateWorkspace('projects');
   for(const a of document.querySelectorAll('.workspace-nav a[data-screen]'))a.addEventListener('click',()=>{navigateWorkspace(a.dataset.screen);if(a.id==='workspace-advanced')$('advanced-workspace').open=true;});
 }
-const state = { agents: [], settings: { ...DEFAULT_SETTINGS }, log: [], runtime: {}, pendingTab: null, livePerm: false, orch: null, taskRef: null, ac: { config: {}, runs: {} } };
+const state = { agents: [], settings: { ...DEFAULT_SETTINGS }, log: [], runtime: {}, pendingTab: null, livePerm: false, orch: null, taskRef: null, ac: { config: {}, runs: {} }, autopilot: { config: {}, runtime: {} } };
 
 function el(tag, attrs, ...kids) {
   attrs = attrs || {};
@@ -76,7 +77,7 @@ function renderAgents() {
   // re-create the buttons under the operator's pointer), and never under the operator's cursor.
   const missions=supervisionCards(state.orch);
   const dashboards=supervisorDashboards(state.orch, missions);
-  const sig = JSON.stringify([state.agents, [...readiness], state.ac, state.settings.selectedAgentId,
+  const sig = JSON.stringify([state.agents, [...readiness], state.ac, state.autopilot, state.settings.selectedAgentId,
     state.orch ? Object.entries(state.orch.agents || {}).map(([id, x]) => [id, x.name, x.role, x.projectId, x.session, x.defaultSupervisorId, x.missionDefaults?.version, state.orch.agentStates?.[id]]) : null, projectLabels(), missions, dashboards, state.orch?.supervisorQueues]);
   if (sig === agentsSig && list.childElementCount) return;
   if (list.contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]), textarea')) { agentsDeferred = true; return; }
@@ -141,6 +142,7 @@ function renderAgentItems(list, missions, dashboards) {
       reason ? el('div', { class: 'block-reason', 'data-testid': 'block-reason' }, reason) : null,
       last ? el('div', { class: 'last-action', 'data-testid': 'last-action' }, `Last action: ${last}`) : null,
       autoContinueBox(a),
+      autoPilotBox(a),
       el('div', { class: 'row', style: 'margin:0' },
         el('button', { class: 'ghost', 'data-testid': 'select', disabled: isSel, onclick: () => call('selectAgent', { agentId: a.id }).catch(showErr) }, isSel ? 'Selected' : 'Select'),
         el('button', { class: 'ghost', 'data-testid': 'show-conversation', title: 'Open or focus the saved conversation. No message is sent.', onclick: () => call('focusAgentTab', { agentId: a.id }).catch(showErr) }, 'Show conversation'),
@@ -541,6 +543,39 @@ function autoContinueBox(a) {
       el('button', { class: 'danger', 'data-testid': 'ac-stop', disabled: !active, onclick: () => call('acStop', { agentId: a.id }).catch(showErr) }, 'Stop')));
 }
 
+// ---------- Auto Pilot (per agent): orchestrator-driven mission loop ----------
+const AUTOPILOT_ERROR = {
+  'capture-failed': 'Reply capture failed',
+  'step-budget': 'Auto Pilot step budget reached — re-enable to continue',
+  'rate-cap': 'Hourly Auto Pilot send cap reached',
+  'uncertain-submission': 'An Auto Pilot send has an uncertain outcome — not retried',
+  'packet-invalid-json': 'Reply was not a valid supervision packet',
+  'packet-identity-mismatch': 'Reply packet does not match the pending unit',
+  'orchestration-paused': 'Orchestration is paused',
+};
+
+function autoPilotBox(a) {
+  const cfg = { ...AUTOPILOT_DEFAULTS, ...(state.autopilot.config[a.id] || {}) };
+  const rt = state.autopilot.runtime[a.id] || {};
+  const setCfg = (patch) => call('autoPilotConfig', { agentId: a.id, patch }).catch(showErr);
+  const toggle = el('label', { class: 'check ac-toggle' },
+    el('input', { type: 'checkbox', 'data-testid': 'autopilot-enabled', checked: cfg.enabled, onchange: (e) => setCfg({ enabled: e.target.checked }) }),
+    'Auto Pilot');
+  if (!cfg.enabled) return el('div', { class: 'ac off', 'data-testid': 'autopilot' }, toggle);
+  const packetInfo = rt.lastPacket ? ` · last packet ${rt.lastPacket.status} ${new Date(rt.lastPacket.at).toLocaleTimeString()}` : '';
+  const status = rt.lastReplyAt
+    ? `Last reply ${new Date(rt.lastReplyAt).toLocaleTimeString()}${rt.awaitingReply ? ' · awaiting reply' : ''}${packetInfo}`
+    : 'No reply captured yet';
+  return el('div', { class: 'ac', 'data-testid': 'autopilot' },
+    toggle,
+    el('div', { class: 'muted small' }, 'Auto Pilot — sends prepared mission instructions and feeds replies back to the orchestrator as supervision packets. The supervisor decides every next step.'),
+    el('label', null, 'Maximum auto steps',
+      el('input', { type: 'number', min: String(AUTOPILOT_LIMITS.stepsMin), max: String(AUTOPILOT_LIMITS.stepsMax), value: String(cfg.maxSteps), 'data-testid': 'autopilot-maxsteps', onchange: (e) => setCfg({ maxSteps: Number(e.target.value) }) })),
+    el('div', { class: 'small ac-line' }, el('span', null, 'Status ', el('strong', { 'data-testid': 'autopilot-status' }, `${status} · ${rt.stepsUsed || 0}/${cfg.maxSteps} steps`))),
+    rt.lastReplyPreview ? el('div', { class: 'small muted', 'data-testid': 'autopilot-preview', dir: 'auto' }, rt.lastReplyPreview) : null,
+    rt.lastError ? el('div', { class: 'review small', 'data-testid': 'autopilot-error' }, AUTOPILOT_ERROR[rt.lastError] || rt.lastError) : null);
+}
+
 async function loadContinuation(agentId) {
   const a = state.agents.find((x) => x.id === agentId);
   const run = state.ac.runs[agentId];
@@ -864,7 +899,7 @@ function renderController() {
   const stale=loaded && (loaded.evidenceRefreshRequired || structured) && state.taskRef.text!==loaded.prepared;
   $('cmd').readOnly = structured;
   $('btn-testmsg').disabled = structured;
-  $('btn-send').disabled = !!stale || (structured && $('cmd').value!==loaded.prepared) || !a || phase !== 'idle' || !!a.review || !$('cmd').value.trim() || (live && (!state.settings.liveEnabled || !$('live-confirm').checked));
+  $('btn-send').disabled = !!stale || (structured && $('cmd').value!==loaded.prepared) || !a || phase !== 'idle' || !!a.review || !$('cmd').value.trim() || (live && (!state.settings.liveEnabled || (state.settings.liveAutoConfirm !== true && !$('live-confirm').checked)));
   $('btn-stop').disabled = !a || phase === 'idle' || phase === 'submitting';
   const cmd = $('cmd').value.trim();
   $('preview').hidden = !(a && cmd);
@@ -888,7 +923,9 @@ function renderSettings() {
   $('btn-grant').hidden = state.livePerm;
   // Global live-send status is prominent in the header in BOTH views (workspace renderHeader mirrors this).
   const on = !!state.settings.liveEnabled;
-  $('live-badge').textContent = on ? 'Live sends ON · manual sends require confirmation' : 'Live sends OFF';
+  const autoConfirm = state.settings.liveAutoConfirm === true;
+  $('live-autoconfirm').checked = autoConfirm;
+  $('live-badge').textContent = on ? (autoConfirm ? 'Live sends ON · auto-confirm' : 'Live sends ON · manual sends require confirmation') : 'Live sends OFF';
   $('live-badge').className = `pill ${on ? 'warnp' : ''}`;
 }
 
@@ -990,6 +1027,7 @@ async function performInlineUpdate(command) {
   finally { inlineBusy = false; if(command !== 'reload') renderInlineUpdate(); else $('inline-update-refresh').disabled = false; }
 }
 $('approved-update-button').addEventListener('click', openInlineUpdate);
+$('update-banner').addEventListener('click', openInlineUpdate);
 $('inline-update-nav').addEventListener('click', openInlineUpdate);
 $('inline-update-close').addEventListener('click', () => updateDialog.close());
 updateDialog.addEventListener('close', () => clearTimeout(inlineTimer));
@@ -1011,10 +1049,11 @@ async function renderDeploy() {
     $('deploy-info').textContent = `Installed v${d.running} from the ${mode}${d.deployInfo?.previousVersion ? ` · rollback target v${d.deployInfo.previousVersion}` : ''}${h ? ` · last update ${h.from} → ${h.version}: ${h.ok ? 'health OK' : 'health check FAILED'}` : ''}`;
     const show = u && ['reload-required', 'deferred', 'incomplete', 'refused'].includes(u.state);
     $('update-banner').hidden = !show;
+    $('update-banner').style.cursor = show ? 'pointer' : '';
     if (show) $('update-banner').textContent = u.state === 'reload-required'
-      ? `DRVO ${u.deployed} is verified. When idle, click Reload on the DRVO card in Chrome Extensions.`
+      ? `DRVO ${u.deployed} is verified and ready. Click here to restart inside Update Center — no reinstall needed.`
       : u.state === 'deferred'
-      ? `DRVO ${u.deployed} is staged. Wait until no send is in progress before reloading.`
+      ? `DRVO ${u.deployed} is staged. Click here — it applies automatically once no send is in progress.`
       : `Deployed files (v${u.deployed}) were not applied: ${u.reason}. The running version v${u.running} stays active.`;
   } catch { /* service worker starting */ }
 }
@@ -1120,6 +1159,16 @@ $('live-enabled').addEventListener('change', (e) => {
     renderAll();
   });
 });
+$('live-autoconfirm').addEventListener('change', (e) => {
+  const want = e.target.checked;
+  state.settings.liveAutoConfirm = want;
+  call('setSettings', { patch: { liveAutoConfirm: want } }).catch(async (err) => {
+    showErr(err);
+    const { settings = {} } = await chrome.storage.local.get('settings');
+    state.settings = { ...DEFAULT_SETTINGS, ...settings };
+    renderAll();
+  });
+});
 $('btn-grant').addEventListener('click', async () => {
   // Must run in the page on a user gesture; Chrome shows its own permission prompt.
   try {
@@ -1136,11 +1185,11 @@ async function refreshPerm() {
 
 // ---------- state wiring (event-driven) ----------
 async function load() {
-  const { agents = [], settings = {}, log = [], autoContinue = {}, syncQueueFault = null } = await chrome.storage.local.get(['agents', 'settings', 'log', 'autoContinue','syncQueueFault']);
-  const { runtime = {}, orchestrator = null, promptReadiness = {}, autoContinueRuns = {}, syncStatus = null } = await chrome.storage.session.get(['runtime', 'orchestrator', 'promptReadiness', 'autoContinueRuns','syncStatus']);
+  const { agents = [], settings = {}, log = [], autoContinue = {}, autoPilot = {}, syncQueueFault = null } = await chrome.storage.local.get(['agents', 'settings', 'log', 'autoContinue', 'autoPilot','syncQueueFault']);
+  const { runtime = {}, orchestrator = null, promptReadiness = {}, autoContinueRuns = {}, autoPilotState = {}, syncStatus = null } = await chrome.storage.session.get(['runtime', 'orchestrator', 'promptReadiness', 'autoContinueRuns', 'autoPilotState','syncStatus']);
   state.syncQueueFault=syncQueueFault;
   state.syncStatus=syncStatus;
-  Object.assign(state, { agents, settings: { ...DEFAULT_SETTINGS, ...settings }, log, runtime, orch: orchestrator, ac: { config: autoContinue, runs: autoContinueRuns } });
+  Object.assign(state, { agents, settings: { ...DEFAULT_SETTINGS, ...settings }, log, runtime, orch: orchestrator, ac: { config: autoContinue, runs: autoContinueRuns }, autopilot: { config: autoPilot, runtime: autoPilotState.agents || {} } });
   applyReadinessMap(promptReadiness);
   await refreshPerm();
   renderAll();
@@ -1165,8 +1214,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
     }
     if (changes.log) state.log = changes.log.newValue || [];
     if (changes.autoContinue) state.ac.config = changes.autoContinue.newValue || {};
+    if (changes.autoPilot) state.autopilot.config = changes.autoPilot.newValue || {};
   }
   if (area === 'session' && changes.autoContinueRuns) state.ac.runs = changes.autoContinueRuns.newValue || {};
+  if (area === 'session' && changes.autoPilotState) state.autopilot.runtime = changes.autoPilotState.newValue?.agents || {};
   if (area === 'session' && changes.runtime) state.runtime = changes.runtime.newValue || {};
   if (area === 'session' && changes.orchestrator) state.orch = changes.orchestrator.newValue || null;
   if (area === 'session' && changes.promptReadiness) applyReadinessMap(changes.promptReadiness.newValue);

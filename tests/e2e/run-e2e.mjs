@@ -119,9 +119,10 @@ async function main() {
   // Never mutate the production seed configuration or the working tree.
   fixtureDir = await mkdtemp(path.join(tmpdir(), 'drvo-e2e-extension-'));
   for (const entry of ['manifest.json','src','icons','config']) await cp(path.join(root,entry),path.join(fixtureDir,entry),{recursive:true});
-  await writeFile(path.join(fixtureDir,'config','agents.seed.json'),JSON.stringify({agents:[{
-    name:'DRVO Test Agent',project:'Fixture',environment:'Test',conversationUrl:'https://chatgpt.com/c/00000000-0000-4000-8000-000000000001'
-  }]}));
+  await writeFile(path.join(fixtureDir,'config','agents.seed.json'),JSON.stringify({agents:[
+    {name:'DRVO Test Agent',project:'Fixture',environment:'Test',conversationUrl:'https://chatgpt.com/c/00000000-0000-4000-8000-000000000001'},
+    {name:'DRVO Project Test Agent',project:'Fixture',environment:'Test',conversationUrl:'https://chatgpt.com/g/g-p-fixture-drvo-test/c/00000000-0000-4000-8000-000000000002'}
+  ]}));
   await launch();
   await panel.waitForFunction(async ()=>(await chrome.storage.local.get('agents')).agents?.some(a=>a.name==='DRVO Test Agent'&&a.source==='seed'));
   await msg('setSettings', { patch: { armDelayMs: 500 } });
@@ -386,6 +387,8 @@ async function main() {
     assert(r1.data.code === 'live-disabled', `r1 ${JSON.stringify(r1.data)}`);
     await panel.check('[data-testid=live-enabled]');
     await panel.waitForFunction(async () => (await chrome.storage.local.get('settings')).settings.liveEnabled === true);
+    // Explicit-confirmation path is verified with auto-confirm OFF.
+    await msg('setSettings', { patch: { liveAutoConfirm: false } });
     const r2 = await msg('send', { agentId: seeded.id, command: CMD, liveConfirmed: false });
     assert(r2.data.code === 'live-not-confirmed', `r2 ${JSON.stringify(r2.data)}`);
     await selectAgent('DRVO Test Agent');
@@ -400,6 +403,21 @@ async function main() {
     assert(!(await panel.isChecked('[data-testid=live-confirm]')), 'confirmation is single-use');
     const r3 = await msg('send', { agentId: seeded.id, command: CMD, liveConfirmed: true });
     assert(r3.data.code === 'live-rate-limited', `r3 ${JSON.stringify(r3.data)}`);
+    // Auto-confirm ON: a live send needs no per-send tick and no liveConfirmed flag. Proven on the
+    // seeded PROJECT conversation (project-path binding) — all other guards still apply.
+    await msg('setSettings', { patch: { liveAutoConfirm: true } });
+    const proj = await agentByName('DRVO Project Test Agent');
+    assert(proj && proj.targetId === 'chatgpt', 'seeded project agent present');
+    const live2 = await context.newPage();
+    await live2.goto(`${proj.conversationUrl}?ui=live`);
+    await live2.waitForSelector('.composer .ProseMirror');
+    await panel.waitForFunction((id) => [...document.querySelectorAll('[data-testid=agent]')].some((e) => e.dataset.agentId === id && e.textContent.includes('Connected')), proj.id, { timeout: 20000 });
+    await panel.waitForFunction((sel) => document.querySelector(sel)?.textContent === 'Ready', `[data-agent-id="${proj.id}"] [data-testid=prompt-readiness]`, { timeout: 20000 });
+    const r4 = await msg('send', { agentId: proj.id, command: CMD });
+    assert(r4.data?.status === 'verified', `auto-confirm send ${JSON.stringify(r4.data)}`);
+    const st2 = await mockState(live2);
+    assert(st2.submitted.length === 1 && st2.submitted[0] === CMD, `auto-confirm submitted ${JSON.stringify(st2.submitted)}`);
+    await live2.close();
     await panel.uncheck('[data-testid=live-enabled]');
     await panel.screenshot({ path: path.join(evidenceDir, 'panel-live-path-intercepted.png') });
     await live.close();
@@ -519,7 +537,7 @@ async function main() {
     await panel.click('[data-testid=dlg-ok]');
     await panel.waitForFunction((id) => document.querySelector('[data-testid=agent][data-agent-id="' + id + '"] [data-testid=supervisor-summary]')?.textContent.includes('ChatGPT Supervisor'), LE.id);
     assert((await msg('orchStatus')).data.agents[LE.id].defaultSupervisorId === LS.id, 'primary Agents card persisted supervisor');
-    await msg('setSettings', { patch: { liveEnabled: true } });
+    await msg('setSettings', { patch: { liveEnabled: true, liveAutoConfirm: false } });
     await msg('orchStart'); // the previous test ended with "Stop all": nothing new is prepared until started again
     const task = (await msg('createTask', { projectId: proj, title: 'Checkout page', requirements: 'Card payments', executorId: LE.id, criteria: ['card form', 'error states'] })).data.id;
     let snap = (await msg('orchStatus')).data;
@@ -598,7 +616,7 @@ async function main() {
     assert(snap.tasks[task].agentId === LE.id && snap.agents[LE.id].conversations.length === 1, 'tasks stay with the same agent');
     assert((await msg('operatorSentManually', { unitId: ctx.id, agentId: LE.id })).ok, 'manual-send path recorded');
     assert((await msg('operatorResult', { unitId: ctx.id, result: {} })).ok);
-    await msg('setSettings', { patch: { liveEnabled: false } });
+    await msg('setSettings', { patch: { liveEnabled: false, liveAutoConfirm: true } });
     assert((await storage()).settings.liveEnabled === false, 'live setting restored to disabled');
     await ws.close(); await pE.close(); await pR.close();
     await context.unroute('https://chatgpt.com/**');
@@ -614,7 +632,8 @@ async function main() {
     await ws.waitForSelector('[data-testid=orchestration]', { state: 'visible' });
     const cells = await ws.$$eval('[data-testid=cap-cell]', (els) => els.map((e) => ({ a: e.dataset.adapter, c: e.dataset.cap, av: e.dataset.available, t: e.textContent })));
     const cell = (a, c) => cells.find((x) => x.a === a && x.c === c);
-    assert(cell('chrome-chatgpt', 'autonomousExecution').av === 'false' && cell('chrome-chatgpt', 'readResponse').av === 'false', 'ChatGPT autonomy / reading not available');
+    // ChatGPT stays non-autonomous; only bounded last-reply capture (Auto Pilot) is readable.
+    assert(cell('chrome-chatgpt', 'autonomousExecution').av === 'false' && cell('chrome-chatgpt', 'readResponse').av === 'true' && cell('chrome-chatgpt', 'taskContext').av === 'false', 'ChatGPT autonomy / task reading not available');
     assert(/per-send/.test(cell('chrome-chatgpt', 'preparedInstructions').t), 'prepared instructions need per-send approval');
     assert(cells.filter((x) => x.a === 'official-api').every((x) => x.av === 'false'), 'official API shows nothing as available');
     await msg('orchStop'); // the demo is loaded into a stopped engine, then started explicitly
