@@ -745,7 +745,14 @@ export class Orchestrator {
     const p = u.projectId ? this.state.projects[u.projectId] : null;
     if (['paused', 'stopped'].includes(this.state.run) || a?.session !== 'active' || p?.paused || this.missionHold(unitId)) throw new Error('orchestration-paused');
     this.#set(u, 'sending', { by: 'operator' });
-    return this.#checkpoint();
+    return this.#checkpoint({required:true}).catch(async () => {
+      // The caller has not entered the submission engine. Fail closed and
+      // pause only this agent; do not label the unsent message as verified.
+      this.pause(agentId,'checkpoint-error');
+      this.operatorSent(unitId,{agentId,outcome:'failed',code:'send-checkpoint-failed'});
+      await this.flush();
+      throw new Error('send-checkpoint-failed');
+    });
   }
 
   /**
@@ -1892,12 +1899,15 @@ export class Orchestrator {
     return removed;
   }
 
-  #checkpoint() {
+  #checkpoint({required=false}={}) {
     if (Object.keys(this.state.tasks).length > this.limits.compactAfterUnits) this.compact();
     if (!this.store) return Promise.resolve();
     const snap = JSON.parse(JSON.stringify(this.state));
-    this.saving = this.saving.then(() => this.store.save(snap)).catch((e) => this.#emit('checkpoint.error', { error: String(e) }));
-    return this.saving;
+    const attempt=this.saving.then(() => this.store.save(snap));
+    this.saving=attempt.catch((e) => this.#emit('checkpoint.error', { error: String(e) }));
+    // Keep the serialized save chain recoverable, but a pre-send caller must
+    // receive the failure of its own checkpoint, not a swallowed error.
+    return required?attempt:this.saving;
   }
 
   #maybeIdle() {

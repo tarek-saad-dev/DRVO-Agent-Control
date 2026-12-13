@@ -262,3 +262,38 @@ test('late COMPLETE after Stop is audit-only even with failed reported evidence'
  assert.equal(restored.state.tasks[review.id].supervisorDecision.auditOnly,true);
  assert.equal(restored.rootStatus(id),'cancelled');
 });
+
+test('failed durable pre-send checkpoint refuses submission and pauses only the affected agent',async()=>{
+ const store=new MemoryStore(),tr=new SimulatedTransport(),o=new Orchestrator({store,transport:tr});
+ o.addProject({id:'p'});
+ o.addAgent({id:'w',projectId:'p',role:'executor',adapterId:'chrome-chatgpt'});
+ o.addAgent({id:'s',projectId:'p',role:'supervisor',adapterId:'chrome-chatgpt'});
+ o.createTask({id:'wf-checkpoint',projectId:'p',title:'Workflow',executorId:'w',supervisorId:'s',mission,plan:true});
+ const id='wf-checkpoint#plan';
+ await o.flush();
+ const save=store.save.bind(store);
+ let fail=true;
+ store.save=async state=>{
+   if(fail&&state.tasks[id]?.status==='sending'){fail=false;throw Error('fixture disk failure');}
+   return save(state);
+ };
+ let submitted=0;
+ await assert.rejects(async()=>{
+   await o.beginOperatorSend(id,'s');
+   submitted++;
+ },/send-checkpoint-failed/);
+ assert.equal(submitted,0);
+ assert.equal(o.state.agents.s.session,'paused');
+ assert.equal(o.state.agents.s.pausedReason,'checkpoint-error');
+ assert.equal(o.state.agents.w.session,'active');
+ assert.equal(o.state.tasks[id].attempts,0);
+ assert.ok(['queued','awaiting-operator'].includes(o.state.tasks[id].status));
+ const restored=await Orchestrator.restore({store,transport:new SimulatedTransport()});
+ assert.equal(restored.state.agents.s.session,'paused');
+ assert.equal(restored.state.tasks[id].attempts,0);
+ assert.equal(restored.resume('s'),true);
+ assert.equal(restored.state.tasks[id].status,'awaiting-operator');
+ await restored.beginOperatorSend(id,'s');
+ assert.equal((await store.load()).tasks[id].status,'sending');
+ assert.equal(tr.sent.length,0);
+});

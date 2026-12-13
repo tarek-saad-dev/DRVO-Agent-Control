@@ -1,5 +1,9 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## v0.6.0 pre-send checkpoint candidate — PR #36
+
+Added fault-injection coverage for rejected pre-send persistence, no submission callback, scoped agent pause, restart recovery and a later successful durable claim. Previous 8e5640109140ab38dc6874fb05f8264591836ce4 unit, backend tests and release-build steps passed on run 49063628087 at observation; full regression pending. New candidate CI pending. No live send or production changes.
+
 ## v0.6.0 accepted plan evidence candidate — PR #36
 
 Exact previous candidate d96f5bb0282fdced204eafef25696748f459a1eb passed Clean build 49062302435 including full regression and Windows backend. Expanded fixtures cover accepted plan evidence, rejected/duplicate packets, cancelled-plan restore and SQL task JSON projection. New candidate checks pending. No live reply collection or deployment demonstrated.

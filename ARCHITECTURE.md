@@ -1,5 +1,9 @@
 # Architecture — DRVO Agent Control 0.2.5 (Phase 02 + readiness and Auto Continue)
 
+## Required pre-send checkpoint (v0.6.0 candidate)
+
+A task-associated operator send now propagates failure of its own durable `sending` checkpoint to the caller, before the submission engine is entered. The save chain remains recoverable; the affected agent pauses and the failed attempt is recorded as not sent. A later explicitly authorized send must pass the same persistence check. This does not change transport capabilities or grant new live execution authority. Other checkpoint callers retain their existing behavior.
+
 ## Accepted plan evidence (v0.6.0 candidate)
 
 A validated operator-recorded mission plan retains its normalized subtasks, project/agent/mission identity, receipt time and audit-only disposition on the existing plan unit. The existing SQL task JSON projection includes this record. A late plan after cancellation remains evidence only and cannot create child tasks. Rejected or repeated packets do not replace it. No raw chat transcript, additional queue, dependency or migration is introduced. This does not acquire live replies.
