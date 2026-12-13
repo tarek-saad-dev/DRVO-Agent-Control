@@ -259,3 +259,22 @@ test('rejected snapshot write cannot advance the persisted fingerprint',async()=
  assert.equal(c._local.syncOutbox.length,2);
  assert.notEqual(c._local.syncOutbox[0].key,c._local.syncOutbox[1].key);
 });
+
+test('validated inbox replies preserve Arabic text, deduplicate and reject rebound chats', async () => {
+  globalThis.chrome = mkChrome();
+  const sync = await import('../../src/lib/sync.js?inbox');
+  const conversationId = '00000000-0000-4000-8000-000000000001';
+  const url = 'https://chatgpt.com/g/g-p-test/c/' + conversationId;
+  const raw = JSON.stringify({ summary: 'تم التنفيذ', unitId: 'task-1' });
+  chrome._local.agents = [{ id: 'worker', targetId: 'chatgpt', conversationId }];
+  assert.equal(await sync.archiveImportedReply('worker', url, raw), true);
+  assert.equal(await sync.archiveImportedReply('worker', url, raw), true);
+  chrome._local.agents[0].conversationId = 'changed';
+  assert.equal(await sync.archiveImportedReply('worker', url, raw), false);
+  assert.equal(chrome._local.syncOutbox.length, 1);
+  const event = chrome._local.syncOutbox[0];
+  assert.equal(event.type, 'message.append');
+  assert.equal(event.payload.content, raw);
+  assert.equal(event.payload.conversationId, conversationId);
+  assert.equal(event.payload.source, 'operator-import');
+});

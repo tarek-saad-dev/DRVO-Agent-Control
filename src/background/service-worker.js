@@ -23,7 +23,7 @@ import { resolveBinding, connectionFromCode } from '../lib/binding.js';
 import { createConversationRecovery } from '../lib/conversation-recovery.js';
 import { History, ChromeHistoryBackend, classifyRecord } from '../lib/history.js';
 import * as engine from '../lib/engine.js';
-import { startSync, recordEngineEvent, fetchContext, recordLog, fetchQueue, fetchHub, reportExecutionSent, bfetch } from '../lib/sync.js';
+import { archiveImportedReply, startSync, recordEngineEvent, fetchContext, recordLog, fetchQueue, fetchHub, reportExecutionSent, bfetch } from '../lib/sync.js';
 import { chromeAdapter } from '../adapters/browser-adapter.js';
 import { isReadyForNextPrompt } from '../lib/readiness.js';
 import { HINT_TYPE, createReadinessMonitor, publishReadiness } from '../lib/readiness-monitor.js';
@@ -467,6 +467,15 @@ async function storageGuard() {
   }
 }
 
+async function persistImportedReply(o, unitId, raw) {
+  const agentId = o.state.tasks[unitId].agentId;
+  const url = o.state.agents[agentId].conversation?.url;
+  await o.flush({ required: true });
+  if (!url || classifyUrl(url).targetId !== 'chatgpt') return;
+  const queued = await archiveImportedReply(agentId, url, raw).catch(() => false);
+  if (!queued) throw new Error('Result recorded, but reply archive was not queued. Check the conversation binding and local storage. Do not reimport.');
+}
+
 const newId = (prefix) => `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const audit = (event, msg, extra = {}) => log(event, msg, extra);
 
@@ -692,13 +701,13 @@ const orchHandlers = {
   async supervisorInboxPacket({ supervisorId, raw }) {
     const o = await getOrch();
     const result = o.supervisorInboxPacket(supervisorId, raw);
-    await o.flush({required:true});
+    await persistImportedReply(o, result.unitId, raw);
     return result;
   },
   async operatorPacket({ unitId, raw }) {
     const o = await getOrch();
     const status = o.operatorPacket(unitId, raw);
-    await o.flush({required:true});
+    await persistImportedReply(o, unitId, raw);
     return status;
   },
   async operatorResult({ unitId, result }) {
