@@ -46,5 +46,6 @@ test('invalid supervisor plan never creates or sends worker steps',async()=>{
   assert.equal(s.tasks['invalid#plan'].status,'failed');
   assert.deepEqual(s.tasks.invalid.children,[]);
   assert.deepEqual(tr.sent.map(x=>x.agentId),['s']);
-  assert.notEqual(s.rootStatus.invalid,'accepted');
+  assert.equal(s.rootStatus.invalid,'blocked');
+  assert.match(s.nextActions.invalid.text,/Planning did not complete/);
 });

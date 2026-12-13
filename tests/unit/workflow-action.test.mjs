@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {workflowAction} from '../../src/lib/workflow-action.js';
+function fixture(){
+ const root={id:'wf',projectId:'p'},u={id:'plan',rootId:'wf',agentId:'s',projectId:'p',status:'awaiting-operator',prepared:'Plan'};
+ return {root,state:{run:'idle',tasks:{wf:root,plan:u},projects:{p:{id:'p'}},agents:{s:{session:'active',availability:{ok:true}}},rootStatus:{wf:'planning'},nextActions:{wf:{unitId:'plan',text:'Send plan'}}}};
+}
+test('workflow action exposes scoped pause and preserves existing send gate',()=>{
+ const {state,root}=fixture();
+ assert.equal(workflowAction(state,root).kind,'send');
+ state.run='paused';assert.equal(workflowAction(state,root).kind,'global');
+ state.run='idle';state.projects.p.paused=true;assert.equal(workflowAction(state,root).kind,'project');
+ state.projects.p.paused=false;root.missionPaused=true;assert.equal(workflowAction(state,root).kind,'mission');
+ root.missionPaused=false;state.agents.s.session='paused';assert.equal(workflowAction(state,root).kind,'details');
+});
+test('already-sent response remains recordable while paused; unknown never offers send',()=>{
+ const {state,root}=fixture();state.run='paused';state.tasks.plan.status='awaiting-response';state.nextActions.wf.record=true;
+ assert.equal(workflowAction(state,root).kind,'record');
+ state.tasks.plan.status='needs-review';assert.equal(workflowAction(state,root).kind,'details');
+ state.rootStatus.wf='cancelled';assert.equal(workflowAction(state,root).kind,'done');
+});
+test('closed eligible chat can be reopened without triggering a send',()=>{
+ const {state,root}=fixture();state.tasks.plan.status='queued';state.agents.s.availability={ok:false,reason:'tab-closed'};
+ assert.equal(workflowAction(state,root).kind,'open');
+ state.tasks.plan.waitingOn=['dep'];assert.equal(workflowAction(state,root).kind,'details');
+});

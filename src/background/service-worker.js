@@ -702,7 +702,7 @@ const orchHandlers = {
     // Manual acknowledgement must never claim an in-flight engine send.
     if (u.status !== 'awaiting-operator') throw new Error('not-awaiting-send');
     const root = o.state.tasks[u.rootId];
-    if (root?.mission && ['work','review'].includes(u.kind)) {
+    if (root?.mission && ['work','review','plan'].includes(u.kind)) {
       await assertRegisteredChatPair(root.agentId, root.supervisorId);
     }
     // Recheck after asynchronous binding resolution. Another view may have claimed the step.
@@ -914,11 +914,13 @@ const handlers = {
     if (u.agentId !== agentId) { await log('command.rejected', `Instruction ${unitId} belongs to another agent`, { agentId, level: 'warn' }); throw new Error('wrong-task-association'); }
     if (u.status !== 'awaiting-operator') throw new Error('not-awaiting-send');
     const missionRoot=o.state.tasks[u.rootId];
-    const structuredMission = missionRoot?.mission && ['work','review'].includes(u.kind);
+    const structuredMission = missionRoot?.mission && ['work','review','plan'].includes(u.kind);
     if (structuredMission) await assertRegisteredChatPair(missionRoot.agentId,missionRoot.supervisorId);
     if (u.evidenceRefreshRequired && preparedText!==u.prepared) throw new Error('mission-reload-updated-instruction');
     if (structuredMission && (!u.prepared || preparedText !== u.prepared || command !== u.prepared)) throw new Error('mission-instruction-modified');
-    await o.beginOperatorSend(unitId, agentId); // throws orchestration-paused when global/project/agent is paused
+    if (o.state.tasks[unitId]!==u || u.agentId!==agentId || u.status!=='awaiting-operator') throw Error('not-awaiting-send');
+    if (structuredMission && (u.prepared!==command || u.prepared!==preparedText))throw Error('mission-instruction-modified');
+    await o.beginOperatorSend(unitId, agentId); // existing global/project/agent/mission gate
     let r;
     try {
       const root=o.state.tasks[u.rootId];

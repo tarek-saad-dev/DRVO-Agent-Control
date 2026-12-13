@@ -1092,7 +1092,12 @@ export class Orchestrator {
     if (this.#rootAccepted(rootId)) return 'accepted';
     if (r.missionPaused) return 'paused';
     if (r.kind === 'group') {
-      if (!r.children.length) return this.state.tasks[`${rootId}#plan`] ? 'planning' : 'queued';
+      if (!r.children.length) {
+        const plan=this.state.tasks[`${rootId}#plan`];
+        if(plan?.status==='needs-review')return 'needs-review';
+        if(['failed','blocked','cancelled'].includes(plan?.status))return 'blocked';
+        return plan ? 'planning' : 'queued';
+      }
       const st = r.children.map((c) => this.rootStatus(c));
       for (const k of ['needs-review', 'blocked', 'awaiting-approval']) if (st.includes(k)) return k;
       return st.some((x) => x !== 'queued') ? 'in-progress' : 'queued';
@@ -1116,9 +1121,15 @@ export class Orchestrator {
     if (r.kind === 'group') {
       if (!r.children.length) {
         const plan = this.state.tasks[`${rootId}#plan`];
+        if(plan&&['failed','cancelled'].includes(plan.status))return {actor:'operator',text:'Planning did not complete — inspect the plan or cancel this workflow.',unitId:plan.id};
         return plan ? this.#unitAction(plan) : { actor: 'operator', text: 'Add subtasks' };
       }
-      for (const c of r.children) if (!this.#rootAccepted(c)) { const n = this.nextAction(c); if (n.actor) return { ...n, text: `${this.state.tasks[c].title}: ${n.text}` }; }
+      const candidates=r.children.filter(c=>!this.#rootAccepted(c)).map(c=>({id:c,next:this.nextAction(c)}));
+      // Prefer an outstanding response/send over queued siblings; don't point at
+      // a dependency-waiting child when another child has an actionable step.
+      const priority=n=>{const u=this.state.tasks[n.unitId];return ['needs-review','awaiting-response','sending','dispatching'].includes(u?.status)?0:n.actor==='operator'?1:n.actor?2:3;};
+      candidates.sort((a,b)=>priority(a.next)-priority(b.next));
+      for(const {id:c,next:n} of candidates)if(n.actor)return {...n,text:`${this.state.tasks[c].title}: ${n.text}`};
       return { actor: null, text: 'Waiting for subtasks' };
     }
     if (r.missionPaused) {

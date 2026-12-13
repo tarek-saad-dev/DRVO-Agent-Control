@@ -5,6 +5,7 @@ import { ADAPTERS, CAPABILITIES, capabilityCell } from '../adapters/capabilities
 import { STOP_TEXT } from '../lib/auto-continue.js';
 import { initProjectOnboarding } from './project-onboarding-ui.js';
 import { workflowCandidates, buildWorkflowSpec } from '../lib/workflow-setup.js';
+import { workflowAction } from '../lib/workflow-action.js';
 import { discoverProjectTeams, teamSetupOptions, validateTeamSetup, boardLane, projectTeamMap, indexBoardUnits } from '../lib/project-cockpit.js';
 
 const AGENT_CONN_LABEL = {
@@ -169,15 +170,68 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     $('workflow-setup-body').replaceChildren(form);workflowDialog.showModal();
   }
   $('new-workflow').addEventListener('click',()=>{if(selProject)openWorkflow(selProject);});
+  let directBusy=false;
+  const direct=$('workflow-send');
+  $('workflow-send-close').addEventListener('click',()=>{if(!directBusy)direct.close();});
+  direct.addEventListener('cancel',e=>{if(directBusy)e.preventDefault();});
+  function confirmWorkflowSend(unitId){
+    const u=snap()?.tasks[unitId];
+    if(!u||u.status!=='awaiting-operator'||!u.prepared||direct.open||directBusy)return;
+    const reg=state.agents.find(a=>a.id===u.agentId);
+    if(!reg||reg.review)return setStatus('Resolve the chat identity or previous unknown submission first.','warn');
+    const text=u.prepared, agentId=u.agentId;
+    const feedback=$('workflow-send-feedback');
+    const send=el('button',{class:'primary','data-testid':'workflow-send-confirm',disabled:!state.settings.liveEnabled||!state.livePerm},'Confirm & send once');
+    feedback.textContent='';
+    $('workflow-send-body').replaceChildren(
+      el('p',null,'Destination: '+reg.name),
+      el('p',{class:'small muted'},reg.conversationUrl),
+      el('pre',{class:'workflow-message','data-testid':'workflow-send-preview'},text),
+      el('p',{class:'small muted'},state.settings.liveEnabled&&state.livePerm?'This confirms this exact message, once.':'Live sending is disabled or site access is missing. Review Settings.'),
+      send);
+    send.addEventListener('click',async()=>{
+      if(directBusy)return;
+      // Do not load, select or modify the separate command controller draft.
+      directBusy=true;send.disabled=true;$('workflow-send-close').disabled=true;feedback.textContent='Validating…';
+      try{
+        const fresh=await call('orchStatus'),current=fresh.tasks[unitId];
+        if(!current||current.agentId!==agentId||current.status!=='awaiting-operator'||current.prepared!==text)throw Error('Instruction changed. Close and review the new step.');
+        const root=fresh.tasks[current.rootId];
+        const action=workflowAction(fresh,root);
+        if(action.kind!=='send'||action.unitId!==unitId)throw Error(action.text||'Step is not ready.');
+        const r=await call('send',{agentId,unitId,command:text,preparedText:text,liveConfirmed:true});
+        feedback.textContent=r.status==='verified'?'Sent once and verified. Record the response when available.':(r.message||r.code||r.status);
+        if(r.status==='verified')setStatus('Workflow message sent once and verified.','ok');
+        state.orch=await call('orchStatus');render();
+      }catch(e){feedback.textContent=e.message;}
+      finally{directBusy=false;$('workflow-send-close').disabled=false;}
+      // No retry button in this dialog, including after an unknown outcome.
+    });
+    direct.showModal();
+  }
+  function workflowActionButton(action,root){
+    const button=(label,fn)=>el('button',{class:'primary','data-testid':'workflow-next',onclick:fn},label);
+    switch(action.kind){
+      case 'done':return null;
+      case 'send':return button('Review & send',()=>confirmWorkflowSend(action.unitId));
+      case 'record':return button('Record response',()=>{const u=snap()?.tasks[action.unitId];if(u?.status==='awaiting-response')recordResult(u);});
+      case 'open':return button('Open next chat',()=>act(call('focusAgentTab',{agentId:action.agentId})));
+      // Global resume has cross-project effects; show a separate explicit choice
+      // instead of silently resuming on behalf of this workflow.
+      case 'global':return button('Review global controls',()=>{navigateWorkspace('advanced');$('advanced-workspace').open=true;$('orch-run').scrollIntoView({block:'center'});});
+      case 'project':return button('Resume this project',()=>act(call('orchResumeProject',{projectId:action.projectId})));
+      case 'mission':return button('Resume this mission',()=>act(call('setMissionPaused',{taskId:action.taskId,paused:false})));
+      default:return button('View details',()=>openTask(snap()?.tasks[snap()?.tasks[action.unitId]?.rootId]||root));
+    }
+  }
   function renderWorkflowOverview(s){
     const node=$('workflow-overview');
     const groups=Object.values(s.tasks).filter(t=>t.id===t.rootId&&t.id.startsWith('wf-')&&t.kind==='group'&&t.projectId===selProject);
     node.hidden=!groups.length;
     node.replaceChildren(...groups.map(root=>{
       const progress=s.progress.tasks[root.id]||{percent:0,verified:0,items:0};
-      const active=[root,...(root.children||[]).map(id=>s.tasks[id]).filter(Boolean)]
-        .find(t=>!['accepted','cancelled'].includes(s.rootStatus[t.id])&&s.nextActions[t.id]?.unitId)||root;
-      const next=s.nextActions[active.id]||{};
+      const next=workflowAction(s,root);
+      const active=s.tasks[s.tasks[next.unitId]?.rootId]||root;
       const peer=(id,role,cls='')=>el('div',{class:'workflow-peer '+cls},el('div',null,el('div',{class:'small muted'},role),el('strong',null,agentName(id))),
         state.agents.some(a=>a.id===id)?el('button',{class:'ghost',onclick:()=>act(call('focusAgentTab',{agentId:id}))},'Open chat'):null);
       return el('article',{class:'workflow-card','data-testid':'workflow-card','data-workflow-id':root.id},
@@ -188,7 +242,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
         peer(root.agentId,'WORKER','workflow-worker'),
         el('div',{class:'small'},active===root?'Planning and coordination':active.title),
         el('div',{class:'small muted'},next.text||'No instruction ready.'),
-        el('button',{class:'ghost',onclick:()=>openTask(active)},'View next step'));
+        workflowActionButton(next,root));
     }));
   }
   $('onboarding-add-chat').addEventListener('click',()=>{if(selProject)onboarding.open(selProject);});

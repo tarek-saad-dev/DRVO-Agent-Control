@@ -542,6 +542,25 @@ try {
   for(const {tab} of fresh)assert.equal(await tab.evaluate(()=>window.__mock?.submitted?.length),0);
   assert.deepEqual(cockpitErrors,[]);
   console.log('PASS scratch project, supervisor-only start, real URL binding, worker linking and focused pages; no sends');
+  // Workflow uses saved identities, not the current tab. Exercise actual packaged UI.
+  for(const {tab} of fresh)await tab.close();
+  await page.bringToFront();
+  await page.locator('#new-workflow').click();
+  const worker=members.find(a=>a.role==='executor');
+  assert.equal(await page.locator('[data-testid=workflow-supervisor]').inputValue(),sup.id);
+  assert.equal(await page.locator('[data-testid=workflow-worker]').inputValue(),worker.id);
+  await page.locator('[data-testid=workflow-goal]').fill('Review essential treasury logic');
+  await page.locator('[data-testid=workflow-prepare]').click();
+  await page.locator('[data-testid=workflow-card]').waitFor();
+  const workflow=(await request('orchStatus')).data;
+  const wf=Object.values(workflow.tasks).find(t=>t.id.startsWith('wf-')&&t.id===t.rootId&&t.projectId===scratch.id);
+  assert.ok(wf);assert.equal(workflow.tasks[wf.id+'#plan'].agentId,sup.id);
+  assert.deepEqual(wf.children,[]);
+  assert.equal((await page.evaluate(()=>chrome.storage.local.get('settings'))).settings.liveEnabled,false);
+  assert.match(await page.locator('[data-testid=workflow-progress]').textContent(),/Plan pending/);
+  assert.equal((await request('prepareWorkflow',{projectId:scratch.id,supervisor:sup.id,worker:worker.id,title:'Duplicate',goal:'Duplicate',strategy:'fast'})).ok,false);
+  assert.deepEqual(cockpitErrors,[]);
+  console.log('PASS workflow setup from closed saved chats, supervisor-first group, truthful progress, duplicate active workflow refusal; no sends');
 
 
 

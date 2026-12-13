@@ -605,3 +605,6 @@ Added tests for durable failed head retention and recovery, bounded capacity pro
 
 ## Workflow setup candidate
 Two pure unit regressions cover closed registered tabs, saved links, role/project isolation, invalid input, and explicit non-autonomous capability. New setup and compact group overview are not yet verified in the packaged browser. No live send or production change.
+
+## Workflow next-action candidate
+Added pure scoped action tests and extended packaged setup regression to closed saved tabs, supervisor-first plan creation and duplicate active-workflow refusal. Invalid-plan status regression now expects blocked. Direct review/send uses existing live guard; live verification and latest CI pending.
