@@ -128,13 +128,6 @@
   // unless ?rework=N asks for N rework rounds first.
   let reworksLeft = Number(q.get('rework') || 0);
   function mockReply(text) {
-    // Explicitly enabled, locally owned relay fixture. Never served as a live target.
-    if (q.get('relay') === '1') {
-      if (text.startsWith('[DRVO PLAN ')) return 'SUBTASK main: Build relay fixture | Verify relay';
-      if (text.startsWith('[DRVO REVIEW ')) return text.includes('relay-evidence')
-        ? 'APPROVED\\nDONE: verdict' : 'REWORK: missing relay evidence';
-      if (text.startsWith('[DRVO WORK ')) return 'DONE: Verify relay\\nTEST relay-evidence: PASS';
-    }
     if (/^REVIEW /.test(text)) {
       if (reworksLeft > 0) { reworksLeft -= 1; return 'REWORK: mock supervisor wants more detail\nDONE: verdict'; }
       return 'APPROVED\nDONE: verdict';

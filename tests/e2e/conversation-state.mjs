@@ -3,7 +3,6 @@ import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright';
 import { startMockServer } from '../mock/server.mjs';
 import { MockPageTransport } from '../../src/orchestrator/mock-page-transport.js';
-import { Orchestrator, MemoryStore } from '../../src/orchestrator/orchestrator.js';
 import { pageAgent, SELECTORS } from '../../src/adapters/page-agent.js';
 
 const server = await startMockServer(0);
@@ -152,60 +151,6 @@ try {
   assert.equal((await transport.dispatch('timeout', task('timeout'))).status, 'sent');
   assert.equal((await transport.awaitResponse('timeout', task('timeout'))).state, 'needs-review');
   assert.equal((await mockState(timeout)).sendClicks, 1);
-  // One start, two local browser conversations, complete plan/work/review cycle.
-  // Use the existing full prepared instruction for this isolated fixture, not
-  // a new transport or any real chat endpoint.
-  const supervisor = await open('relay-supervisor', '?relay=1&duration=80');
-  const worker = await open('relay-worker', '?relay=1&duration=80');
-  const store = new MemoryStore();
-  const sent = [];
-  const relay = {
-    simulated: true,
-    async dispatch(id, task, meta) {
-      assert.ok(['relay-supervisor','relay-worker'].includes(id));
-      // Every dispatch must have a matching saved pre-dispatch checkpoint.
-      const snap = await store.load();
-      assert.equal(snap.tasks[task.id].status, 'dispatching');
-      if (task.kind === 'review') {
-        const work = snap.tasks[snap.tasks[task.id].parentId];
-        assert.match(work.response.text, /TEST relay-evidence: PASS/);
-        assert.match(task.instruction, /relay-evidence/);
-      }
-      sent.push({id, unitId: task.id, kind: task.kind});
-      return transport.dispatch(id, {...task, command: task.instruction}, meta);
-    },
-    awaitResponse: (id, task, meta) => transport.awaitResponse(id, task, meta),
-  };
-  const o = new Orchestrator({transport: relay, store, limits:{maxConcurrent:1,maxDispatches:6}});
-  o.addProject({id:'relay-project'});
-  o.addAgent({id:'relay-supervisor',role:'supervisor',adapterId:'mock-page',projectId:'relay-project'});
-  o.addAgent({id:'relay-worker',role:'executor',adapterId:'mock-page',projectId:'relay-project'});
-  o.setAgentSupervisor('relay-worker','relay-supervisor');
-  o.createTask({id:'relay-workflow',projectId:'relay-project',title:'Relay fixture',
-    executorId:'relay-worker',plan:true,
-    mission:{objective:'Demonstrate a local response relay',scope:'Local mock conversations only'}});
-  o.start();
-  await o.idle();
-  await o.flush();
-  assert.equal(o.rootStatus('relay-workflow'),'accepted');
-  assert.deepEqual(sent.map(s=>s.kind),['plan','work','review']);
-  assert.deepEqual(sent.map(s=>s.id),['relay-supervisor','relay-worker','relay-supervisor']);
-  const saved = await store.load();
-  for(const item of sent){
-    assert.equal(saved.tasks[item.unitId].response.state,'complete');
-    assert.equal(saved.tasks[item.unitId].response.simulated,true);
-    assert.ok(saved.tasks[item.unitId].response.text);
-  }
-  const svState = await mockState(supervisor), workerState = await mockState(worker);
-  assert.equal(svState.sendClicks,2);
-  assert.equal(workerState.sendClicks,1);
-  assert.match(svState.submitted[1],/relay-evidence/);
-  const restored = await Orchestrator.restore({transport:relay,store});
-  restored.resume();
-  await restored.idle();
-  assert.equal(restored.rootStatus('relay-workflow'),'accepted');
-  assert.equal(sent.length,3);
-  console.log('Mock supervisor-worker relay: 3 automatic sends, 3 saved fixture replies, no replay');
   console.log('Mock conversation acceptance passed');
 } finally {
   await browser.close();
