@@ -9,6 +9,17 @@ const OUTBOX_MAX = 3000;
 const BATCH = 50;
 const MAX_TRIES = 5;
 const RETRY_MS = 15_000;
+// Only explicitly disposable observations may be evicted. Unknown event types
+// keep the old bounded-failure behaviour, but are not evictable on capacity.
+const disposable = e => e.type === 'runtime.state' || (e.type === 'event.log' && !e.payload?.audit);
+const durable = e => ['agent.upsert','settings.upsert','orchestrator.snapshot','message.append','command.record','checkpoint.add','summary.add','execution.sent','run.upsert','cycle.upsert'].includes(e.type) || (e.type==='event.log' && !!e.payload?.audit);
+const FAULT_KEY = 'syncQueueFault';
+async function recordQueueFault(type, key, reason) {
+  const fault = { type, key, reason, at: Date.now() };
+  // Fixed-size persistent warning, not a second queue or a copy of message content.
+  try { await chrome.storage.local.set({ [FAULT_KEY]: fault }); } catch {}
+  await setStatus({ state: 'blocked', fault });
+}
 
 const TOKEN_KEY = 'backendToken';
 let tokenCache = null;
@@ -52,15 +63,28 @@ async function setStatus(patch) {
   } catch { /* status is informational */ }
 }
 
-/** Queue one event. Fire-and-forget: a sync problem must never affect sending or readiness. */
+/** Queue one event. A false return and persistent fault indicate a record was not queued.
+ * Existing callers may remain best-effort; never silently evict accepted durable records.
+ */
 export function enqueue(type, payload, key) {
   return locked(async () => {
     const box = await readBox();
-    if (box.some((e) => e.key === key)) return;
-    box.push({ key, type, at: Date.now(), payload, tries: 0 });
-    if (box.length > OUTBOX_MAX) box.splice(0, box.length - OUTBOX_MAX);
-    await writeBox(box);
-  }).then(scheduleFlush).catch(() => {});
+    if (box.some(e => e.key === key)) return true;
+    const event = { key, type, at: Date.now(), payload, tries: 0 };
+    if (box.length >= OUTBOX_MAX) {
+      // Don't remove the head while a request could be in flight; it may be
+      // acknowledged by the backend. Prefer dropping only later observations.
+      const index = box.findIndex((e,i) => i >= BATCH && disposable(e));
+      if (index < 0 || disposable(event)) {
+        if (!disposable(event)) await recordQueueFault(type,key,'outbox-capacity');
+        return false;
+      }
+      box.splice(index,1);
+    }
+    await writeBox([...box,event]);
+    return true;
+  }).then(ok => { if(ok) scheduleFlush(); return ok; })
+    .catch(async () => { if(!disposable({type,payload})) await recordQueueFault(type,key,'outbox-write-failed'); return false; });
 }
 
 let timer = null;
@@ -76,7 +100,11 @@ export function flush() { return (flushing ||= doFlush().finally(() => { flushin
 async function doFlush() {
   for (let guard = 0; guard < 200; guard++) {
     const box = await readBox();
-    if (!box.length) { await setStatus({ state: 'synced', pending: 0, at: Date.now() }); return; }
+    if (!box.length) {
+      const fault = (await chrome.storage.local.get(FAULT_KEY))[FAULT_KEY] || null;
+      await setStatus({ state: fault ? 'blocked' : 'synced', fault, pending: 0, blockedEvent: null, at: Date.now() });
+      return;
+    }
     const batch = box.slice(0, BATCH);
     let results;
     try {
@@ -86,7 +114,13 @@ async function doFlush() {
         signal: AbortSignal.timeout(15_000),
       });
       if (!r.ok) throw new Error(r.status === 401 ? 'unpaired' : `http-${r.status}`);
-      results = (await r.json()).results || [];
+      results = (await r.json()).results;
+      // A receipt must correspond to the sent batch in order. Missing or
+      // malformed receipts never acknowledge records or cause a tight loop.
+      if (!Array.isArray(results) || !results.length || results.length > batch.length ||
+        results.some((x,i)=>!x || x.key!==batch[i].key || !['applied','duplicate','failed'].includes(x.status) ||
+          (x.status==='failed' && i!==results.length-1)) ||
+        (results.length<batch.length && results.at(-1).status!=='failed')) throw Error('invalid-sync-receipts');
     } catch (e) {
       await setStatus({ state: 'offline', pending: box.length, error: String(e?.message || e).slice(0, 120), at: Date.now() });
       scheduleFlush(RETRY_MS);
@@ -94,22 +128,33 @@ async function doFlush() {
     }
     const done = new Set(results.filter((x) => x.status === 'applied' || x.status === 'duplicate').map((x) => x.key));
     const failed = results.find((x) => x.status === 'failed');
+    let blockedEvent = null;
     await locked(async () => {
       const cur = await readBox();
       const next = [];
       for (const e of cur) {
         if (done.has(e.key)) continue;
         if (failed && e.key === failed.key) {
-          e.tries = (e.tries || 0) + 1;
-          if (e.tries >= MAX_TRIES) { await setStatus({ lastDropped: { key: e.key, type: e.type, error: failed.error, at: Date.now() } }); continue; }
+          e.tries = Math.min(MAX_TRIES,(e.tries || 0) + 1);
+          if (e.tries >= MAX_TRIES) {
+            if (durable(e)) {
+              blockedEvent = { key: e.key, type: e.type, error: String(failed.error||'').slice(0,160) };
+            } else {
+              await setStatus({ lastDropped: { key: e.key, type: e.type, error: failed.error, at: Date.now() } });
+              continue;
+            }
+          }
         }
         next.push(e);
       }
       await writeBox(next);
     });
     if (failed) {
-      await setStatus({ state: 'error', error: String(failed.error || '').slice(0, 160), at: Date.now() });
-      scheduleFlush(RETRY_MS);
+      await setStatus({ state: blockedEvent ? 'blocked' : 'error', blockedEvent, pending: (await readBox()).length, error: String(failed.error || '').slice(0, 160), at: Date.now() });
+      // Retain a failed durable head and its dependent records in FIFO order.
+      // Stop periodic retry after the bound. A later enqueue or explicit flush
+      // can attempt recovery, with the same receipt keys.
+      if(!blockedEvent) scheduleFlush(RETRY_MS);
       return;
     }
   }

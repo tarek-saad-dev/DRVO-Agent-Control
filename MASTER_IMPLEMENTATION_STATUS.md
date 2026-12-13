@@ -1,5 +1,8 @@
 # DRVO implementation status
 
+## v0.6.0 P0 — sync safety
+Retain already queued durable records after failure/capacity, reject invalid receipts and show a persistent fault on refused new records. One bounded FIFO, schema unchanged. Remaining: transactional transport result ingestion, recoverable capacity/write failures and supported automatic real chat communication. CI pending.
+
 ## v0.6.0 P0 — persistence projection
 Backend candidate 0.3.9 (schema 6 unchanged). Existing task JSON read model now includes mission and per-round worker/supervisor structured results and provenance. Fixed loss of dirty snapshot categories in the existing outbox scheduler. No automatic live result ingestion or change in the execution authority. SQL outbox durability and supported transport remain open; latest CI and actual SQL round-trip pending.
 

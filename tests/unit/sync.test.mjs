@@ -109,3 +109,55 @@ test('token: pairs once while the window is open, sends X-DRVO-Token, drops it o
   assert.equal(chrome._local.backendToken, undefined);
   assert.equal(chrome._local.syncOutbox.length, 1);
 });
+
+test('durable failed head stays queued after retry bound; ordered recovery uses same keys', async()=>{
+  globalThis.chrome=mkChrome();
+  let healthy=false; const sent=[];
+  globalThis.fetch=async(url,init)=>{
+    const batch=JSON.parse(init.body).events;
+    sent.push(batch.map(x=>x.key));
+    return {ok:true,json:async()=>({results:healthy?batch.map(e=>({key:e.key,status:'applied'})):[{key:batch[0].key,status:'failed',error:'temporary-db-error'}]})};
+  };
+  const sync=await import('../../src/lib/sync.js?durable');
+  await sync.enqueue('message.append',{content:'accepted result'},'result');
+  await sync.enqueue('orchestrator.snapshot',{state:{run:'paused'}},'state');
+  for(let i=0;i<6;i++)await sync.flush();
+  assert.deepEqual(chrome._local.syncOutbox.map(e=>e.key),['result','state']);
+  assert.equal(chrome._session.syncStatus.state,'blocked');
+  assert.equal(chrome._session.syncStatus.blockedEvent.key,'result');
+  assert.equal(chrome._local.syncOutbox[0].tries,5);
+  healthy=true;await sync.flush();
+  assert.deepEqual(sent.at(-1),['result','state']);
+  assert.equal(chrome._local.syncOutbox.length,0);
+  assert.equal(chrome._session.syncStatus.state,'synced');
+  assert.equal(chrome._session.syncStatus.blockedEvent,null);
+});
+
+test('capacity never evicts durable records; only diagnostic records may make room',async()=>{
+  globalThis.chrome=mkChrome();
+  globalThis.fetch=async()=>{throw Error('offline');};
+  const sync=await import('../../src/lib/sync.js?capacity');
+  const box=Array.from({length:3000},(_,i)=>({type:'message.append',key:'m'+i,payload:{},tries:0}));
+  chrome._local.syncOutbox=box;
+  assert.equal(await sync.enqueue('message.append',{},'new'),false);
+  assert.deepEqual(chrome._local.syncOutbox.map(e=>e.key),box.map(e=>e.key));
+  assert.equal(chrome._local.syncQueueFault.reason,'outbox-capacity');
+  box[100]={type:'event.log',key:'diag',payload:{audit:false},tries:0};
+  assert.equal(await sync.enqueue('message.append',{},'new'),true);
+  assert.equal(chrome._local.syncOutbox.length,3000);
+  assert.equal(chrome._local.syncOutbox.some(e=>e.key==='diag'),false);
+  assert.equal(chrome._local.syncOutbox.at(-1).key,'new');
+  assert.equal(chrome._local.syncOutbox[0].key,'m0');
+});
+
+test('malformed receipts cannot remove records or spin the flush loop',async()=>{
+  globalThis.chrome=mkChrome();
+  let count=0;
+  globalThis.fetch=async(url,init)=>{if(url.endsWith('/pair'))return {ok:false};count++;return {ok:true,json:async()=>({results:[{key:'not-the-sent-key',status:'applied'}]})};};
+  const sync=await import('../../src/lib/sync.js?receipt');
+  await sync.enqueue('message.append',{},'expected');
+  await sync.flush();
+  assert.equal(count,1);
+  assert.equal(chrome._local.syncOutbox[0].key,'expected');
+  assert.equal(chrome._session.syncStatus.error,'invalid-sync-receipts');
+});

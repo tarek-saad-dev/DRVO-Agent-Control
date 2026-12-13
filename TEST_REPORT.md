@@ -599,3 +599,6 @@ Clean build 49029718070: Windows, unit, central/update, packaged build and layou
 
 ## Workflow P0 — persistence projection candidate
 Added offline snapshot-coalescing unit coverage and a compiled backend projection regression for mission, report, decision provenance and omission of duplicate prompt/raw reply. Backend version 0.3.9, SQL schema unchanged at 6. No real SQL writes or production migration performed. Latest CI and actual SQL round-trip remain pending.
+
+## Workflow P0 — outbox safety candidate
+Added tests for durable failed head retention and recovery, bounded capacity protection, and malformed receipt rejection. Added sync fault visibility without rebuilding mission cards on outbox-only changes. New tests pending CI; no production SQL or live transport verified.

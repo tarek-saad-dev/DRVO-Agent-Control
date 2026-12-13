@@ -860,7 +860,17 @@ function renderController() {
   if (a && cmd) $('preview').textContent = `→ ${a.name} (${a.conversationId}${live ? ', LIVE ChatGPT' : ', local mock'})${state.taskRef ? ` · task step ${state.taskRef.unitId}` : ''}:\n${cmd}`;
 }
 
+function renderSyncWarning() {
+  const fault=state.syncQueueFault;
+  const status=state.syncStatus;
+  const blocked=status?.state==='blocked' && status.blockedEvent;
+  const node=$('sync-warning');
+  node.hidden=!(fault||blocked);
+  node.textContent=fault?'Database sync requires attention: a record could not be queued ('+fault.reason+'). Existing queued data was preserved.':
+    blocked?'Database sync is blocked. Pending records are preserved; no confirmed data was discarded.': '';
+}
 function renderSettings() {
+  renderSyncWarning();
   $('live-enabled').checked = !!state.settings.liveEnabled;
   $('live-enabled').disabled = !state.livePerm && !state.settings.liveEnabled;
   $('perm-state').textContent = state.livePerm ? 'ChatGPT site access: granted' : 'ChatGPT site access: not granted';
@@ -1115,8 +1125,10 @@ async function refreshPerm() {
 
 // ---------- state wiring (event-driven) ----------
 async function load() {
-  const { agents = [], settings = {}, log = [], autoContinue = {} } = await chrome.storage.local.get(['agents', 'settings', 'log', 'autoContinue']);
-  const { runtime = {}, orchestrator = null, promptReadiness = {}, autoContinueRuns = {} } = await chrome.storage.session.get(['runtime', 'orchestrator', 'promptReadiness', 'autoContinueRuns']);
+  const { agents = [], settings = {}, log = [], autoContinue = {}, syncQueueFault = null } = await chrome.storage.local.get(['agents', 'settings', 'log', 'autoContinue','syncQueueFault']);
+  const { runtime = {}, orchestrator = null, promptReadiness = {}, autoContinueRuns = {}, syncStatus = null } = await chrome.storage.session.get(['runtime', 'orchestrator', 'promptReadiness', 'autoContinueRuns','syncStatus']);
+  state.syncQueueFault=syncQueueFault;
+  state.syncStatus=syncStatus;
   Object.assign(state, { agents, settings: { ...DEFAULT_SETTINGS, ...settings }, log, runtime, orch: orchestrator, ac: { config: autoContinue, runs: autoContinueRuns } });
   applyReadinessMap(promptReadiness);
   await refreshPerm();
@@ -1124,6 +1136,10 @@ async function load() {
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
+  if(area==='local'&&changes.syncQueueFault)state.syncQueueFault=changes.syncQueueFault.newValue||null;
+  if(area==='session'&&changes.syncStatus)state.syncStatus=changes.syncStatus.newValue||null;
+  // Sync telemetry is not a reason to rebuild all agent/mission cards.
+  if(Object.keys(changes).every(k=>['syncQueueFault','syncStatus','syncOutbox'].includes(k))){renderSyncWarning();return;}
   if (area === 'local') {
     if (changes.agents) state.agents = changes.agents.newValue || [];
     if (changes.settings) {
