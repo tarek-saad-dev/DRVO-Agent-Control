@@ -160,3 +160,20 @@ test('sent requests and concurrent sends cannot be cancelled; historical decisio
   await historical.cancel();
   assert.equal(historical.state.parentStatus,'approved');
 });
+
+test('orchestrator SQL task projection retains mission, result and decision provenance without duplicating prompt text',()=>{
+  const exports={};
+  const modules={'node:crypto':{},'./tasks':{},'./db':{}};
+  runInNewContext(readFileSync(new URL('../../backend/dist/sync.js',import.meta.url),'utf8'),{exports,require(name){assert.ok(Object.hasOwn(modules,name),name);return modules[name];}});
+  const task={id:'review-1',rootId:'root',parentId:'work-1',round:1,mission:{version:1,objective:'Verify treasury'},
+    workerReport:{source:'operator-recorded',unitId:'work-1',round:1,summary:'Partial result',tests:[{name:'essential',result:'PASS'}]},
+    supervisorDecision:{source:'operator-recorded',unitId:'review-1',action:'REWORK',evidence:'Evidence reviewed'},
+    prepared:'large prompt',response:{text:'raw reply'},criteria:[{id:'criterion'}]};
+  const data=JSON.parse(JSON.stringify(exports.orchestratorTaskData(task)));
+  assert.deepEqual(data.mission,task.mission);
+  assert.deepEqual(data.workerReport,task.workerReport);
+  assert.deepEqual(data.supervisorDecision,task.supervisorDecision);
+  assert.equal(data.rootId,'root');assert.equal(data.round,1);assert.equal(data.parentId,'work-1');
+  assert.equal(Object.hasOwn(data,'prepared'),false);assert.equal(Object.hasOwn(data,'response'),false);
+  assert.deepEqual(JSON.parse(JSON.stringify(exports.orchestratorTaskData({round:0,requirements:'old task'}))),{round:0,requirements:'old task'});
+});

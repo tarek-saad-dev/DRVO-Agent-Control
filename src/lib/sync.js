@@ -174,15 +174,33 @@ export async function syncRuns(runs) {
 
 let snapTimer = null;
 let rtTimer = null;
+const snapshotOrder = [syncAgents, syncSettings, syncOrchestrator];
+// Accumulate all dirty categories in one bounded, ordered batch. A later
+// storage event must not discard an earlier category. A single one-shot timer
+// also prevents continuous state changes from postponing the flush forever.
+const dirtySnapshots = new Set();
+let snapshotRunning = false;
 function scheduleSnapshot(which) {
-  clearTimeout(snapTimer);
-  snapTimer = setTimeout(async () => { for (const f of which) await f().catch(() => {}); }, 1500);
+  for (const f of which) dirtySnapshots.add(f);
+  if (snapTimer || snapshotRunning || !dirtySnapshots.size) return;
+  snapTimer = setTimeout(async () => {
+    snapTimer = null;
+    snapshotRunning = true;
+    try {
+      const batch = snapshotOrder.filter(f => dirtySnapshots.has(f));
+      dirtySnapshots.clear();
+      for (const f of batch) await f().catch(() => {});
+    } finally {
+      snapshotRunning = false;
+      if (dirtySnapshots.size) scheduleSnapshot([]);
+    }
+  }, 1500);
   snapTimer.unref?.();
 }
 
 /** Called once at service-worker start. Pushes the current state (one-time migration, idempotent) and follows changes. */
 export function startSync() {
-  const all = [syncAgents, syncSettings, syncOrchestrator];
+  const all = snapshotOrder;
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local') {
       const fns = [];

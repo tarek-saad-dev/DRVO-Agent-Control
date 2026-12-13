@@ -1,5 +1,8 @@
 # DRVO implementation status
 
+## v0.6.0 P0 — persistence projection
+Backend candidate 0.3.9 (schema 6 unchanged). Existing task JSON read model now includes mission and per-round worker/supervisor structured results and provenance. Fixed loss of dirty snapshot categories in the existing outbox scheduler. No automatic live result ingestion or change in the execution authority. SQL outbox durability and supported transport remain open; latest CI and actual SQL round-trip pending.
+
 ## v0.6.0 P0 — supervisor-first workflow
 PR #36 remains draft. Reuse the existing plan/work/review engine and schema. Add whole-plan validation and a simulated supervisor-first lifecycle regression; repair focused workspace reload regression. Supported live transport is unresolved: custom MCP tools do not by themselves trigger turns in existing chats, and API conversations are separate and require explicit paid-execution approval. Do not enable automatic reply extraction, unattended supervised sends or change Auto Continue. No SQL migration, production deployment or live communication proof in this step.
 

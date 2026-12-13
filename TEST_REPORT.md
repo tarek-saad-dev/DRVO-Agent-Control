@@ -596,3 +596,6 @@ Five unit scenarios cover empty project, supervisor-first binding, isolation and
 
 ## Workflow P0 and onboarding regression repair
 Clean build 49029718070: Windows, unit, central/update, packaged build and layout passed; workspace-groups failed at line 43 after reload because the new default Projects page hides agent cards. All five existing advanced regression reloads now explicitly reopen Advanced. Added three targeted workflow-plan tests for validation, supervisor-first mock lifecycle with persisted no-replay checkpoint, and malformed-plan refusal. Latest candidate test results pending; no production change or live sends.
+
+## Workflow P0 — persistence projection candidate
+Added offline snapshot-coalescing unit coverage and a compiled backend projection regression for mission, report, decision provenance and omission of duplicate prompt/raw reply. Backend version 0.3.9, SQL schema unchanged at 6. No real SQL writes or production migration performed. Latest CI and actual SQL round-trip remain pending.
