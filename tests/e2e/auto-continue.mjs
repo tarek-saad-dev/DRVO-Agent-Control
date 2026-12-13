@@ -481,9 +481,10 @@ async function main() {
     const wReplies = replies[aW.id] || [];
     assert(wReplies.filter((r) => r.rootId === rootId).length <= 1, 'reply recorded at most once per turn');
     const snap = (await msg('orchStatus')).data;
-    const packets = ((await storage()).log || []).filter((e) => e.event === 'autopilot.packet-accepted' && (e.data?.unitId || '').length);
-    assert(packets.length <= 2, `packet accepted at most once per unit leg: ${packets.length}`);
-    void snap; void sS2;
+    const missionUnits = new Set(Object.values(snap.tasks).filter((x) => x.rootId === rootId || x.id === rootId).map((x) => x.id));
+    const packets = ((await storage()).log || []).filter((e) => e.event === 'autopilot.packet-accepted' && missionUnits.has(e.data?.unitId));
+    assert(packets.length <= missionUnits.size, `packet accepted at most once per unit leg: ${packets.length}/${missionUnits.size}`);
+    void sS2;
     // Pause the mission: no further auto sends may happen.
     await msg('setMissionPaused', { taskId: rootId, paused: true });
     const before = (await mockState(pW2)).submitted.length + (await mockState(pS2)).submitted.length;
