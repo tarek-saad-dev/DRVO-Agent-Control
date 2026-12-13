@@ -652,3 +652,7 @@ CI 49049338777: Windows passed, 220 unit tests passed, 1 skipped and 1 static gu
 CI 49049612790: Windows passed; 223 unit tests passed, 1 skipped, 1 failed due to expecting an unsupervised claimed criterion to be accepted. Corrected the independent project assertion to require actual completed execution and unverified claim. No acceptance criteria were weakened. Added new workflow plan identity, malformed dependency and duplicate packet regression. New CI pending.
 
 CI 49049921974: Windows and unit checks passed; seven viewport layouts and navigation passed. Packaged group regression did not execute because its new fixture declared worker twice in the same scope. Renamed the scratch worker binding and syntax-checked the entire test and edited runtime modules before pushing. Added child-specific resume regression. New packaged verification remains pending; no production or live send changes.
+
+## Local browser relay practice — PR #36
+
+Previous exact candidate e084b03429bd30fe5dba1bb6187f7429eeb5b664 passed Clean build 49063839284 (success). Added an opt-in, locally owned browser fixture to the existing conversation-state regression: one start, supervisor plan, worker report with a distinct test marker, supervisor receives that marker in the next prepared instruction, three saved simulated response records and restore without replay. Uses the existing mock adapter and MemoryStore, not a production SQL connection or real ChatGPT output. No runtime or signed policy changes; new candidate CI pending.
