@@ -29,3 +29,12 @@ test('paused workflow with no ready unit offers scoped resume',()=>{
  const {state,root}=fixture();root.missionPaused=true;state.nextActions.wf={resumeMission:true};
  assert.deepEqual(workflowAction(state,root),{kind:'mission',taskId:'wf',text:'This workflow is paused.'});
 });
+
+test('independent child hold exposes the child resume action instead of resuming the group',()=>{
+  const {state,root}=fixture();
+  root.children=['child'];
+  state.tasks.child={id:'child',title:'Review',missionPaused:true};
+  state.nextActions.wf={resumeMission:true};
+  state.nextActions.child={resumeMission:true};
+  assert.deepEqual(workflowAction(state,root),{kind:'mission',taskId:'child',text:'A workflow step is paused: Review'});
+});

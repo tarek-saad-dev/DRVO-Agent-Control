@@ -546,9 +546,9 @@ try {
   for(const {tab} of fresh)await tab.close();
   await page.bringToFront();
   await page.locator('#new-workflow').click();
-  const worker=members.find(a=>a.role==='executor');
+  const scratchWorker=members.find(a=>a.role==='executor');
   assert.equal(await page.locator('[data-testid=workflow-supervisor]').inputValue(),sup.id);
-  assert.equal(await page.locator('[data-testid=workflow-worker]').inputValue(),worker.id);
+  assert.equal(await page.locator('[data-testid=workflow-worker]').inputValue(),scratchWorker.id);
   await page.locator('[data-testid=workflow-goal]').fill('Review essential treasury logic');
   await page.locator('[data-testid=workflow-prepare]').click();
   await page.locator('[data-testid=workflow-card]').waitFor();
@@ -558,7 +558,7 @@ try {
   assert.deepEqual(wf.children,[]);
   assert.equal((await page.evaluate(()=>chrome.storage.local.get('settings'))).settings.liveEnabled,false);
   assert.match(await page.locator('[data-testid=workflow-progress]').textContent(),/Plan pending/);
-  assert.equal((await request('prepareWorkflow',{projectId:scratch.id,supervisor:sup.id,worker:worker.id,title:'Duplicate',goal:'Duplicate',strategy:'fast'})).ok,false);
+  assert.equal((await request('prepareWorkflow',{projectId:scratch.id,supervisor:sup.id,worker:scratchWorker.id,title:'Duplicate',goal:'Duplicate',strategy:'fast'})).ok,false);
   assert.deepEqual(cockpitErrors,[]);
   await page.locator('[data-testid=workflow-pause]').click();
   await page.getByRole('button',{name:'Resume workflow',exact:true}).waitFor();

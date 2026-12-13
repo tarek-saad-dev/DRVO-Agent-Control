@@ -396,3 +396,5 @@ A structured group can be paused using its existing missionPaused field. Child u
 
 ## Unified plan packet
 New wf- groups use the existing supervision packet envelope for supervisor-plan, worker-result and supervisor-decision. Validate full project/root/unit/agent/round/version identity and the complete bounded plan before mutation; reject stale, wrong-agent and duplicate results. Reuse a pure mission-plan validator with no new dependency. Legacy groups retain plain-line plan recording. The source remains explicitly operator-provided; this is a transport-neutral protocol improvement, not automatic ChatGPT output access.
+
+Workflow packet import from Agents uses the same immutable plan instruction as the focused card. After a new workflow packet is recorded, the next action stays on its workflow card rather than transferring the instruction to the legacy command controller. An independently paused child exposes a child-scoped resume action without releasing its parent or other holds.

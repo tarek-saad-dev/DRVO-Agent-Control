@@ -736,6 +736,16 @@ async function loadNextAfterImport(rootId) {
   // Refresh authoritative state after the import, not a possibly stale UI snapshot.
   let snapshot=await call('orchStatus');
   let next=snapshot.tasks?.[snapshot.nextActions?.[rootId]?.unitId];
+  // A workflow plan can advance to a child root. Keep that route in the
+  // workflow card, rather than pulling the operator back into Command Controller.
+  const importedRoot=snapshot.tasks?.[rootId];
+  const workflow=importedRoot?.kind==='group'?importedRoot:snapshot.tasks?.[importedRoot?.parentTaskId];
+  if(workflow?.kind==='group'&&workflow.id.startsWith('wf-')){
+    state.orch=snapshot;
+    renderAll();
+    setStatus('Response recorded. Review the next step on the workflow card. No message sent.','ok');
+    return null;
+  }
   if(!next||next.rootId!==rootId){
     setStatus('Response recorded. '+(snapshot.nextActions?.[rootId]?.text||'No next instruction is ready.'),'ok');
     return null;
@@ -820,7 +830,7 @@ function renderTaskStep() {
   box.replaceChildren();
   if (state.taskRef) {
     const t = state.orch.tasks[state.taskRef.unitId];
-    const structured=!!(state.orch.tasks[t.rootId]?.mission && ['work','review'].includes(t.kind));
+    const structured=!!(state.orch.tasks[t.rootId]?.mission && ['work','review','plan'].includes(t.kind));
     const stale=(t.evidenceRefreshRequired || structured) && state.taskRef.text!==t.prepared;
     if(stale){
       $('live-confirm').checked=false;
@@ -833,8 +843,8 @@ function renderTaskStep() {
     box.append(el('div', null, el('strong', null, 'Prepared: '), `${u.kind} · ${rootTitle(u)}`),
       el('div', { class: 'row' }, el('button', { class: 'primary', 'data-testid': 'load-step', onclick: () => loadInstruction(u.id) }, 'Load instruction')));
   } else if (u) {
-    if (state.orch?.tasks?.[u.rootId]?.mission && ['work','review'].includes(u.kind)) {
-      box.append(el('div', { class: 'row' }, el('button', { class: 'primary', 'data-testid': 'import-supervision-packet', onclick: () => importSupervisionPacket(u.id) }, u.kind === 'review' ? 'Import supervisor decision' : 'Import worker result')));
+    if (state.orch?.tasks?.[u.rootId]?.mission && (['work','review'].includes(u.kind)||usesPlanPacket(u,state.orch.tasks[u.rootId]))) {
+      box.append(el('div', { class: 'row' }, el('button', { class: 'primary', 'data-testid': 'import-supervision-packet', onclick: () => importSupervisionPacket(u.id) }, u.kind === 'plan' ? 'Import supervisor plan' : u.kind === 'review' ? 'Import supervisor decision' : 'Import worker result')));
     }
     box.append(el('div', null, el('strong', null, 'Waiting for you: '), `record the ${u.kind === 'review' ? 'review verdict' : 'result'} of “${rootTitle(u)}” in the workspace.`));
   }
