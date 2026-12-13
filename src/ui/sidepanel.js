@@ -710,9 +710,10 @@ function openSupervisorInbox(supervisorId) {
   packetSupervisorId=supervisorId;packetUnitId=null;
   packetField.value='';packetError.textContent='';
   $('supervision-import-title').textContent='Supervisor Inbox';
-  $('supervision-import-note').textContent='Paste one copied supervisor plan, worker report or supervisor decision for '+sv.name+'. DRVO identifies the exact assigned mission and round. Import only accepts a pending response; no automatic reading or sending.';
+  $('supervision-import-note').textContent='Paste one copied supervisor plan, worker report or supervisor decision for '+sv.name+'. DRVO identifies the exact assigned mission and round. Paste into the empty box to import and open the next step. Nothing is sent.';
   packetSource.disabled=true;
   packetDialog.showModal();
+  packetField.focus();
 }
 
 function importSupervisionPacket(unitId) {
@@ -727,6 +728,24 @@ function importSupervisionPacket(unitId) {
   packetSource.disabled=!registryPeer(u.agentId);
   packetDialog.showModal();
 }
+// Only a deliberate paste into the empty supervisor inbox advances the workflow.
+packetField.addEventListener('paste', event => {
+  if (!packetDialog.open || !packetSupervisorId) return;
+  if (packetBusy) {
+    event.preventDefault();
+    return;
+  }
+  if (packetField.value) return;
+  const raw = event.clipboardData?.getData('text/plain');
+  if (!raw) return;
+  event.preventDefault();
+  if (raw.length > packetField.maxLength) {
+    packetError.textContent = 'Response exceeds ' + packetField.maxLength + ' characters. Nothing imported.';
+    return;
+  }
+  packetField.value = raw;
+  packetField.form.requestSubmit(packetNext);
+});
 packetSource.addEventListener('click',()=>{
   const u=state.orch?.tasks?.[packetUnitId];
   if(!u||u.status!=='awaiting-response'||!registryPeer(u.agentId))return setStatus('Source conversation is no longer available.','warn');
