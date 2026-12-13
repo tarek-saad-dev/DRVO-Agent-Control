@@ -892,6 +892,13 @@ export class Orchestrator {
       evidence: result.evidence || null,
       remaining: result.remaining || '', proposedNext: result.proposedNext || '', action: result.action || null,
     };
+    // Preserve the validated planning response even when a stopped group
+    // must not create its proposed children. No raw chat transcript is kept.
+    if(u.kind==='plan'&&root?.mission){
+      u.planRecord={source:'operator-recorded',unitId:u.id,agentId:u.agentId,projectId:u.projectId,
+        missionVersion:root.mission.version,at:this.now(),auditOnly:!!root.cancelled,
+        subtasks:JSON.parse(JSON.stringify(parsed.subtasks))};
+    }
     this.#applyResult(agent, u, parsed, 'operator-recorded');
     this.#emit('task.operator-result', { taskId: unitId, agentId: u.agentId, kind: u.kind, audit: true });
     this.#checkpoint();

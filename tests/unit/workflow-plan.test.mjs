@@ -117,10 +117,15 @@ test('new workflow uses one identity-bound plan packet; rejects wrong, malformed
   assert.throws(()=>o.operatorPacket(plan.id,JSON.stringify({...packet,agentId:'w'})),/packet-identity-mismatch/);
   assert.throws(()=>o.operatorPacket(plan.id,JSON.stringify({...packet,result:{subtasks:[{...packet.result.subtasks[0],after:['missing']}]}})),/mission-plan-unknown-dependency/);
   assert.deepEqual(root.children,[]);
+  assert.equal(plan.planRecord,undefined);
   const imported=o.supervisorInboxPacket('s',JSON.stringify(packet));
   assert.equal(imported.unitId,plan.id);
   assert.deepEqual(root.children,['wf-packet/a']);
+  assert.equal(plan.planRecord.auditOnly,false);
+  assert.deepEqual(plan.planRecord.subtasks.map(s=>s.key),['a']);
+  const accepted=JSON.stringify(plan.planRecord);
   assert.throws(()=>o.operatorPacket(plan.id,JSON.stringify(packet)),/not-awaiting-result/);
+  assert.equal(JSON.stringify(plan.planRecord),accepted);
 });
 
 test('unknown supervisor plan is an explicit recovery action after interruption, never a new send',async()=>{
@@ -161,7 +166,7 @@ test('ready sibling instruction takes priority over an independently paused chil
 });
 
 test('stopped supervisor plan can be reconciled without creating worker steps or resending',async()=>{
- const tr=new SimulatedTransport(),o=new Orchestrator({transport:tr});
+ const store=new MemoryStore(),tr=new SimulatedTransport(),o=new Orchestrator({transport:tr,store});
  o.addProject({id:'p'});
  o.addAgent({id:'w',projectId:'p',role:'executor',adapterId:'chrome-chatgpt'});
  o.addAgent({id:'s',projectId:'p',role:'supervisor',adapterId:'chrome-chatgpt'});
@@ -177,6 +182,13 @@ test('stopped supervisor plan can be reconciled without creating worker steps or
  assert.equal(u.status,'completed');
  assert.equal(o.rootStatus(root.id),'cancelled');
  assert.deepEqual(root.children,[]);
+ assert.equal(u.planRecord.auditOnly,true);
+ assert.equal(u.planRecord.agentId,'s');
+ assert.equal(u.planRecord.subtasks[0].key,'a');
+ await o.flush();
+ const restored=await Orchestrator.restore({store,transport:new SimulatedTransport()});
+ assert.deepEqual(restored.state.tasks[u.id].planRecord,u.planRecord);
+ assert.deepEqual(restored.state.tasks[root.id].children,[]);
  assert.equal(tr.sent.length,0);
 });
 

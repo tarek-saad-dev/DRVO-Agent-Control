@@ -209,7 +209,7 @@ export function orchestratorTaskData(t: any) {
     mission: t.mission, missionHistory: t.missionHistory, missionPaused: t.missionPaused,
     rootId: t.rootId, parentId: t.parentId, parentTaskId: t.parentTaskId,
     children: t.children, reviewCriteria: t.reviewCriteria,
-    workerReport: t.workerReport, supervisorDecision: t.supervisorDecision,
+    planRecord: t.planRecord, workerReport: t.workerReport, supervisorDecision: t.supervisorDecision,
     lastSupervisorDecision: t.lastSupervisorDecision,
     approved: t.approved, blockedReason: t.blockedReason, cancelled: t.cancelled,
   };

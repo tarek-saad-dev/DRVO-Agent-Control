@@ -1,5 +1,9 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## v0.6.0 accepted plan evidence candidate — PR #36
+
+Exact previous candidate d96f5bb0282fdced204eafef25696748f459a1eb passed Clean build 49062302435 including full regression and Windows backend. Expanded fixtures cover accepted plan evidence, rejected/duplicate packets, cancelled-plan restore and SQL task JSON projection. New candidate checks pending. No live reply collection or deployment demonstrated.
+
 ## v0.6.0 snapshot projection retry candidate — PR #36
 
 Added isolated coverage for a rejected snapshot write followed by recovery from the latest source without another storage notification. Previous a66939c3ccca9e70e8e33602a8a14b7727f42325 unit, central/update and release-build steps passed on run 49062193674 at last observation. Full regression and new candidate CI pending. No actual SQL or automatic live conversation transport demonstrated.

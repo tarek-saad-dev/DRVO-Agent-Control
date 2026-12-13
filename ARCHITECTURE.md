@@ -1,5 +1,9 @@
 # Architecture — DRVO Agent Control 0.2.5 (Phase 02 + readiness and Auto Continue)
 
+## Accepted plan evidence (v0.6.0 candidate)
+
+A validated operator-recorded mission plan retains its normalized subtasks, project/agent/mission identity, receipt time and audit-only disposition on the existing plan unit. The existing SQL task JSON projection includes this record. A late plan after cancellation remains evidence only and cannot create child tasks. Rejected or repeated packets do not replace it. No raw chat transcript, additional queue, dependency or migration is introduced. This does not acquire live replies.
+
 ## Recoverable snapshot projection retry (v0.6.0 candidate)
 
 A failed mutable snapshot enqueue remains marked for resynchronization in a bounded three-category set. After outbox recovery, the existing scheduler reads the current authoritative local snapshot and retries it, rather than replaying a rejected payload. Startup snapshot categories are serialized with change notifications. No additional queue, stored payload, recurring timer, service or schema. Generic loss warnings remain visible; rejected individual message events are not reconstructed by this mechanism.
