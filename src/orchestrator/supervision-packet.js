@@ -112,3 +112,21 @@ export function packetPrompt(unit, root) {
     unit.kind === 'work' ? 'claimed contains only completed criterion IDs; tests contain {name,result: PASS or FAIL,note}. Report partial work honestly.' : 'Choose exactly one action. CONTINUE/COMPLETE use approved; all other actions use rework. COMPLETE requires all criteria verified. REDIRECT/REWORK/VERIFY/PRIORITIZE request targeted next work; STOP_LOOP/ESCALATE hold for the owner. Use independently accessible tools, when available, to check the exact commit, CI run, deployment or test result rather than repeating worker claims. State the actual source checked and what remains unverified. A reported failing test must be rerun with the same name and PASS before approval. Never claim evidence you did not check. reworkCriteria contains only affected IDs.'
   ].join('\n');
 }
+
+// Only the scheduler's next prepared step within the imported workflow is eligible.
+export function nextRelayStep(snapshot, rootId, supervisorId) {
+  const root = snapshot.tasks[rootId];
+  if (!root?.mission || root.supervisorId !== supervisorId || root.cancelled || root.missionPaused) return null;
+  const parent = snapshot.tasks[root.parentTaskId];
+  const scope = parent?.kind === 'group' ? parent : root;
+  if (scope.cancelled || scope.missionPaused || scope.supervisorId !== supervisorId) return null;
+  const action = snapshot.nextActions[scope.id];
+  const step = snapshot.tasks[action?.unitId];
+  if (action?.resumeMission || step?.status !== 'awaiting-operator' || !step.prepared) return null;
+  const mission = snapshot.tasks[step.rootId];
+  if (!mission?.mission || mission.supervisorId !== supervisorId || mission.projectId !== root.projectId) return null;
+  if (mission.id !== scope.id && !scope.children?.includes(mission.id)) return null;
+  if (mission.cancelled || mission.missionPaused || step.projectId !== root.projectId) return null;
+  if (!['work', 'review'].includes(step.kind) || (step.requiresApproval && !step.approvedToRun)) return null;
+  return step.agentId === (step.kind === 'work' ? mission.agentId : supervisorId) ? step : null;
+}

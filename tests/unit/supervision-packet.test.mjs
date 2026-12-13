@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Orchestrator, MemoryStore } from '../../src/orchestrator/orchestrator.js';
 import { SimulatedTransport } from '../../src/orchestrator/sim-transport.js';
 import { fitMissionInstruction } from '../../src/orchestrator/work-model.js';
-import { packetIdentity, parseSupervisionPacket } from '../../src/orchestrator/supervision-packet.js';
+import { nextRelayStep, packetIdentity, parseSupervisionPacket } from '../../src/orchestrator/supervision-packet.js';
 
 const mission = { objective: 'Fix booking', scope: 'Pricing and capacity', outOfScope: 'Unrelated infrastructure', instructions: 'Verify before completion' };
 const setup = (store = null, requirements = '') => {
@@ -703,4 +703,23 @@ test('supervisor inbox routes exact pending reports and rejects foreign assignme
   assert.equal(o.supervisorInboxPacket('s',decision).rootId,'t');
   assert.equal(o.rootStatus('t'),'accepted');
   assert.equal(transport.sent.length,0);
+});
+
+test('inbox routing follows only the same mission and stops after a send or hold', () => {
+  const {o}=setup();
+  markSent(o,'t');
+  o.supervisorInboxPacket('s',packet(o,'t',workerResult(['t:c1'])));
+  const review = pending(o,'review');
+  assert.equal(nextRelayStep(o.status(),'t','s')?.id,review.id);
+  assert.equal(nextRelayStep(o.status(),'t','other'),null);
+  const changed = o.status();
+  changed.tasks[review.id].projectId='foreign';
+  assert.equal(nextRelayStep(changed,'t','s'),null);
+  markSent(o,review.id);
+  assert.equal(nextRelayStep(o.status(),'t','s'),null);
+  o.supervisorInboxPacket('s',packet(o,review.id,reviewResult('rework')));
+  assert.equal(nextRelayStep(o.status(),'t','s')?.agentId,'w');
+  const held=o.status();
+  held.tasks.t.missionPaused=true;
+  assert.equal(nextRelayStep(held,'t','s'),null);
 });
