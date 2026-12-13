@@ -5,7 +5,7 @@ import { chatProjectRelation, chatProjectLabel } from '../lib/chat-project.js';
 import { AC_DEFAULTS, AC_LIMITS, STOP_TEXT } from '../lib/auto-continue.js';
 import { supports, adapterForTarget } from '../adapters/capabilities.js';
 
-import { nextRelayStep, assessWorkerEvidence } from '../orchestrator/supervision-packet.js';
+import { supervisionPacketUnitId, completedInboxTurn, nextRelayStep, assessWorkerEvidence } from '../orchestrator/supervision-packet.js';
 import { initWorkspaceUI } from './workspace-ui.js';
 import { getUpdateNotice, updateNoticeLabel } from '../lib/update-notice.js';
 import { workspaceAgentGroups, workspaceGroupOptions, workspaceGroupLabel } from '../lib/workspace-groups.js';
@@ -702,6 +702,7 @@ const packetSubmit=$('supervision-import-submit');
 const packetCancel=$('supervision-import-cancel');
 const packetNext=$('supervision-import-next');
 const packetSource=$('supervision-open-source');
+let expectedInboxUnit = null;
 let packetUnitId=null, packetSupervisorId=null, packetBusy=false;
 
 const relaySupervisors = new Set();
@@ -713,9 +714,24 @@ relayToggle.addEventListener('change', () => {
   packetField.focus();
 });
 
-function openSupervisorInbox(supervisorId) {
+function openCompletedInbox(change) {
+  if (!relaySupervisors.size || packetBusy || document.querySelector('dialog[open]')) return;
+  if ($('cmd').value.trim() || document.activeElement?.matches('input, textarea, [contenteditable]')) return;
+  for (const [id, current] of Object.entries(change.newValue || {})) {
+    const turn = completedInboxTurn(change.oldValue?.[id], current, registryPeer(id), state.orch);
+    if (!turn || !relaySupervisors.has(turn.supervisorId)) continue;
+    openSupervisorInbox(turn.supervisorId, turn.unitId);
+    if (packetDialog.open) {
+      $('supervision-import-note').textContent = registryPeer(id).name + ' finished responding. Paste the response JSON to record it and advance.';
+    }
+    return;
+  }
+}
+
+function openSupervisorInbox(supervisorId, expectedUnit = null) {
   const sv=state.orch?.agents?.[supervisorId];
   if(!sv||sv.role!=='supervisor'||sv.session==='retired'||packetDialog.open||packetBusy)return;
+  expectedInboxUnit = expectedUnit;
   packetSupervisorId=supervisorId;packetUnitId=null;
   $('inbox-relay-row').hidden = false;
   relayToggle.checked = relaySupervisors.has(supervisorId);
@@ -825,6 +841,9 @@ $('supervision-import-form').addEventListener('submit',async e=>{
   packetBusy=true;packetSubmit.disabled=true;packetCancel.disabled=true;packetNext.disabled=true;packetSource.disabled=true;packetError.textContent='';
   try{
     if(packetSupervisorId){
+      if (expectedInboxUnit && supervisionPacketUnitId(packetField.value) !== expectedInboxUnit) {
+        throw new Error('This response belongs to a different task. Open its inbox separately.');
+      }
       const result=await call('supervisorInboxPacket',{supervisorId:packetSupervisorId,raw:packetField.value,relay:!!relay});
       relayToken=result.relayToken;
       rootId=result.rootId;
@@ -1225,7 +1244,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'session' && changes.autoContinueRuns) state.ac.runs = changes.autoContinueRuns.newValue || {};
   if (area === 'session' && changes.runtime) state.runtime = changes.runtime.newValue || {};
   if (area === 'session' && changes.orchestrator) state.orch = changes.orchestrator.newValue || null;
-  if (area === 'session' && changes.promptReadiness) applyReadinessMap(changes.promptReadiness.newValue);
+  if (area === 'session' && changes.promptReadiness) {
+    applyReadinessMap(changes.promptReadiness.newValue);
+    openCompletedInbox(changes.promptReadiness);
+  }
   if ((area === 'session' && (changes.updateState || changes.deployInfo)) || (area === 'local' && changes.deployHealth)) renderDeploy();
   renderAll();
 });

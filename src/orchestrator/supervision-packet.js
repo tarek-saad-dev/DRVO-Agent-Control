@@ -130,3 +130,22 @@ export function nextRelayStep(snapshot, rootId, supervisorId) {
   if (!['work', 'review'].includes(step.kind) || (step.requiresApproval && !step.approvedToRun)) return null;
   return step.agentId === (step.kind === 'work' ? mission.agentId : supervisorId) ? step : null;
 }
+
+export function completedInboxTurn(previous, current, agent, snapshot) {
+  if (!previous?.generating || previous.status !== 'NOT_READY' || current?.status !== 'READY') return null;
+  if (!agent || agent.review || agent.connection !== 'connected' || agent.targetId !== 'chatgpt') return null;
+  if (current.tabId !== agent.tabId || current.conversationId !== agent.conversationId ||
+      previous.tabId !== current.tabId || previous.conversationId !== current.conversationId ||
+      previous.generation !== current.generation) return null;
+  if (!snapshot || ['paused', 'stopped'].includes(snapshot.run)) return null;
+  const pending = Object.values(snapshot.tasks).filter(unit =>
+    unit.agentId === agent.id && unit.status === 'awaiting-response');
+  if (pending.length !== 1) return null;
+  const unit = pending[0];
+  const root = snapshot.tasks[unit.rootId];
+  if (!root?.mission || root.cancelled || root.missionPaused || root.projectId !== unit.projectId ||
+      snapshot.projects?.[root.projectId]?.paused) return null;
+  if (!['work', 'review'].includes(unit.kind) && !usesPlanPacket(unit, root)) return null;
+  if (unit.agentId !== (unit.kind === 'work' ? root.agentId : root.supervisorId)) return null;
+  return { supervisorId: root.supervisorId, unitId: unit.id };
+}

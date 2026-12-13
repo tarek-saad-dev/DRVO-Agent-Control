@@ -239,3 +239,20 @@ test('v0.2.5: an orphan hint (worker restarted, token unknown) triggers the re-a
   await new Promise((r) => setImmediate(r));
   assert.equal(seen.at(-1), 'observer-detached');
 });
+
+test('a draft becoming ready is distinct from a completed generation on the same tab', async () => {
+  const agent = makeAgent('a1', 10, URL_A);
+  const adapter = makeAdapter(new Map([[10, { id:10, url:URL_A, status:'complete' }]]));
+  const samples = [
+    {status:'NOT_READY', reason:'draft-present'},
+    {status:'NOT_READY', reason:'response-in-progress'},
+    {status:'READY'},
+    {status:'READY'},
+  ];
+  const {monitor, published} = makeMonitor({ agents:[agent], adapter, sample:async () => samples.shift() });
+  await monitor.attach(agent);
+  await monitor.sampleNow('a1');
+  await monitor.sampleNow('a1');
+  await monitor.sampleNow('a1');
+  assert.deepEqual(published.map(map => map.a1.generating), [false, true, false]);
+});

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Orchestrator, MemoryStore } from '../../src/orchestrator/orchestrator.js';
 import { SimulatedTransport } from '../../src/orchestrator/sim-transport.js';
 import { fitMissionInstruction } from '../../src/orchestrator/work-model.js';
-import { nextRelayStep, packetIdentity, parseSupervisionPacket } from '../../src/orchestrator/supervision-packet.js';
+import { completedInboxTurn, nextRelayStep, packetIdentity, parseSupervisionPacket } from '../../src/orchestrator/supervision-packet.js';
 
 const mission = { objective: 'Fix booking', scope: 'Pricing and capacity', outOfScope: 'Unrelated infrastructure', instructions: 'Verify before completion' };
 const setup = (store = null, requirements = '') => {
@@ -722,4 +722,20 @@ test('inbox routing follows only the same mission and stops after a send or hold
   const held=o.status();
   held.tasks.t.missionPaused=true;
   assert.equal(nextRelayStep(held,'t','s'),null);
+});
+
+test('inbox readiness only follows generation in the pending bound conversation', () => {
+  const {o} = setup();
+  markSent(o,'t');
+  const agent = { id:'w', targetId:'chatgpt', connection:'connected', conversationId:'c1', tabId:3 };
+  const ready = { status:'READY', tabId:3, conversationId:'c1', generation:4 };
+  const busy = { ...ready, status:'NOT_READY', generating:true };
+  const check = (prev, now) => completedInboxTurn(prev, now, agent, o.status());
+  assert.deepEqual(check(busy,ready), { supervisorId:'s', unitId:'t' });
+  assert.equal(check({...busy,generating:false},ready),null);
+  assert.equal(check(ready,ready),null);
+  assert.equal(check(busy,{...ready,generation:5}),null);
+  assert.equal(check(busy,{...ready,conversationId:'c2'}),null);
+  o.supervisorInboxPacket('s',packet(o,'t',workerResult(['t:c1'])));
+  assert.equal(check(busy,ready),null);
 });
