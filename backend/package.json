@@ -1,6 +1,6 @@
 {
   "name": "drvo-local-backend",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "private": true,
   "description": "DRVO Agent Control - local backend: persistent agent memory in the local SQL Server (DRVO_AgentControl).",
   "type": "commonjs",

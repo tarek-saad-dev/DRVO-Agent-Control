@@ -5,6 +5,7 @@
 //   * buildHandover     — complete, structured context handover text for a replacement conversation.
 
 import { packetPrompt, assessWorkerEvidence } from './supervision-packet.js';
+import { usesPlanPacket } from './mission-plan.js';
 
 export const INSTRUCTION_MAX = 4000; // the Chrome adapter's command limit (policy LIMITS.maxCommandLength)
 
@@ -41,6 +42,8 @@ export function formatMission(mission) {
 
 const REF_KINDS = { repo: 'repos', file: 'files', branch: 'branches', commit: 'commits', pr: 'prs' };
 export const emptyRefs = () => ({ repos: [], files: [], branches: [], commits: [], prs: [] });
+
+export { validateMissionPlan } from './mission-plan.js';
 
 /** Parse a mock agent's response into the structure the operator would otherwise enter. */
 export function parseMockResponse(text) {
@@ -115,6 +118,8 @@ export function buildInstruction(unit, ctx) {
       `Planning request for: ${root.title}`,
       root.requirements ? `Requirements:\n${root.requirements}` : null,
       `${planOwner ? 'You own this plan.' : ''} Break the work into subtasks, each with acceptance criteria, dependencies and the shared resources it changes.`,
+      root.mission ? 'Keep the plan within the owner scope. Use 1–12 concrete steps, unique keys, explicit nonempty acceptance criteria and only valid acyclic dependencies. Prefer essential checks over duplicated work. Never remove required safety or production checks.' : null,
+      root.mission && !usesPlanPacket(unit,root) ? 'For the current manual plan import, return one plain line per step: key: Title | criterion; criterion | after: key | writes: resource. Omit optional clauses when unused.' : null,
     ];
   } else if (unit.kind === 'comm') {
     body = [`Information request from ${requester || 'another agent'} (same project):`, unit.commBody, 'Please answer precisely; the answer is shared with the requesting agent.'];
@@ -124,7 +129,7 @@ export function buildInstruction(unit, ctx) {
     body = [unit.command];
   }
   const mission = ['work', 'review', 'plan'].includes(unit.kind) ? formatMission(root.mission) : '';
-  const protocol = structured ? packetPrompt(unit, root) : '';
+  const protocol = structured || usesPlanPacket(unit,root) ? packetPrompt(unit, root) : '';
   const checkedCommit = structured && unit.kind === 'review' && workerReport?.commitEvidence ? 'Independent GitHub commit existence check and bounded observed workflow runs (not overall CI or deployment proof): ' + JSON.stringify(workerReport.commitEvidence) : null;
   if (structured) {
     // Owner contract, acceptance criteria, protocol, and explicit failure/correction instructions
@@ -160,6 +165,7 @@ export function buildInstruction(unit, ctx) {
     ];
     return fitMissionInstruction(required,optional);
   }
+  if(usesPlanPacket(unit,root))return fitMissionInstruction([head,mission,protocol,...body],[]);
   return clipInstruction([head, mission, protocol, checkedCommit, ...body].filter(Boolean).join('\n\n'));
 }
 

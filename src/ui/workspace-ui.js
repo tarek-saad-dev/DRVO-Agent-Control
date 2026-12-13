@@ -3,6 +3,10 @@
 // through the service worker. One project is shown at a time — information is never mixed.
 import { ADAPTERS, CAPABILITIES, capabilityCell } from '../adapters/capabilities.js';
 import { STOP_TEXT } from '../lib/auto-continue.js';
+import { initProjectOnboarding } from './project-onboarding-ui.js';
+import { workflowCandidates, buildWorkflowSpec } from '../lib/workflow-setup.js';
+import { workflowAction } from '../lib/workflow-action.js';
+import { usesPlanPacket } from '../orchestrator/mission-plan.js';
 import { discoverProjectTeams, teamSetupOptions, validateTeamSetup, boardLane, projectTeamMap, indexBoardUnits } from '../lib/project-cockpit.js';
 
 const AGENT_CONN_LABEL = {
@@ -16,7 +20,7 @@ const STATUS_LABEL = {
 };
 const CRIT_LABEL = { open: 'open', claimed: 'claimed (unverified)', 'under-review': 'under review', verified: 'verified', rework: 'rework' };
 
-export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction, importSupervisionPacket, openSupervisorInbox, createMissionDialog }) {
+export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction, importSupervisionPacket, openSupervisorInbox, createMissionDialog, navigateWorkspace }) {
   const $ = (id) => document.getElementById(id);
   let selProject = null;
   let view = 'tasks';
@@ -90,7 +94,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
       const note='Save or discard the task draft in '+(snap()?.projects[taskDraftProject]?.name||'the current project')+' before switching projects.';
       $('cockpit-feedback').textContent=note;
       $('task-form-feedback').textContent=note;
-      $('advanced-workspace').open=true;
+      focusProjectPage();$('advanced-workspace').open=true;
       if(view!=='tasks')document.querySelector('[data-view="tasks"]').click();
       $('task-form-box').open=true;
       $('task-form-box').scrollIntoView({block:'center'});
@@ -100,7 +104,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
       const note='Post or discard the communication draft in '+(snap()?.projects[postDraftProject]?.name||'the current project')+' before switching projects.';
       $('cockpit-feedback').textContent=note;
       $('post-form-feedback').textContent=note;
-      $('advanced-workspace').open=true;
+      focusProjectPage();$('advanced-workspace').open=true;
       if(view!=='comms')document.querySelector('[data-view="comms"]').click();
       $('post-form').scrollIntoView({block:'center'});
       return false;
@@ -108,19 +112,158 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     if(id!==selProject){selProject=id;hist.cursor=null;open.clear();}
     return true;
   }
+  function focusProjectPage(){if(document.body.dataset.workspaceScreen!=='advanced')navigateWorkspace('project');}
   function openProject(id, target = 'h-orch') {
     if(!snap()?.projects[id] || !selectProject(id))return false;
+    focusProjectPage();
     $('advanced-workspace').open = true;
     if(view!=='tasks')document.querySelector('[data-view="tasks"]').click();
     else render();
     $(target).scrollIntoView({block:'start'});
     return true;
   }
-  function newProject() {
-    $('advanced-workspace').open = true;
-    $('project-name').scrollIntoView({block:'center'});
-    $('project-name').focus();
+  const onboarding=initProjectOnboarding({call,el,state,onProjectReady:id=>openProject(id,'h-team')});
+  function newProject(){onboarding.open();}
+  let workflowSaving=false;
+  const workflowDialog=$('workflow-setup');
+  $('workflow-setup-close').addEventListener('click',()=>{if(!workflowSaving)workflowDialog.close();});
+  workflowDialog.addEventListener('cancel',e=>{if(workflowSaving)e.preventDefault();});
+  function openWorkflow(projectId){
+    const s=snap(), p=s?.projects[projectId];
+    if(!p||p.mock||workflowDialog.open)return;
+    const supervisor=workflowCandidates(state.agents,s,projectId,'supervisor');
+    const worker=workflowCandidates(state.agents,s,projectId,'executor');
+    const feedback=$('workflow-setup-feedback');
+    feedback.textContent='';
+    const select=(choices,id)=>el('select',{'data-testid':id},el('option',{value:''},'Choose saved conversation'),...choices.map(a=>el('option',{value:a.id},a.name)));
+    const sv=select(supervisor,'workflow-supervisor'),wk=select(worker,'workflow-worker');
+    if(supervisor.length===1)sv.value=supervisor[0].id;
+    if(worker.length===1)wk.value=worker[0].id;
+    const linkS=el('input',{type:'url',placeholder:'Saved supervisor URL (optional)',dir:'ltr','data-testid':'workflow-supervisor-link'});
+    const linkW=el('input',{type:'url',placeholder:'Saved worker URL (optional)',dir:'ltr','data-testid':'workflow-worker-link'});
+    const title=el('input',{required:true,maxlength:120,dir:'auto','data-testid':'workflow-title'});title.value=p.name;
+    const goal=el('textarea',{required:true,maxlength:500,rows:4,dir:'auto',placeholder:'What should this team achieve?','data-testid':'workflow-goal'});
+    const strategy=el('select',{'data-testid':'workflow-strategy'},el('option',{value:'fast'},'Fast — core first, essential checks'),el('option',{value:'balanced'},'Balanced'),el('option',{value:'thorough'},'Thorough'));
+    const submit=el('button',{type:'submit',class:'primary','data-testid':'workflow-prepare'},'Prepare workflow');
+    const form=el('form',{class:'onboarding-form'},
+      el('p',{class:'small muted'},'Saved conversations are listed even when their tabs are closed. Connect and assign chats first if the list is empty.'),
+      el('label',null,'Supervisor',sv),el('label',null,'Worker',wk),
+      el('details',null,el('summary',null,'Use registered conversation links instead'),linkS,linkW),
+      el('label',null,'Workflow name',title),el('label',null,'Objective',goal),el('label',null,'Execution strategy',strategy),
+      el('p',{class:'small muted'},'The supervisor receives the planning step first. This adapter still needs confirmed sends and imported responses; preparation alone never sends a message.'),
+      submit);
+    submit.disabled=!supervisor.length||!worker.length;
+    form.addEventListener('submit',async e=>{
+      e.preventDefault();if(workflowSaving)return;
+      const input={projectId,supervisor:linkS.value.trim()||sv.value,worker:linkW.value.trim()||wk.value,title:title.value,goal:goal.value,strategy:strategy.value};
+      try{buildWorkflowSpec({...input,registry:state.agents,state:snap()});}
+      catch(err){feedback.textContent=err.message;return;}
+      workflowSaving=true;form.inert=true;$('workflow-setup-close').disabled=true;feedback.textContent='Preparing…';
+      try{
+        const result=await call('prepareWorkflow',input);
+        state.orch=await call('orchStatus');
+        workflowDialog.close();
+        openProject(projectId,'h-team');
+        setStatus('Workflow prepared. No message sent.','ok');
+      }catch(err){feedback.textContent=err.message;}
+      finally{workflowSaving=false;form.inert=false;$('workflow-setup-close').disabled=false;}
+    });
+    $('workflow-setup-body').replaceChildren(form);workflowDialog.showModal();
   }
+  $('new-workflow').addEventListener('click',()=>{if(selProject)openWorkflow(selProject);});
+  let directBusy=false;
+  const direct=$('workflow-send');
+  $('workflow-send-close').addEventListener('click',()=>{if(!directBusy)direct.close();});
+  direct.addEventListener('cancel',e=>{if(directBusy)e.preventDefault();});
+  function confirmWorkflowSend(unitId){
+    const u=snap()?.tasks[unitId];
+    if(!u||u.status!=='awaiting-operator'||!u.prepared||direct.open||directBusy)return;
+    const reg=state.agents.find(a=>a.id===u.agentId);
+    if(!reg||reg.review)return setStatus('Resolve the chat identity or previous unknown submission first.','warn');
+    const text=u.prepared, agentId=u.agentId;
+    const feedback=$('workflow-send-feedback');
+    const send=el('button',{class:'primary','data-testid':'workflow-send-confirm',disabled:!state.settings.liveEnabled||!state.livePerm},'Confirm & send once');
+    feedback.textContent='';
+    $('workflow-send-body').replaceChildren(
+      el('p',null,'Destination: '+reg.name),
+      el('p',{class:'small muted'},reg.conversationUrl),
+      el('pre',{class:'workflow-message','data-testid':'workflow-send-preview'},text),
+      el('p',{class:'small muted'},state.settings.liveEnabled&&state.livePerm?'This confirms this exact message, once.':'Live sending is disabled or site access is missing. Review Settings.'),
+      send);
+    send.addEventListener('click',async()=>{
+      if(directBusy)return;
+      // Do not load, select or modify the separate command controller draft.
+      directBusy=true;send.disabled=true;$('workflow-send-close').disabled=true;feedback.textContent='Validating…';
+      try{
+        const fresh=await call('orchStatus'),current=fresh.tasks[unitId];
+        if(!current||current.agentId!==agentId||current.status!=='awaiting-operator'||current.prepared!==text)throw Error('Instruction changed. Close and review the new step.');
+        const root=fresh.tasks[current.rootId];
+        const action=workflowAction(fresh,root);
+        if(action.kind!=='send'||action.unitId!==unitId)throw Error(action.text||'Step is not ready.');
+        const r=await call('send',{agentId,unitId,command:text,preparedText:text,liveConfirmed:true});
+        feedback.textContent=r.status==='verified'?'Sent once and verified. Record the response when available.':(r.message||r.code||r.status);
+        if(r.status==='verified')setStatus('Workflow message sent once and verified.','ok');
+        state.orch=await call('orchStatus');render();
+      }catch(e){feedback.textContent=e.message;}
+      finally{directBusy=false;$('workflow-send-close').disabled=false;}
+      // No retry button in this dialog, including after an unknown outcome.
+    });
+    direct.showModal();
+  }
+  function workflowActionButton(action,root){
+    const button=(label,fn)=>el('button',{class:'primary','data-testid':'workflow-next',onclick:fn},label);
+    switch(action.kind){
+      case 'done':return null;
+      case 'send':return button('Review & send',()=>confirmWorkflowSend(action.unitId));
+      case 'record':return button('Record response',()=>{const u=snap()?.tasks[action.unitId];if(u?.status==='awaiting-response')recordResult(u);});
+      case 'recover':return button('Resolve unknown send',()=>{
+        const u=snap()?.tasks[action.unitId];
+        if(u?.status!=='needs-review')return;
+        dialog('Resolve previous submission',[
+          {type:'note',label:'Check the exact saved chat for '+agentName(u.agentId)+'. This records your observation only; no message will be sent.'},
+          {name:'decision',label:'What happened?',type:'select',options:[['','Choose after checking the chat'],['completed','The message was sent — record its response next'],['failed','The message was not sent — mark failed']]},
+        ],v=>{
+          if(!['completed','failed'].includes(v.decision))return setStatus('No decision recorded.','warn');
+          return act(call('orchResolve',{taskId:u.id,decision:v.decision}).then(ok=>{
+            if(!ok)throw Error('Submission state changed. Review the workflow again.');
+          }),'Submission outcome recorded. No message resent.');
+        });
+      });
+      case 'open':return button('Open next chat',()=>act(call('focusAgentTab',{agentId:action.agentId})));
+      // Global resume has cross-project effects; show a separate explicit choice
+      // instead of silently resuming on behalf of this workflow.
+      case 'global':return button('Review global controls',()=>{navigateWorkspace('advanced');$('advanced-workspace').open=true;$('orch-run').scrollIntoView({block:'center'});});
+      case 'project':return button('Resume this project',()=>act(call('orchResumeProject',{projectId:action.projectId})));
+      case 'mission':return button(action.taskId===root.id?'Resume workflow':'Resume this mission',()=>act(call('setMissionPaused',{taskId:action.taskId,paused:false})));
+      default:return button('View details',()=>openTask(snap()?.tasks[snap()?.tasks[action.unitId]?.rootId]||root));
+    }
+  }
+  function renderWorkflowOverview(s){
+    const node=$('workflow-overview');
+    const groups=Object.values(s.tasks).filter(t=>t.id===t.rootId&&t.id.startsWith('wf-')&&t.kind==='group'&&t.projectId===selProject);
+    node.hidden=!groups.length;
+    node.replaceChildren(...groups.map(root=>{
+      const progress=s.progress.tasks[root.id]||{percent:0,verified:0,items:0};
+      const next=workflowAction(s,root);
+      const active=s.tasks[s.tasks[next.unitId]?.rootId]||root;
+      const peer=(id,role,cls='')=>el('div',{class:'workflow-peer '+cls},el('div',null,el('div',{class:'small muted'},role),el('strong',null,agentName(id))),
+        state.agents.some(a=>a.id===id)?el('button',{class:'ghost',onclick:()=>act(call('focusAgentTab',{agentId:id}))},'Open chat'):null);
+      return el('article',{class:'workflow-card','data-testid':'workflow-card','data-workflow-id':root.id},
+        el('div',{class:'row'},el('strong',null,root.title),el('span',{class:'pill'},STATUS_LABEL[s.rootStatus[root.id]]||s.rootStatus[root.id]||'Queued')),
+        peer(root.supervisorId,'SUPERVISOR'),
+        el('progress',{value:progress.verified,max:Math.max(1,progress.items),'aria-label':'Verified acceptance criteria'}),
+        el('div',{class:'small muted','data-testid':'workflow-progress'},progress.items?progress.verified+'/'+progress.items+' verified criteria · '+progress.percent+'%':'Plan pending — no verified criteria yet'),
+        peer(root.agentId,'WORKER','workflow-worker'),
+        el('div',{class:'small'},active===root?'Planning and coordination':active.title),
+        el('div',{class:'small muted'},next.text||'No instruction ready.'),
+        workflowActionButton(next,root),
+        !['accepted','cancelled'].includes(s.rootStatus[root.id])?el('div',{class:'row'},
+          next.kind==='mission'&&next.taskId===root.id?null:el('button',{class:'ghost','data-testid':'workflow-pause',onclick:()=>act(call('setMissionPaused',{taskId:root.id,paused:!root.missionPaused}))},root.missionPaused?'Resume workflow':'Pause workflow'),
+          el('button',{class:'ghost danger','data-testid':'workflow-stop',onclick:()=>dialog('Stop workflow',[{type:'note',label:'Cancel only this workflow’s unsent steps. Messages already sent cannot be recalled. Their outcomes remain recorded.'}],()=>act(call('cancelTask',{taskId:root.id}),'Workflow stopped.'))},'Stop workflow')):null);
+    }));
+  }
+  $('onboarding-add-chat').addEventListener('click',()=>{if(selProject)onboarding.open(selProject);});
+  $('focused-project-back').addEventListener('click',()=>navigateWorkspace('projects'));
   function openSetup(key, preferredWorker = null) {
     const group = discoverProjectTeams(state.agents, snap()).find(g=>g.key===key);
     if (!group || group.projectIds.length>1 || setupBusy) return false;
@@ -229,16 +372,16 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
         el('h3',null,p.name),el('div',{class:'small muted'},team.filter(a=>a.role==='executor').length+' workers · '+team.filter(a=>a.role==='supervisor').length+' supervisors'),
         el('div',{class:'small'},tasks.filter(t=>!['accepted','cancelled'].includes(s.rootStatus[t.id])).length+' open tasks · '+tasks.filter(t=>lane(t)==='review').length+' awaiting review'),
         el('div',{class:'bar'},el('span',{style:'width:'+progress.percent+'%'})),el('div',{class:'small muted'},progress.verified+'/'+progress.items+' verified criteria'),
-        el('div',{class:'row'},el('button',{class:'primary',onclick:()=>openProject(p.id)},'Open project'),el('button',{class:'ghost',onclick:()=>openProject(p.id,'h-team')},'Team'),el('button',{class:'ghost',onclick:()=>{if(openProject(p.id)){$('task-form-box').open=true;$('tf-title').focus();}}},'New task')));
+        el('div',{class:'row'},el('button',{class:'primary',onclick:()=>openProject(p.id)},'Open project'),el('button',{class:'ghost',onclick:()=>openProject(p.id,'h-team')},'Team'),el('button',{class:'ghost',onclick:()=>onboarding.open(p.id)},team.some(a=>a.role==='supervisor')?'Add chat':'Continue setup'),el('button',{class:'ghost',onclick:()=>openWorkflow(p.id)},'New workflow'),el('button',{class:'ghost legacy-task-shortcut',onclick:()=>{if(openProject(p.id)){$('task-form-box').open=true;$('tf-title').focus();}}},'New task')));
     });
-    $('cockpit-projects').replaceChildren(...(cards.length?cards:[el('p',{class:'muted small'},'No managed projects yet. Set up an existing ChatGPT team below, or create a project manually.')]));
+    $('cockpit-projects').replaceChildren(...(cards.length?cards:[el('p',{class:'muted small'},'No projects yet. Select + New project to start from scratch, or connect an existing team below.')]));
     const suggestions=discoverProjectTeams(state.agents,s).filter(g=>g.chats.some(a=>!a.assigned || a.role==='executor'&&!a.defaultSupervisorId));
     $('cockpit-discovery').replaceChildren(...(suggestions.length?suggestions.map(g=>el('article',{class:'cockpit-item','data-testid':'cockpit-discovered'},
-      el('h3',null,g.name),el('div',{class:'small muted'},g.chats.length+' registered chats · '+g.chats.filter(a=>!a.assigned).length+' not assigned'),
+      el('h3',null,g.name==='Default'?'ChatGPT project · '+g.key.slice(-6):g.name),el('div',{class:'small muted'},g.chats.length+' registered chats · '+g.chats.filter(a=>!a.assigned).length+' not assigned'),
       el('div',{class:'small'},g.chats.slice(0,5).map(a=>a.name).join(' · ')),
       g.projectIds.length>1?el('p',{class:'small warn-text'},'Chats already assigned to different local projects. Review manually.'):
       g.chats.length>=2&&teamSetupOptions(g).supervisors.length&&teamSetupOptions(g).workers.length?el('button',{class:'primary',disabled:setupBusy,onclick:()=>openSetup(g.key)},g.projectIds.length?'Complete team':'Set up team'):
-      el('button',{class:'ghost',onclick:()=>{$('add-box').open=true;$('add-box').scrollIntoView({block:'start'});}},'Register supervisor chat')
+      el('button',{class:'ghost',onclick:()=>{navigateWorkspace('agents');$('add-box').open=true;$('add-box').scrollIntoView({block:'start'});}},'Register supervisor chat')
     )):[el('p',{class:'muted small'},'No unassigned chats with a visible ChatGPT Project path. Register chats inside their actual project, or assign manually.')]));
     const supervisors=agents.filter(a=>a.role==='supervisor'&&registry.has(a.id)&&projects.some(p=>p.id===a.projectId));
     $('cockpit-attention').replaceChildren(...(needsAttention?[
@@ -272,6 +415,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
         el('div',{class:'row'},registry.has(a.id)?el('button',{class:'primary',onclick:()=>openSupervisorInbox(a.id)},'Inbox'):null,registry.has(a.id)?el('button',{class:'ghost',onclick:()=>act(call('focusAgentTab',{agentId:a.id}))},'Open chat'):null)),
       el('div',{class:'cockpit-branches'},...(workers.length?workers.map(worker):[el('p',{class:'small muted'},'No linked workers yet.')]))));
     if(map.unassigned.length)groups.push(el('section',{class:'cockpit-supervisor unassigned','data-testid':'cockpit-team-unassigned'},el('div',{class:'small muted'},'WORKERS WITHOUT A LINKED SUPERVISOR'),el('div',{class:'cockpit-branches'},...map.unassigned.map(worker))));
+    if(!groups.length&&selProject)groups.push(el('div',{class:'cockpit-item'},el('strong',null,'Start with a supervisor'),el('p',{class:'small muted'},'Connect a real ChatGPT conversation. You can add workers later.'),el('button',{class:'primary',onclick:()=>onboarding.open(selProject)},'Set up supervisor')));
     $('cockpit-team-map').replaceChildren(...groups);
   }
   function renderBoard(s,list) {
@@ -508,7 +652,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
   function recordResult(u) {
     const s = snap();
     const root = s.tasks[u.rootId];
-    if (root.mission && ['work','review'].includes(u.kind)) {
+    if (root.mission && (['work','review'].includes(u.kind)||usesPlanPacket(u,root))) {
       return importSupervisionPacket(u.id);
     }
     if (u.kind === 'review') {
@@ -781,6 +925,10 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     renderCockpit(s);
     const p = s.projects[selProject];
     $('project-title').textContent = p ? p.name : '';
+    $('focused-project-title').textContent=p?.name||'';
+    $('onboarding-add-chat').disabled=!p||p.mock;
+    $('new-workflow').disabled=!p||p.mock;
+    renderWorkflowOverview(s);
     const pr = p ? s.progress.projects[p.id] : null;
     $('project-summary').textContent = p ? `${pr ? `${pr.percent}% verified (${pr.verified}/${pr.items} acceptance criteria)` : 'No tasks'} · ${Object.values(s.agents).filter((a) => a.projectId === p.id && a.session !== 'retired').length} agent(s)${p.paused ? ' · PAUSED' : ''}` : '';
     renderTeam(s);

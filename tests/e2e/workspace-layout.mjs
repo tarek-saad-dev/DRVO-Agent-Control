@@ -62,6 +62,17 @@ try {
     if (width >= 1366) assert(result.twoCards, 'desktop uses more than one card column');
     console.log('PASS workspace layout ' + width + 'px');
   }
+  // Verify focused navigation CSS in all supported widths, independently of the extension.
+  for(const width of [1920,1366,1100,900,760,480,360]){
+    await page.setViewportSize({width,height:900});
+    for(const [screen,visible,hidden] of [['projects','#project-cockpit','#advanced-workspace'],['agents','#agent-list','#project-cockpit'],['attention','#h-queues','#agent-list'],['project','#focused-project-header','#team-list']]){
+      await page.evaluate(screen=>document.body.dataset.workspaceScreen=screen,screen);
+      assert(await page.locator(visible).isVisible(),screen+' visible at '+width);
+      assert(await page.locator(hidden).isHidden(),screen+' hidden at '+width);
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1),'focused layout overflow '+screen+' '+width);
+    }
+  }
+  await page.evaluate(()=>delete document.body.dataset.workspaceScreen);
   await page.setViewportSize({ width: 1366, height: 900 });
   await page.locator('.workspace-nav a[href="#h-set"]').click();
   assert(await page.evaluate(() => location.hash === '#h-set'), 'settings navigation anchor works');

@@ -25,6 +25,7 @@ try {
   const page = await context.newPage();
   await page.goto(`chrome-extension://${id}/src/ui/sidepanel.html?view=workspace`);
   await page.waitForSelector('[data-testid=version]');
+  await page.locator('#workspace-advanced').click();
   const card = page.locator('[data-agent-id="fixture-one"][data-testid="agent"]');
   await card.waitFor();
   await card.locator('[data-testid=edit-agent-group]').click();
@@ -39,6 +40,7 @@ try {
   assert.equal(stored.settings.liveEnabled,false);
   assert.equal(stored.autoContinue['fixture-one'].maxCycles,7);
   await page.reload();
+  await page.locator('#workspace-advanced').click();
   await card.waitFor();
   await page.locator('#agent-list > .group-h').waitFor();
   assert.equal(await page.locator('#agent-list > .group-h').count(),1);
@@ -77,6 +79,7 @@ try {
   let snapshot = (await request('orchStatus')).data;
   assert.equal(snapshot.tasks[task.data.id].supervisorId, 'fixture-two');
   await page.reload();
+  await page.locator('#workspace-advanced').click();
   await page.waitForFunction(() => document.querySelector('[data-agent-id="fixture-one"] [data-testid=supervisor-summary]')?.textContent.includes('Fixture Two'));
   snapshot = (await request('orchStatus')).data;
   assert.equal(snapshot.agents['fixture-one'].defaultSupervisorId, 'fixture-two');
@@ -90,6 +93,7 @@ try {
   await page.click('[data-testid=dlg-ok]');
   await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-two"] [data-testid=supervisor-mission-defaults]')?.textContent.includes('v1'));
   await page.reload();
+  await page.locator('#workspace-advanced').click();
   await supervisorCard.locator('[data-testid=supervisor-mission-defaults]').waitFor();
   // Primary Agents mission control, synthetic profile, no live sends.
   await card.locator('[data-testid=new-mission]').click();
@@ -172,11 +176,13 @@ try {
   }
 
   await page.reload();
+  await page.locator('#workspace-advanced').click();
   await mission.waitFor();
   await mission.locator('[data-testid=mission-pause-toggle]').click();
   await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-one"] [data-testid=mission-progress]')?.textContent.includes('paused'));
   await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-two"] [data-testid=mission-pause-toggle]')?.textContent==='Resume mission');
   await page.reload();
+  await page.locator('#workspace-advanced').click();
   await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-one"] [data-testid=mission-pause-toggle]')?.textContent==='Resume mission');
   await supervisorCard.locator('[data-testid=mission-pause-toggle]').click();
   await page.waitForFunction(()=>document.querySelector('[data-agent-id="fixture-one"] [data-testid=mission-pause-toggle]')?.textContent==='Pause mission');
@@ -487,6 +493,80 @@ try {
   for(const tab of cockpitTabs)assert.equal(await tab.evaluate(()=>window.__mock?.submitted?.length),0);
   assert.deepEqual(cockpitErrors,[]);
   console.log('PASS cockpit discovery, setup, completion, assignment guard, board navigation and inbox shortcut without live sends');
+  await page.keyboard.press('Escape');
+  await page.locator('.workspace-nav a[data-screen="projects"]').click();
+  assert.equal(await page.locator('#advanced-workspace').isHidden(),true);
+  await page.locator('.workspace-nav a[data-screen="agents"]').click();
+  assert.equal(await page.locator('#agent-list').isVisible(),true);
+  assert.equal(await page.locator('#h-cmd').isVisible(),true);
+  await page.locator('.workspace-nav a[data-screen="attention"]').click();
+  assert.equal(await page.locator('#h-queues').isVisible(),true);
+  await page.locator('.workspace-nav a[data-screen="projects"]').click();
+  await page.locator('#cockpit-new').click();
+  await page.locator('[data-testid=onboarding-name]').fill('Scratch fixture');
+  await page.locator('[data-testid=onboarding-goal]').fill('Start with a supervisor only');
+  await page.locator('[data-testid=onboarding-create]').click();
+  await page.locator('[data-testid=onboarding-tab]').waitFor();
+  const scratch=Object.values((await request('orchStatus')).data.projects).find(p=>p.name==='Scratch fixture');
+  assert.ok(scratch);
+  assert.equal(Object.values((await request('orchStatus')).data.agents).filter(a=>a.projectId===scratch.id).length,0);
+  const freshPath='https://chatgpt.com/g/g-p-'+'d'.repeat(32)+'-fixture/c/';
+  const fresh=[];
+  for(let i=0;i<2;i++){
+    const url=freshPath+'00000000-0000-4000-8000-0000000000'+(31+i);
+    const tab=await context.newPage();await tab.goto(url);await tab.waitForSelector('#composer-input');
+    const tabId=await page.evaluate(async url=>(await chrome.tabs.query({})).find(t=>t.url===url)?.id,url);
+    fresh.push({tab,url,tabId});
+  }
+  await page.bringToFront();
+  await page.locator('[data-testid=onboarding-refresh]').click();
+  await page.locator('[data-testid=onboarding-tab] option[value="'+fresh[0].tabId+'"]').waitFor({state:'attached'});
+  await page.selectOption('[data-testid=onboarding-tab]',String(fresh[0].tabId));
+  await page.locator('[data-testid=onboarding-bind]').click();
+  await page.getByRole('button',{name:'Connect worker',exact:true}).waitFor();
+  const sup=Object.values((await request('orchStatus')).data.agents).find(a=>a.projectId===scratch.id&&a.role==='supervisor');
+  assert.ok(sup);
+  await page.locator('[data-testid=onboarding-agent-name]').fill('Scratch QA');
+  await page.locator('[data-testid=onboarding-tab] option[value="'+fresh[1].tabId+'"]').waitFor({state:'attached'});
+  await page.selectOption('[data-testid=onboarding-tab]',String(fresh[1].tabId));
+  await page.locator('[data-testid=onboarding-bind]').click();
+  await page.locator('.onboarding-member').filter({hasText:'Scratch QA'}).waitFor();
+  const members=Object.values((await request('orchStatus')).data.agents).filter(a=>a.projectId===scratch.id);
+  assert.equal(members.length,2);assert.equal(members.find(a=>a.role==='executor').defaultSupervisorId,sup.id);
+  assert.equal((await request('bindProjectChat',{projectId:scratch.id,role:'executor',name:'Wrong',tabId:fresh[1].tabId,expectedUrl:fresh[0].url})).ok,false);
+  await page.locator('[data-testid=onboarding-finish]').click();
+  await page.locator('#focused-project-title').filter({hasText:'Scratch fixture'}).waitFor();
+  assert.equal(await page.locator('#project-cockpit').isHidden(),true);
+  assert.equal(await page.locator('#cockpit-team-map').isVisible(),true);
+  assert.equal(await page.locator('#team-list').isHidden(),true);
+  for(const {tab} of fresh)assert.equal(await tab.evaluate(()=>window.__mock?.submitted?.length),0);
+  assert.deepEqual(cockpitErrors,[]);
+  console.log('PASS scratch project, supervisor-only start, real URL binding, worker linking and focused pages; no sends');
+  // Workflow uses saved identities, not the current tab. Exercise actual packaged UI.
+  for(const {tab} of fresh)await tab.close();
+  await page.bringToFront();
+  await page.locator('#new-workflow').click();
+  const scratchWorker=members.find(a=>a.role==='executor');
+  assert.equal(await page.locator('[data-testid=workflow-supervisor]').inputValue(),sup.id);
+  assert.equal(await page.locator('[data-testid=workflow-worker]').inputValue(),scratchWorker.id);
+  await page.locator('[data-testid=workflow-goal]').fill('Review essential treasury logic');
+  await page.locator('[data-testid=workflow-prepare]').click();
+  await page.locator('[data-testid=workflow-card]').waitFor();
+  const workflow=(await request('orchStatus')).data;
+  const wf=Object.values(workflow.tasks).find(t=>t.id.startsWith('wf-')&&t.id===t.rootId&&t.projectId===scratch.id);
+  assert.ok(wf);assert.equal(workflow.tasks[wf.id+'#plan'].agentId,sup.id);
+  assert.deepEqual(wf.children,[]);
+  assert.equal((await page.evaluate(()=>chrome.storage.local.get('settings'))).settings.liveEnabled,false);
+  assert.match(await page.locator('[data-testid=workflow-progress]').textContent(),/Plan pending/);
+  assert.equal((await request('prepareWorkflow',{projectId:scratch.id,supervisor:sup.id,worker:scratchWorker.id,title:'Duplicate',goal:'Duplicate',strategy:'fast'})).ok,false);
+  assert.deepEqual(cockpitErrors,[]);
+  await page.locator('[data-testid=workflow-pause]').click();
+  await page.getByRole('button',{name:'Resume workflow',exact:true}).waitFor();
+  assert.equal((await request('orchStatus')).data.tasks[wf.id].missionPaused,true);
+  await page.getByRole('button',{name:'Resume workflow',exact:true}).click();
+  await page.locator('[data-testid=workflow-pause]').filter({hasText:'Pause workflow'}).waitFor();
+  assert.equal(!!(await request('orchStatus')).data.tasks[wf.id].missionPaused,false);
+  console.log('PASS workflow setup from closed saved chats, supervisor-first group, truthful progress, duplicate refusal and scoped pause/resume; no sends');
 
 
 

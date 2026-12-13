@@ -1,5 +1,41 @@
 # Architecture — DRVO Agent Control 0.2.5 (Phase 02 + readiness and Auto Continue)
 
+## Required result acknowledgement (v0.6.0 candidate)
+
+Operator result endpoints await the existing serialized local checkpoint chain. If its latest write failed, a required flush retries the current authoritative snapshot once; if that also fails, the endpoint reports that the result is applied in memory but persistence is unconfirmed. It never reapplies the packet or resends the instruction. Task-associated sends still require a successful pre-send checkpoint. This confirms local persistence only, not SQL delivery. No raw response extraction, new queue, dependency or schema change.
+
+## Required pre-send checkpoint (v0.6.0 candidate)
+
+A task-associated operator send now propagates failure of its own durable `sending` checkpoint to the caller, before the submission engine is entered. The save chain remains recoverable; the affected agent pauses and the failed attempt is recorded as not sent. A later explicitly authorized send must pass the same persistence check. This does not change transport capabilities or grant new live execution authority. Other checkpoint callers retain their existing behavior.
+
+## Accepted plan evidence (v0.6.0 candidate)
+
+A validated operator-recorded mission plan retains its normalized subtasks, project/agent/mission identity, receipt time and audit-only disposition on the existing plan unit. The existing SQL task JSON projection includes this record. A late plan after cancellation remains evidence only and cannot create child tasks. Rejected or repeated packets do not replace it. No raw chat transcript, additional queue, dependency or migration is introduced. This does not acquire live replies.
+
+## Recoverable snapshot projection retry (v0.6.0 candidate)
+
+A failed mutable snapshot enqueue remains marked for resynchronization in a bounded three-category set. After outbox recovery, the existing scheduler reads the current authoritative local snapshot and retries it, rather than replaying a rejected payload. Startup snapshot categories are serialized with change notifications. No additional queue, stored payload, recurring timer, service or schema. Generic loss warnings remain visible; rejected individual message events are not reconstructed by this mechanism.
+
+## Mutable projection receipt identity (v0.6.0 candidate)
+
+Agent, settings and orchestrator snapshots retain only their latest successfully queued fingerprint per scope, written atomically with the existing local outbox. A later transition back to an earlier value receives a fresh event identity, while unchanged values remain deduplicated across service-worker restarts. Confirmed enqueue of an agent deletion removes its fingerprint. This changes only local durable projections; message receipt keys, SQL schema and execution authority are unchanged. Runtime observation and run-event keys are not changed in this increment.
+
+## Outbox receipt recovery (v0.6.0 candidate)
+
+A temporary local outbox read/write failure, including after a backend receipt, surfaces a sync error and schedules a retry using the existing backoff mechanism. Records retain their original idempotency keys; duplicate receipts may safely acknowledge a previously committed batch. A rejected durable enqueue also requests a flush, but its persistent loss warning is not silently cleared. No command replay, new queue, service, schema or runtime dependency.
+
+## Late supervisor decision audit (v0.6.0 candidate)
+
+A stopped structured mission may record a valid identity-bound late supervisor packet for audit only. The review unit preserves the reported decision and evidence assessment, with auditOnly=true; it does not change the root's last applied decision, verified criteria, progress or scheduling. Active missions retain completion and failed-test gates. No response retrieval or autonomous live transport is added.
+
+## Workflow stopped-send reconciliation (v0.6.0 candidate)
+
+The focused workflow card keeps previously submitted or uncertain steps visible after Stop, scoped to that group and its children. Unknown outcomes use the existing explicit operator reconciliation dialog, never a resend. Cancelled plans can be recorded without creating child work; finished cancelled workflows show no new dispatch action. Existing live transport restrictions remain unchanged.
+
+## Workflow recovery action ordering (v0.6.0 candidate)
+
+An unknown submission outcome is explicitly surfaced as an operator recovery action, including supervisor planning and paused workflows. Unknown outcomes take precedence over new instructions; a prepared sibling can be selected ahead of an independently paused child without changing that child's pause. The selector changes only the recommendation, never dispatches, retries, reads conversation content or relaxes submission authorization.
+
 ## Existing ChatGPT project supervision
 
 Owner-authored per-supervisor mission defaults are versioned in the existing agent checkpoint, scoped to its project and role, and used only to prefill new mission forms. Owner review is required to create each mission; existing missions are immutable. Import & load next uses the same mission's authoritative next prepared step, with explicit user action, no automatic sends and preservation of an existing controller draft. Source chat navigation never reads response content.
@@ -372,3 +408,29 @@ The existing import dialog is also available from a supervisor card. The operato
 The extension Workspace adds a derived project dashboard, exact visible ChatGPT Project discovery, explicit team setup, supervisor inbox shortcuts and a project task board. Existing service-worker actions and orchestration snapshot remain the sole source of writes and task truth. No automatic assignment, response extraction or sending. Interrupted setup retains created records for explicit completion.
 
 Project forms keep unsaved task and communication drafts scoped to their selected project for the lifetime of the workspace window. During save the form is inert; errors preserve the draft. Workspace rendering ignores unrelated log changes using existing snapshot references. No new persistence or polling.
+
+## v0.6.0 — Project-first onboarding
+Focused Projects, Agents, Attention and Project detail pages use existing state; Advanced retains the old controls. The two-step setup creates an empty DRVO project, prepares optional manual startup text, and connects an explicitly selected saved ChatGPT project chat as supervisor, then workers. Real ChatGPT project creation and initial messages remain operator actions. The binding handler rejects stale selected URLs, cross-project assignments and incompatible teams. No new engine, dependency, private API or automatic send. Goal and planned worker names are window-only; existing project/team records are durable.
+
+## Workflow P0 — supervisor-first planning contract
+Reuse the existing group/plan/work/review engine rather than adding a second workflow store. Structured mission plans are validated as a whole before any child creation or shared project knowledge mutation: bounded steps, unique identifiers, explicit criteria, valid acyclic dependencies, bounded resources. Invalid simulated plans fail without dispatching workers; invalid operator plan results are rejected before import. This is an isolated planning foundation, not live transport support. Existing Chrome conversations remain operator-mediated. Do not advertise automatic communication until supported bidirectional transport and real end-to-end evidence exist.
+
+## Workflow P0 — durable SQL read model
+The existing orchestrator checkpoint remains execution authority; the existing authenticated outbox mirrors it to SQL. Preserve structured mission contract, per-round worker report, supervisor decision, and provenance in work.Tasks.Data (existing JSON column). Do not store a duplicate raw response or prepared prompt in this projection. The snapshot debounce accumulates dirty agent/settings/orchestrator categories in fixed dependency order with one bounded delay, instead of losing earlier categories when a later storage event arrives. No schema change or new service. This is not automatic ChatGPT response ingestion, not a fully recoverable SQL scheduler, and does not resolve the pre-existing outbox bounded-drop policy.
+
+## Workflow P0 — bounded sync safety
+Keep one existing FIFO outbox. At capacity only disposable non-audit observations outside the potentially in-flight batch may be evicted. Durable records that reach the retry bound remain pending and block ordered sync; they are not discarded, and periodic retries stop until another enqueue or explicit flush. Reject malformed backend receipts. A capacity/write refusal records a bounded persistent warning without copying message content; the warning is not itself a recovery copy and remains visible in Settings. Existing callers are best-effort, so new records can still be refused at capacity or storage failure; this is not a transactional guarantee for future workflow transport. No schema change, additional service, or change to live send permissions.
+
+## Workflow setup — registered single pair
+A focused setup form selects a supervisor and a worker from registered same-project identities, including closed tabs or exact registered links. It prepares an existing orchestrator group with a supervisor-owned plan and a bounded owner objective/strategy. No new scheduler, state key, schema or runtime dependency. The service worker validates roles, project paths and existing active missions, serializes preparation with mission commands and does not send or resume global work. The overview renders verified criteria from the existing group and links to its next step. The Chrome adapter remains operator-mediated; unregistered URL creation and autonomous communication are not implemented by this slice.
+
+## Workflow next action
+The compact workflow card derives one action from authoritative engine state, prioritizes outstanding sends/results over queued siblings, identifies global/project/mission pauses, and shows failed plans as blocked. Review-and-send opens an immutable destination/message preview and requires an explicit per-message click, with existing live permissions and the original send handler. It neither loads nor overwrites the controller draft. Global resume stays explicit and separate because it affects other projects. No automatic response capture or unattended live send is introduced.
+
+## Workflow scoped lifecycle
+A structured group can be paused using its existing missionPaused field. Child units inherit the parent hold without overwriting their individual holds; newly created children and review rounds inherit it automatically. Preparation and dispatch gates consult the same hold, and already sent results remain recordable. The card offers scoped pause/resume and explicit stop confirmation. Stopping cancels unsent units and requests cancellation of a still-armed send; it cannot recall submitted work. Global run and other projects are unchanged. No new transport or data store.
+
+## Unified plan packet
+New wf- groups use the existing supervision packet envelope for supervisor-plan, worker-result and supervisor-decision. Validate full project/root/unit/agent/round/version identity and the complete bounded plan before mutation; reject stale, wrong-agent and duplicate results. Reuse a pure mission-plan validator with no new dependency. Legacy groups retain plain-line plan recording. The source remains explicitly operator-provided; this is a transport-neutral protocol improvement, not automatic ChatGPT output access.
+
+Workflow packet import from Agents uses the same immutable plan instruction as the focused card. After a new workflow packet is recorded, the next action stays on its workflow card rather than transferring the instruction to the legacy command controller. An independently paused child exposes a child-scoped resume action without releasing its parent or other holds.

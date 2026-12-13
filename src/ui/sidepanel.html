@@ -18,26 +18,23 @@
       <div class="nav-identity"><span class="nav-mark" aria-hidden="true">D</span><div><strong>DRVO</strong><small>COMPANY OS</small></div></div>
       <nav aria-label="Workspace sections">
         <span class="nav-caption">WORKSPACE</span>
-        <a href="#project-cockpit">Dashboard</a>
-        <a href="#cockpit-projects">Projects</a>
-        <a href="#h-agents">Agents</a>
-        <a href="#h-ws">Browser Workspace</a>
-        <a href="#h-cmd">Command Controller</a>
-        <a href="#h-queues">Needs attention</a>
-        <a href="#cockpit-inbox">Supervisor Inbox</a>
+        <a href="#project-cockpit" data-screen="projects">Projects</a>
+        <a href="#h-agents" data-screen="agents">Agents &amp; chats</a>
+        <a href="#h-queues" data-screen="attention">Needs attention</a>
+        <a href="#advanced-workspace" data-screen="advanced" id="workspace-advanced">Advanced workspace</a>
         <span class="nav-caption">SYSTEM</span>
         <a href="#approved-update-button" id="inline-update-nav">Update Center</a>
-        <a href="#h-set">Settings</a>
-        <a href="#h-log">Activity Log</a>
+        <a href="#h-set" data-screen="advanced">Settings</a>
+        <a href="#h-log" data-screen="advanced">Activity Log</a>
       </nav>
       <div class="nav-footer">DRVO TECH<br>Local workspace</div>
     </aside>
     <div class="col col-main">
       <section id="project-cockpit" class="card ws-only" aria-labelledby="h-cockpit">
-        <div class="card-h"><h2 id="h-cockpit">Operations dashboard</h2><button id="cockpit-new" class="primary">New project</button></div>
+        <div class="card-h"><h2 id="h-cockpit">Your projects</h2><button id="cockpit-new" class="primary">+ New project</button></div>
         <p id="cockpit-feedback" class="small" role="status" aria-live="polite"></p>
         <div id="cockpit-stats" class="cockpit-stats"></div>
-        <h3>Your projects</h3><div id="cockpit-projects" class="cockpit-grid"></div>
+        <p class="muted">Start from scratch or connect real conversations. Choose a project to manage its team.</p><div id="cockpit-projects" class="cockpit-grid"></div>
         <h3>Connect existing ChatGPT teams</h3><div id="cockpit-discovery" class="cockpit-grid"></div>
         <h3 id="cockpit-inbox">Supervisor Inbox</h3><div id="cockpit-supervisors" class="cockpit-grid"></div>
         <h3>Next actions</h3><div id="cockpit-attention" class="cockpit-grid"></div>
@@ -76,6 +73,7 @@
            are the primary interface and need none of this. -->
       <details id="advanced-workspace" class="card ws-only adv" data-testid="advanced-workspace">
         <summary>Project management — team, tasks &amp; activity</summary>
+        <div id="focused-project-header"><button id="focused-project-back" class="ghost">← Projects</button><h2 id="focused-project-title"></h2></div>
 
         <div class="global" data-testid="global-controls">
           <span class="muted small">Task work</span>
@@ -99,7 +97,8 @@
 
         <!-- Project agents -->
         <section class="card" aria-labelledby="h-team" data-testid="team">
-          <div class="card-h"><h2 id="h-team">Project team</h2><button class="ghost" id="cockpit-team-add">Add saved chat</button></div>
+          <div class="card-h"><h2 id="h-team">Project team</h2><div class="row"><button class="primary" id="new-workflow">+ New workflow</button><button class="ghost" id="onboarding-add-chat">+ Connect chat</button><button class="ghost" id="cockpit-team-add">Add saved chat</button></div></div>
+          <div id="workflow-overview" class="workflow-overview" hidden></div>
           <div id="cockpit-team-map" class="cockpit-team-map"></div>
           <ul id="team-list" class="list" data-testid="team-list"></ul>
           <details id="assign-box" data-testid="assign-box">
@@ -242,6 +241,7 @@
       <section class="card" aria-labelledby="h-set">
         <div class="card-h"><h2 id="h-set">Settings</h2></div>
         <label class="check"><input type="checkbox" id="live-enabled" data-testid="live-enabled" /> Allow live ChatGPT submissions (manual sends require confirmation)</label>
+        <div id="sync-warning" class="small" role="status" hidden></div>
         <div id="deploy-info" class="muted small" data-testid="deploy-info"></div>
         <div class="row small"><span id="perm-state" class="muted" data-testid="perm-state"></span><button class="ghost" id="btn-grant" data-testid="grant">Grant ChatGPT site access</button></div>
         <details class="ws-only" id="retention-box" data-testid="retention-box">
@@ -263,6 +263,9 @@
       </section>
     </div>
   </main>
+  <dialog id="workflow-send" aria-labelledby="workflow-send-title"><div class="onboarding-head"><h2 id="workflow-send-title">Review workflow message</h2><button id="workflow-send-close" type="button" class="ghost">Close</button></div><div id="workflow-send-body"></div><p id="workflow-send-feedback" class="status" role="status" aria-live="polite"></p></dialog>
+  <dialog id="workflow-setup" aria-labelledby="workflow-setup-title"><div class="onboarding-head"><div><p class="small muted">WORKFLOW · ONE SUPERVISOR / ONE WORKER</p><h2 id="workflow-setup-title">Prepare workflow</h2></div><button id="workflow-setup-close" type="button" class="ghost">Close</button></div><div id="workflow-setup-body"></div><p id="workflow-setup-feedback" class="status" role="status" aria-live="polite"></p></dialog>
+  <dialog id="project-onboarding" aria-labelledby="onboarding-title" data-testid="project-onboarding"><div class="onboarding-head"><div><p id="onboarding-step" class="small muted"></p><h2 id="onboarding-title"></h2></div><button id="onboarding-close" type="button" class="ghost" aria-label="Close setup">Close</button></div><div id="onboarding-body"></div><p id="onboarding-feedback" class="status" role="status" aria-live="polite"></p></dialog>
   <dialog id="dlg" data-testid="dialog"><form method="dialog" id="dlg-form"><div id="dlg-body"></div><div class="row"><button value="ok" class="primary" id="dlg-ok" data-testid="dlg-ok">Save</button><button value="cancel" class="ghost" data-testid="dlg-cancel">Cancel</button></div></form></dialog>
   <dialog id="supervision-import-dialog" aria-labelledby="supervision-import-title">
     <form id="supervision-import-form">

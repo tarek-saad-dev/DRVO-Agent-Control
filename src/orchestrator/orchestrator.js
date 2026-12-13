@@ -22,8 +22,9 @@
 //             with evidence). Messages, turns, time and executor claims never count.
 
 import { parseSupervisionPacket, supervisionPacketUnitId, validateSupervisorAction, HOLD_ACTIONS, assessWorkerEvidence } from './supervision-packet.js';
+import { usesPlanPacket } from './mission-plan.js';
 import { ADAPTERS, supports } from '../adapters/capabilities.js';
-import { parseMockResponse, buildInstruction, buildHandover, emptyRefs, textHash, normalizeMission } from './work-model.js';
+import { parseMockResponse, buildInstruction, buildHandover, emptyRefs, textHash, normalizeMission, validateMissionPlan } from './work-model.js';
 
 export const LIVE_ORCHESTRATION_ENABLED = false;
 export const SCHEMA = 2;
@@ -64,6 +65,7 @@ export class Orchestrator {
     this.state = emptyState();
     this.inflight = new Map();
     this.saving = Promise.resolve();
+    this.checkpointFailed = false;
     this.idleWaiters = [];
     this.retryTimer = null;
     this.recovering = new Set();
@@ -271,7 +273,7 @@ export class Orchestrator {
         if (new Set(values).size !== values.length) throw new Error('mission-duplicate-criteria');
       };
       ensureDistinct(criteria);
-      for (const sub of subtasks) ensureDistinct(sub.criteria || []);
+      if(subtasks.length)subtasks=validateMissionPlan(subtasks);
     }
     for (const d of dependsOn) if (!this.state.tasks[d]) throw new Error(`unknown dependency ${d}`);
     for (const d of dependsOn) if (this.state.tasks[d].projectId !== p.id) throw new Error('cross-project-dependency');
@@ -619,13 +621,13 @@ export class Orchestrator {
   /** Pause a single mission, not its shared supervisor or unrelated work. Sent results remain recordable. */
   setMissionPaused(rootId, paused) {
     const root = this.#rootTask(rootId);
-    if (!root.mission || root.kind !== 'work' || root.cancelled || this.#rootAccepted(rootId)) throw new Error('mission-not-active');
+    if (!root.mission || !['work','group'].includes(root.kind) || root.cancelled || this.#rootAccepted(rootId)) throw new Error('mission-not-active');
     if (typeof paused !== 'boolean') throw new Error('mission-invalid-pause');
     if (!!root.missionPaused === paused) return false;
     root.missionPaused = paused;
     if (paused) {
       for (const u of Object.values(this.state.tasks)) {
-        if (u.rootId !== rootId || u.status !== 'awaiting-operator') continue;
+        if ((u.rootId !== rootId && !(root.kind==='group' && root.children.includes(u.rootId))) || u.status !== 'awaiting-operator') continue;
         u.prepared = null;
         this.#set(u, 'queued', { missionPaused: true });
       }
@@ -728,6 +730,13 @@ export class Orchestrator {
    * `sending` (persisted): it can no longer be re-gated, reassigned, cancelled or prepared again
    * until operatorSent() records the outcome. A restart in this state yields needs-review.
    */
+  /** A group hold is inherited by its children without overwriting individual holds. */
+  missionHold(unitId) {
+    const u=this.state.tasks[unitId], root=u&&this.state.tasks[u.rootId];
+    const group=root?.parentTaskId&&this.state.tasks[root.parentTaskId];
+    return !!(root?.mission&&(root.missionPaused||root.cancelled||group?.missionPaused||group?.cancelled));
+  }
+
   beginOperatorSend(unitId, agentId) {
     const u = this.state.tasks[unitId];
     if (!u) throw new Error('unknown-task');
@@ -735,9 +744,16 @@ export class Orchestrator {
     if (u.status !== 'awaiting-operator') throw new Error('not-awaiting-send');
     const a = this.state.agents[agentId];
     const p = u.projectId ? this.state.projects[u.projectId] : null;
-    if (['paused', 'stopped'].includes(this.state.run) || a?.session !== 'active' || p?.paused || this.state.tasks[u.rootId]?.missionPaused) throw new Error('orchestration-paused');
+    if (['paused', 'stopped'].includes(this.state.run) || a?.session !== 'active' || p?.paused || this.missionHold(unitId)) throw new Error('orchestration-paused');
     this.#set(u, 'sending', { by: 'operator' });
-    return this.#checkpoint();
+    return this.#checkpoint({required:true}).catch(async () => {
+      // The caller has not entered the submission engine. Fail closed and
+      // pause only this agent; do not label the unsent message as verified.
+      this.pause(agentId,'checkpoint-error');
+      this.operatorSent(unitId,{agentId,outcome:'failed',code:'send-checkpoint-failed'});
+      await this.flush();
+      throw new Error('send-checkpoint-failed');
+    });
   }
 
   /**
@@ -763,9 +779,9 @@ export class Orchestrator {
     } else {
       // nothing was sent (refused / stopped / failed before the click): the step stays prepared
       if (u.status === 'sending') {
-        if (root?.mission && (root.cancelled || root.missionPaused)) {
+        if (this.missionHold(unitId)) {
           u.prepared=null;
-          this.#set(u, root.cancelled ? 'cancelled' : 'queued', {notSent:outcome,code,audit:true});
+          this.#set(u, (root.cancelled||this.state.tasks[root.parentTaskId]?.cancelled) ? 'cancelled' : 'queued', {notSent:outcome,code,audit:true});
         } else this.#set(u, 'awaiting-operator', { notSent: outcome, code });
       }
       this.#emit('task.send-not-completed', { taskId: unitId, agentId, outcome, code });
@@ -826,8 +842,8 @@ export class Orchestrator {
     const u = Object.hasOwn(this.state.tasks, unitId) ? this.state.tasks[unitId] : null;
     const root = u && this.state.tasks[u.rootId];
     if (!root?.mission || root.projectId !== sv.projectId || u.projectId !== sv.projectId ||
-      root.supervisorId !== supervisorId || !['work','review'].includes(u.kind) ||
-      u.agentId !== (u.kind === 'review' ? supervisorId : root.agentId)) throw new Error('packet-outside-supervisor-inbox');
+      root.supervisorId !== supervisorId || !(['work','review'].includes(u.kind)||usesPlanPacket(u,root)) ||
+      u.agentId !== (u.kind === 'work' ? root.agentId : supervisorId)) throw new Error('packet-outside-supervisor-inbox');
     // Existing operatorPacket validates status, full identity, schema and evidence before mutation.
     const status = this.operatorPacket(unitId, raw);
     return { unitId, rootId: root.id, status };
@@ -845,7 +861,7 @@ export class Orchestrator {
 
   operatorResult(unitId, result = {}) {
     const u = this.state.tasks[unitId];
-    if (u && this.state.tasks[u.rootId]?.mission && ['work','review'].includes(u.kind)) throw new Error('mission-packet-required');
+    if (u && this.state.tasks[u.rootId]?.mission && (['work','review'].includes(u.kind)||usesPlanPacket(u,this.state.tasks[u.rootId]))) throw new Error('mission-packet-required');
     return this.#recordOperatorResult(unitId, result);
   }
 
@@ -859,17 +875,21 @@ export class Orchestrator {
     const root = this.state.tasks[u.rootId];
     if (u.kind === 'review' && root?.mission) {
       if (u.parentId !== this.#latestWork(root.id)?.id || u.agentId !== root.supervisorId) throw new Error('mission-stale-review');
-      if (result.verdict==='approved' && assessWorkerEvidence(this.state.tasks[u.parentId]?.workerReport,root.tests).failed.length) throw new Error('mission-reported-tests-failed');
+      // A stopped mission records a late decision as audit-only; it cannot approve evidence.
+      if (!root.cancelled && result.verdict==='approved' && assessWorkerEvidence(this.state.tasks[u.parentId]?.workerReport,root.tests).failed.length) throw new Error('mission-reported-tests-failed');
     }
     if (u.kind === 'review' && root?.mission && result.action != null) {
       validateSupervisorAction(result.action, result.verdict);
-      if (result.action === 'COMPLETE' || result.action === 'CONTINUE') {
+      if (!root.cancelled && (result.action === 'COMPLETE' || result.action === 'CONTINUE')) {
         const parent = this.state.tasks[u.parentId];
         const allCovered = parent?.status === 'completed' && root.criteria.length > 0 && root.criteria.every(c => c.state === 'verified' || (u.reviewCriteria || []).includes(c.id));
         if (result.action === 'COMPLETE' && !allCovered) throw new Error('mission-completion-criteria-not-met');
         if (result.action === 'CONTINUE' && allCovered) throw new Error('mission-use-complete');
-        if (result.action === 'COMPLETE' && (root.blockers.some(b=>!b.resolvedAt) || root.cancelled)) throw new Error('mission-completion-blocked');
+        if (result.action === 'COMPLETE' && root.blockers.some(b=>!b.resolvedAt)) throw new Error('mission-completion-blocked');
       }
+    }
+    if(u.kind==='plan'&&root?.mission){
+      result={...result,subtasks:validateMissionPlan(result.subtasks)};
     }
     const toText = (x) => root?.criteria?.find((c) => c.id === x)?.text || x;
     const parsed = {
@@ -880,6 +900,13 @@ export class Orchestrator {
       evidence: result.evidence || null,
       remaining: result.remaining || '', proposedNext: result.proposedNext || '', action: result.action || null,
     };
+    // Preserve the validated planning response even when a stopped group
+    // must not create its proposed children. No raw chat transcript is kept.
+    if(u.kind==='plan'&&root?.mission){
+      u.planRecord={source:'operator-recorded',unitId:u.id,agentId:u.agentId,projectId:u.projectId,
+        missionVersion:root.mission.version,at:this.now(),auditOnly:!!root.cancelled,
+        subtasks:JSON.parse(JSON.stringify(parsed.subtasks))};
+    }
     this.#applyResult(agent, u, parsed, 'operator-recorded');
     this.#emit('task.operator-result', { taskId: unitId, agentId: u.agentId, kind: u.kind, audit: true });
     this.#checkpoint();
@@ -1007,10 +1034,10 @@ export class Orchestrator {
       if (['sending','dispatching','awaiting-response','awaiting-operator','needs-review'].includes(u.status)) {
         if (!q.current) q.current=row;
         else q.held.push({...row,reason:'Another review is outstanding'});
-      } else if (root.missionPaused || u.status==='blocked' || u.status==='awaiting-approval' ||
+      } else if (this.missionHold(u.id) || u.status==='blocked' || u.status==='awaiting-approval' ||
           sv.session!=='active' || !sv.availability.ok || this.state.projects[root.projectId]?.paused ||
           root.blockers?.some(b=>!b.resolvedAt) || u.waitingOn?.length) {
-        q.held.push({...row,reason:root.missionPaused?'Mission paused':u.blockedReason || 'Waiting for approval or availability'});
+        q.held.push({...row,reason:this.missionHold(u.id)?'Mission paused':u.blockedReason || 'Waiting for approval or availability'});
       } else q.waiting.push(row);
     }
     return queues;
@@ -1086,9 +1113,14 @@ export class Orchestrator {
     if (!r) return 'unknown';
     if (r.cancelled) return 'cancelled';
     if (this.#rootAccepted(rootId)) return 'accepted';
-    if (r.missionPaused) return 'paused';
+    if (r.missionPaused || this.state.tasks[r.parentTaskId]?.missionPaused) return 'paused';
     if (r.kind === 'group') {
-      if (!r.children.length) return this.state.tasks[`${rootId}#plan`] ? 'planning' : 'queued';
+      if (!r.children.length) {
+        const plan=this.state.tasks[`${rootId}#plan`];
+        if(plan?.status==='needs-review')return 'needs-review';
+        if(['failed','blocked','cancelled'].includes(plan?.status))return 'blocked';
+        return plan ? 'planning' : 'queued';
+      }
       const st = r.children.map((c) => this.rootStatus(c));
       for (const k of ['needs-review', 'blocked', 'awaiting-approval']) if (st.includes(k)) return k;
       return st.some((x) => x !== 'queued') ? 'in-progress' : 'queued';
@@ -1109,12 +1141,30 @@ export class Orchestrator {
     if (!r) return { actor: null, text: 'unknown task' };
     if (r.cancelled) return { actor: null, text: 'Cancelled' };
     if (this.#rootAccepted(rootId)) return { actor: null, text: 'Done — all acceptance criteria verified' };
+    if (r.kind==='group'&&r.missionPaused) {
+      const sent=Object.values(this.state.tasks).find(u=>(u.rootId===r.id||r.children.includes(u.rootId))&&['awaiting-response','needs-review','sending','dispatching'].includes(u.status));
+      if(sent)return {...this.#unitAction(sent),text:'Workflow paused — '+this.#unitAction(sent).text};
+      return {actor:'operator',text:'Workflow paused — resume when ready',resumeMission:true};
+    }
     if (r.kind === 'group') {
       if (!r.children.length) {
         const plan = this.state.tasks[`${rootId}#plan`];
+        if(plan&&['failed','cancelled'].includes(plan.status))return {actor:'operator',text:'Planning did not complete — inspect the plan or cancel this workflow.',unitId:plan.id};
         return plan ? this.#unitAction(plan) : { actor: 'operator', text: 'Add subtasks' };
       }
-      for (const c of r.children) if (!this.#rootAccepted(c)) { const n = this.nextAction(c); if (n.actor) return { ...n, text: `${this.state.tasks[c].title}: ${n.text}` }; }
+      const candidates=r.children.filter(c=>!this.#rootAccepted(c)).map(c=>({id:c,next:this.nextAction(c)}));
+      // Prefer an outstanding response/send over queued siblings; don't point at
+      // a dependency-waiting child when another child has an actionable step.
+      const priority=n=>{
+        const u=this.state.tasks[n.unitId];
+        if(['needs-review','awaiting-response','sending','dispatching'].includes(u?.status))return 0;
+        if(u?.status==='awaiting-operator'&&!n.resumeMission)return 1;
+        if(n.actor==='operator'&&!n.resumeMission)return 2;
+        if(n.resumeMission)return 3;
+        return n.actor?4:5;
+      };
+      candidates.sort((a,b)=>priority(a.next)-priority(b.next));
+      for(const {id:c,next:n} of candidates)if(n.actor)return {...n,text:`${this.state.tasks[c].title}: ${n.text}`};
       return { actor: null, text: 'Waiting for subtasks' };
     }
     if (r.missionPaused) {
@@ -1124,10 +1174,10 @@ export class Orchestrator {
     }
     const active = r.blockers.find((b) => !b.resolvedAt);
     if (active) return { actor: 'operator', text: `Resolve blocker: ${active.text}`, blockerId: active.id };
+    const nr = Object.values(this.state.tasks).find((t) => t.rootId === rootId && t.status === 'needs-review');
+    if (nr) return this.#unitAction(nr);
     const units = Object.values(this.state.tasks).filter((t) => t.rootId === rootId && !TERMINAL.has(t.status)).sort((a, b) => a.seq - b.seq);
     if (units.length) return this.#unitAction(units[0]);
-    const nr = Object.values(this.state.tasks).find((t) => t.rootId === rootId && t.status === 'needs-review');
-    if (nr) return { actor: 'operator', text: `Decide the unknown outcome of ${nr.id} (check the conversation)`, unitId: nr.id };
     const claimed = r.criteria.filter((c) => c.state === 'claimed' || c.state === 'under-review');
     if (claimed.length && !r.supervisorId) return { actor: 'operator', text: `Verify ${claimed.length} claimed criteria with evidence (no supervisor)`, criteria: claimed.map((c) => c.id) };
     if (claimed.length && r.supervisorId) return { actor: 'operator', text: 'Request a supervisor review', rereview: true };
@@ -1148,6 +1198,7 @@ export class Orchestrator {
       case 'awaiting-response': return live ? { actor: 'operator', text: `Record ${who}'s ${u.kind === 'review' ? 'review verdict' : 'result'} with evidence`, unitId: u.id, record: true } : { actor: u.kind === 'review' ? 'supervisor' : 'executor', text: `${who} is working`, unitId: u.id };
       case 'dispatching': return { actor: 'system', text: `Dispatching to ${who}`, unitId: u.id };
       case 'sending': return { actor: 'system', text: `Your confirmed send to ${who} is in progress`, unitId: u.id };
+      case 'needs-review': return { actor: 'operator', text: `Decide the unknown outcome of ${u.id} (check the conversation)`, unitId: u.id };
       case 'queued': {
         if (u.waitingOn.length) return { actor: null, text: `Waiting for: ${u.waitingOn.join(', ')}`, unitId: u.id };
         const a = this.state.agents[u.agentId];
@@ -1173,7 +1224,14 @@ export class Orchestrator {
     return new Promise((resolve) => { this.idleWaiters.push(resolve); this.#maybeIdle(); });
   }
 
-  async flush() { await this.saving; }
+  async flush({required=false}={}) {
+    await this.saving;
+    if(required&&this.checkpointFailed){
+      // Retry only the current snapshot, not the result or the instruction.
+      try { await this.#checkpoint({required:true}); }
+      catch { throw new Error('Result applied in memory; local checkpoint not confirmed. Keep the original response; do not resend the instruction.'); }
+    }
+  }
 
   // ======================= persistence =======================
   static async restore({ transport, store, ...opts }) {
@@ -1197,7 +1255,7 @@ export class Orchestrator {
     // only unsent structured instructions, never an already armed or submitted step.
     for(const t of Object.values(o.state.tasks)) {
       const root=o.state.tasks[t.rootId];
-      if(t.status!=='awaiting-operator'||!root?.mission||!['work','review'].includes(t.kind)) continue;
+      if(t.status!=='awaiting-operator'||!root?.mission||!(['work','review'].includes(t.kind)||usesPlanPacket(t,root))) continue;
       const before=t.prepared;
       if(!o.#prepareInstruction(t)) { changed=true; continue; }
       if(t.prepared!==before) { t.evidenceRefreshRequired=true; changed=true; }
@@ -1314,7 +1372,7 @@ export class Orchestrator {
     const a = this.state.agents[t.agentId];
     const p = t.projectId ? this.state.projects[t.projectId] : null;
     const root=this.state.tasks[t.rootId];
-    if (root?.mission && (root.missionPaused || root.cancelled)) return false;
+    if (this.missionHold(t.id)) return false;
     if (!(t.status === 'queued' && !t.waitingOn.length && (!t.requiresApproval || t.approvedToRun) && t.notBefore <= now
       && a && a.session === 'active' && a.availability.ok && !(p && p.paused))) return false;
     const busy = this.#resourceBusy(t);
@@ -1552,6 +1610,12 @@ export class Orchestrator {
   #applyResult(agent, task, r, source) {
     const root = this.state.tasks[task.rootId];
     const p = task.projectId ? this.state.projects[task.projectId] : null;
+    // A malformed structured plan must never create partial children or mutate project knowledge.
+    if(task.kind==='plan'&&root?.mission){
+      if(root.cancelled){this.#set(task,'completed',{discarded:'cancelled-plan'});return;}
+      try{r={...r,subtasks:validateMissionPlan(r.subtasks)};}
+      catch(e){this.#set(task,'failed',{code:e.message});this.#emit('mission.plan-rejected',{taskId:task.id,rootId:root.id,reason:e.message,audit:true});return;}
+    }
     // shared project knowledge
     for (const d of r.decisions || []) this.post({ projectId: task.projectId, kind: 'decision', from: agent.id, body: d, taskId: task.rootId });
     for (const c of r.contracts || []) this.post({ projectId: task.projectId, kind: 'contract', from: agent.id, subject: `${c.name} v${c.version}`, body: c.body, contract: c, taskId: task.rootId });
@@ -1671,16 +1735,20 @@ export class Orchestrator {
       const fingerprint = report ? supervisionFingerprint(report, root.criteria, reviewed) : null;
       const prior = root.supervisionProgress;
       const noProgress = !!(fingerprint && prior?.fingerprint === fingerprint && prior.round !== parent.round);
-      if (noProgress && !HOLD_ACTIONS.includes(action) && action !== 'COMPLETE') action = 'STOP_LOOP';
-      if (fingerprint) root.supervisionProgress = { round: parent.round, fingerprint };
+      if (!root.cancelled && noProgress && !HOLD_ACTIONS.includes(action) && action !== 'COMPLETE') action = 'STOP_LOOP';
+      if (!root.cancelled && fingerprint) root.supervisionProgress = { round: parent.round, fingerprint };
       reviewTask.supervisorDecision = { action, requestedAction: r.action || null, unitId: reviewTask.id, workerUnitId: parent.id, round: reviewTask.round,
         agentId: reviewTask.agentId, missionVersion: root.mission.version, verdict: r.verdict,
         source, notes: String(r.notes || '').slice(0,600), evidence: String(evidenceNote || '').slice(0,500) };
       reviewTask.supervisorDecision.evidenceAssessment=assessWorkerEvidence(report,root.tests);
       if(report?.commitEvidence) reviewTask.supervisorDecision.commitEvidence={...report.commitEvidence};
+      if (root.cancelled) {
+        reviewTask.supervisorDecision.auditOnly = true;
+        this.#emit('supervisor.late-decision', { taskId: parent.id, rootId: root.id, action, auditOnly: true, audit: true });
+        return;
+      }
       root.lastSupervisorDecision = { ...reviewTask.supervisorDecision };
       this.#emit('supervisor.decision', { taskId: parent.id, rootId: root.id, action, audit: true });
-      if (root.cancelled) return;
       if (HOLD_ACTIONS.includes(action)) {
         parent.approved = false;
         for (const c of reviewed) if (c.state === 'under-review') this.#setCriterion(c, 'claimed', { kind: 'supervisor-hold', by: reviewTask.agentId, source, note: r.notes, ref: reviewTask.id });
@@ -1839,12 +1907,20 @@ export class Orchestrator {
     return removed;
   }
 
-  #checkpoint() {
+  #checkpoint({required=false}={}) {
     if (Object.keys(this.state.tasks).length > this.limits.compactAfterUnits) this.compact();
     if (!this.store) return Promise.resolve();
     const snap = JSON.parse(JSON.stringify(this.state));
-    this.saving = this.saving.then(() => this.store.save(snap)).catch((e) => this.#emit('checkpoint.error', { error: String(e) }));
-    return this.saving;
+    const attempt=this.saving.then(() => this.store.save(snap)).then(() => {
+      this.checkpointFailed=false;
+    },e=>{
+      this.checkpointFailed=true;
+      throw e;
+    });
+    this.saving=attempt.catch((e) => this.#emit('checkpoint.error', { error: String(e) }));
+    // Keep the serialized save chain recoverable, but a pre-send caller must
+    // receive the failure of its own checkpoint, not a swallowed error.
+    return required?attempt:this.saving;
   }
 
   #maybeIdle() {

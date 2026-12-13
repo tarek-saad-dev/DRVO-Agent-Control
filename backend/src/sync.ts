@@ -198,6 +198,23 @@ async function addSummary(tx: Tx, s: any) {
   });
 }
 
+/** Persist the bounded, structured task state already held by the existing engine.
+ * This is a SQL read model, not a second scheduler or a source of new replies.
+ * Keep provenance and round identity; do not duplicate raw chat text or drafts.
+ */
+export function orchestratorTaskData(t: any) {
+  return {
+    requirements: t.requirements, refs: t.refs, tests: t.tests, blockers: t.blockers,
+    dependsOn: t.dependsOn, round: t.round,
+    mission: t.mission, missionHistory: t.missionHistory, missionPaused: t.missionPaused,
+    rootId: t.rootId, parentId: t.parentId, parentTaskId: t.parentTaskId,
+    children: t.children, reviewCriteria: t.reviewCriteria,
+    planRecord: t.planRecord, workerReport: t.workerReport, supervisorDecision: t.supervisorDecision,
+    lastSupervisorDecision: t.lastSupervisorDecision,
+    approved: t.approved, blockedReason: t.blockedReason, cancelled: t.cancelled,
+  };
+}
+
 /** Orchestrator state (projects, tasks + criteria, decisions, checkpoints) mirrored into tables. */
 async function applyOrchestrator(tx: Tx, state: any) {
   for (const p of Object.values<any>(state?.projects || {})) {
@@ -210,7 +227,7 @@ async function applyOrchestrator(tx: Tx, state: any) {
     }
   }
   for (const t of Object.values<any>(state?.tasks || {})) {
-    const data = { requirements: t.requirements, refs: t.refs, tests: t.tests, blockers: t.blockers, dependsOn: t.dependsOn, round: t.round };
+    const data = orchestratorTaskData(t);
     await q(tx, `
       IF EXISTS (SELECT 1 FROM work.Tasks WITH (UPDLOCK, HOLDLOCK) WHERE TaskId = @id)
         UPDATE work.Tasks SET ProjectId = @p, ParentTaskId = @parent, AssignedAgentId = @agent, SupervisorId = @sup, Kind = @kind, Title = @title,

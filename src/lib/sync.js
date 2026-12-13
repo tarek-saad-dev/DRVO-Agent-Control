@@ -5,10 +5,22 @@
 // breaks: the outbox keeps the events and they are sent later. Never reads ChatGPT page content.
 export const BACKEND_URL = 'http://127.0.0.1:47321';
 const OUTBOX_KEY = 'syncOutbox';
+const SNAPSHOT_KEYS = 'syncSnapshotKeys';
 const OUTBOX_MAX = 3000;
 const BATCH = 50;
 const MAX_TRIES = 5;
 const RETRY_MS = 15_000;
+// Only explicitly disposable observations may be evicted. Unknown event types
+// keep the old bounded-failure behaviour, but are not evictable on capacity.
+const disposable = e => e.type === 'runtime.state' || (e.type === 'event.log' && !e.payload?.audit);
+const durable = e => ['agent.upsert','settings.upsert','orchestrator.snapshot','message.append','command.record','checkpoint.add','summary.add','execution.sent','run.upsert','cycle.upsert'].includes(e.type) || (e.type==='event.log' && !!e.payload?.audit);
+const FAULT_KEY = 'syncQueueFault';
+async function recordQueueFault(type, key, reason) {
+  const fault = { type, key, reason, at: Date.now() };
+  // Fixed-size persistent warning, not a second queue or a copy of message content.
+  try { await chrome.storage.local.set({ [FAULT_KEY]: fault }); } catch {}
+  await setStatus({ state: 'blocked', fault });
+}
 
 const TOKEN_KEY = 'backendToken';
 let tokenCache = null;
@@ -52,15 +64,42 @@ async function setStatus(patch) {
   } catch { /* status is informational */ }
 }
 
-/** Queue one event. Fire-and-forget: a sync problem must never affect sending or readiness. */
-export function enqueue(type, payload, key) {
+/** Queue one event. A false return and persistent fault indicate a record was not queued.
+ * Existing callers may remain best-effort; never silently evict accepted durable records.
+ */
+export function enqueue(type, payload, key, { snapshotScope, forgetSnapshotScope } = {}) {
   return locked(async () => {
     const box = await readBox();
-    if (box.some((e) => e.key === key)) return;
-    box.push({ key, type, at: Date.now(), payload, tries: 0 });
-    if (box.length > OUTBOX_MAX) box.splice(0, box.length - OUTBOX_MAX);
-    await writeBox(box);
-  }).then(scheduleFlush).catch(() => {});
+    // A content fingerprint is not an event identity: A → B → A is a
+    // legitimate later update. Persist only the latest queued fingerprint.
+    const marks = snapshotScope || forgetSnapshotScope
+      ? { ...((await chrome.storage.local.get(SNAPSHOT_KEYS))[SNAPSHOT_KEYS] || {}) } : null;
+    const fingerprint = key;
+    if (snapshotScope) {
+      if (Object.hasOwn(marks,snapshotScope) && marks[snapshotScope] === fingerprint) return true;
+      key = `${fingerprint}:${crypto.randomUUID()}`;
+    }
+    if (box.some(e => e.key === key)) return true;
+    const event = { key, type, at: Date.now(), payload, tries: 0 };
+    if (box.length >= OUTBOX_MAX) {
+      // Don't remove the head while a request could be in flight; it may be
+      // acknowledged by the backend. Prefer dropping only later observations.
+      const index = box.findIndex((e,i) => i >= BATCH && disposable(e));
+      if (index < 0 || disposable(event)) {
+        if (!disposable(event)) await recordQueueFault(type,key,'outbox-capacity');
+        return false;
+      }
+      box.splice(index,1);
+    }
+    if (marks) {
+      if (snapshotScope) marks[snapshotScope] = fingerprint;
+      if (forgetSnapshotScope) delete marks[forgetSnapshotScope];
+      // One local write: a failed enqueue must not advance the fingerprint.
+      await chrome.storage.local.set({ [OUTBOX_KEY]: [...box,event], [SNAPSHOT_KEYS]: marks });
+    } else await writeBox([...box,event]);
+    return true;
+  }).then(ok => { if(ok || !disposable({type,payload})) scheduleFlush(); return ok; })
+    .catch(async () => { if(!disposable({type,payload})) await recordQueueFault(type,key,'outbox-write-failed'); return false; });
 }
 
 let timer = null;
@@ -71,12 +110,25 @@ function scheduleFlush(delay = 300) {
 }
 
 let flushing = null;
-export function flush() { return (flushing ||= doFlush().finally(() => { flushing = null; })); }
+export function flush() {
+  return (flushing ||= doFlush().catch(async () => {
+    // Local storage can fail after the backend committed a batch. Keep its
+    // original receipt keys and retry the sync, never the underlying command.
+    // This is a recoverable sync fault, not evidence of a lost enqueue.
+    await setStatus({ state: 'error', error: 'outbox-storage-unavailable', at: Date.now() });
+    scheduleFlush(RETRY_MS);
+  }).finally(() => { flushing = null; }));
+}
 
 async function doFlush() {
   for (let guard = 0; guard < 200; guard++) {
     const box = await readBox();
-    if (!box.length) { await setStatus({ state: 'synced', pending: 0, at: Date.now() }); return; }
+    if (!box.length) {
+      const fault = (await chrome.storage.local.get(FAULT_KEY))[FAULT_KEY] || null;
+      await setStatus({ state: fault ? 'blocked' : 'synced', fault, pending: 0, blockedEvent: null, error: fault?.reason || null, at: Date.now() });
+      retryFailedSnapshots();
+      return;
+    }
     const batch = box.slice(0, BATCH);
     let results;
     try {
@@ -86,7 +138,13 @@ async function doFlush() {
         signal: AbortSignal.timeout(15_000),
       });
       if (!r.ok) throw new Error(r.status === 401 ? 'unpaired' : `http-${r.status}`);
-      results = (await r.json()).results || [];
+      results = (await r.json()).results;
+      // A receipt must correspond to the sent batch in order. Missing or
+      // malformed receipts never acknowledge records or cause a tight loop.
+      if (!Array.isArray(results) || !results.length || results.length > batch.length ||
+        results.some((x,i)=>!x || x.key!==batch[i].key || !['applied','duplicate','failed'].includes(x.status) ||
+          (x.status==='failed' && i!==results.length-1)) ||
+        (results.length<batch.length && results.at(-1).status!=='failed')) throw Error('invalid-sync-receipts');
     } catch (e) {
       await setStatus({ state: 'offline', pending: box.length, error: String(e?.message || e).slice(0, 120), at: Date.now() });
       scheduleFlush(RETRY_MS);
@@ -94,22 +152,33 @@ async function doFlush() {
     }
     const done = new Set(results.filter((x) => x.status === 'applied' || x.status === 'duplicate').map((x) => x.key));
     const failed = results.find((x) => x.status === 'failed');
+    let blockedEvent = null;
     await locked(async () => {
       const cur = await readBox();
       const next = [];
-      for (const e of cur) {
+      for (let e of cur) {
         if (done.has(e.key)) continue;
         if (failed && e.key === failed.key) {
-          e.tries = (e.tries || 0) + 1;
-          if (e.tries >= MAX_TRIES) { await setStatus({ lastDropped: { key: e.key, type: e.type, error: failed.error, at: Date.now() } }); continue; }
+          e = { ...e, tries: Math.min(MAX_TRIES,(e.tries || 0) + 1) };
+          if (e.tries >= MAX_TRIES) {
+            if (durable(e)) {
+              blockedEvent = { key: e.key, type: e.type, error: String(failed.error||'').slice(0,160) };
+            } else {
+              await setStatus({ lastDropped: { key: e.key, type: e.type, error: failed.error, at: Date.now() } });
+              continue;
+            }
+          }
         }
         next.push(e);
       }
       await writeBox(next);
     });
     if (failed) {
-      await setStatus({ state: 'error', error: String(failed.error || '').slice(0, 160), at: Date.now() });
-      scheduleFlush(RETRY_MS);
+      await setStatus({ state: blockedEvent ? 'blocked' : 'error', blockedEvent, pending: (await readBox()).length, error: String(failed.error || '').slice(0, 160), at: Date.now() });
+      // Retain a failed durable head and its dependent records in FIFO order.
+      // Stop periodic retry after the bound. A later enqueue or explicit flush
+      // can attempt recovery, with the same receipt keys.
+      if(!blockedEvent) scheduleFlush(RETRY_MS);
       return;
     }
   }
@@ -117,6 +186,11 @@ async function doFlush() {
 }
 
 // ---------- mapping extension state -> backend events ----------
+/** Mutable durable projections: suppress unchanged snapshots, not recurring states. */
+export async function enqueueSnapshot(type,payload,scope) {
+  const fingerprint = `${scope}:${await sha(JSON.stringify(payload))}`;
+  return enqueue(type,payload,fingerprint,{snapshotScope:scope});
+}
 export function agentPayload(a) {
   return {
     agentId: a.id, name: a.name, projectId: a.projectId || null, projectName: a.project, role: a.role || null,
@@ -131,28 +205,34 @@ let knownAgents = {};
 async function syncAgents() {
   const agents = (await chrome.storage.local.get('agents')).agents || [];
   const seen = {};
+  let queued = true;
   for (const a of agents) {
     const p = agentPayload(a);
     seen[a.id] = { name: p.name, projectName: p.projectName, conversationId: p.conversationId, conversationUrl: p.conversationUrl };
-    await enqueue('agent.upsert', p, `agent:${a.id}:${await sha(JSON.stringify(p))}`);
+    if(!await enqueueSnapshot('agent.upsert',p,`agent:${a.id}`))queued=false;
   }
   for (const [id, old] of Object.entries(knownAgents)) {
-    if (!seen[id]) await enqueue('agent.upsert', { agentId: id, ...old, deleted: true }, `agent-del:${id}:${Date.now()}`);
+    if (!seen[id]) {
+      const ok=await enqueue('agent.upsert',{agentId:id,...old,deleted:true},`agent-del:${id}:${crypto.randomUUID()}`,{forgetSnapshotScope:`agent:${id}`});
+      // Keep the pending deletion in memory if the durable enqueue failed.
+      if(!ok){seen[id]=old;queued=false;}
+    }
   }
   knownAgents = seen;
+  return queued;
 }
 
 async function syncSettings() {
   const s = (await chrome.storage.local.get('settings')).settings;
-  if (!s) return;
+  if (!s) return true;
   const { liveEnabled, ...rest } = s; // the live toggle is a local safety switch, not synced state
-  await enqueue('settings.upsert', { key: 'extension', value: rest }, `settings:${await sha(JSON.stringify(rest))}`);
+  return enqueueSnapshot('settings.upsert',{key:'extension',value:rest},'settings:extension');
 }
 
 async function syncOrchestrator() {
   const state = (await chrome.storage.local.get('orchestrator.v2'))['orchestrator.v2'];
-  if (!state) return;
-  await enqueue('orchestrator.snapshot', { state }, `orch:${await sha(JSON.stringify(state))}`);
+  if (!state) return true;
+  return enqueueSnapshot('orchestrator.snapshot',{state},'orch');
 }
 
 export async function syncRuns(runs) {
@@ -174,15 +254,47 @@ export async function syncRuns(runs) {
 
 let snapTimer = null;
 let rtTimer = null;
+const snapshotOrder = [syncAgents, syncSettings, syncOrchestrator];
+// Accumulate all dirty categories in one bounded, ordered batch. A later
+// storage event must not discard an earlier category. A single one-shot timer
+// also prevents continuous state changes from postponing the flush forever.
+const dirtySnapshots = new Set();
+const failedSnapshots = new Set(); // bounded by snapshotOrder.length; no duplicate data
+let snapshotRunning = false;
+async function syncSnapshotCategory(f) {
+  try {
+    if(await f()!==false){failedSnapshots.delete(f);return;}
+  } catch { /* retry the current local source, never a command */ }
+  failedSnapshots.add(f);
+  scheduleFlush(RETRY_MS);
+}
+function retryFailedSnapshots() {
+  if(!failedSnapshots.size)return;
+  const pending=[...failedSnapshots];
+  failedSnapshots.clear();
+  scheduleSnapshot(pending);
+}
 function scheduleSnapshot(which) {
-  clearTimeout(snapTimer);
-  snapTimer = setTimeout(async () => { for (const f of which) await f().catch(() => {}); }, 1500);
+  for (const f of which) dirtySnapshots.add(f);
+  if (snapTimer || snapshotRunning || !dirtySnapshots.size) return;
+  snapTimer = setTimeout(async () => {
+    snapTimer = null;
+    snapshotRunning = true;
+    try {
+      const batch = snapshotOrder.filter(f => dirtySnapshots.has(f));
+      dirtySnapshots.clear();
+      for (const f of batch) await syncSnapshotCategory(f);
+    } finally {
+      snapshotRunning = false;
+      if (dirtySnapshots.size) scheduleSnapshot([]);
+    }
+  }, 1500);
   snapTimer.unref?.();
 }
 
 /** Called once at service-worker start. Pushes the current state (one-time migration, idempotent) and follows changes. */
 export function startSync() {
-  const all = [syncAgents, syncSettings, syncOrchestrator];
+  const all = snapshotOrder;
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local') {
       const fns = [];
@@ -196,7 +308,9 @@ export function startSync() {
     }
   });
   (async () => {
-    for (const f of all) await f().catch(() => {});
+    snapshotRunning=true;
+    try { for (const f of all) await syncSnapshotCategory(f); }
+    finally { snapshotRunning=false; if(dirtySnapshots.size)scheduleSnapshot([]); }
     const runs = (await chrome.storage.session.get('autoContinueRuns')).autoContinueRuns;
     await syncRuns(runs).catch(() => {});
     await syncRuntime().catch(() => {});

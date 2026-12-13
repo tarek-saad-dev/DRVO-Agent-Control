@@ -1,4 +1,5 @@
 // UI Controller — renders state from storage; all writes go through the service worker.
+import { usesPlanPacket } from '../orchestrator/mission-plan.js';
 import { classifyUrl, sameConversation, ERRORS, DEFAULT_SETTINGS } from '../lib/policy.js';
 import { chatProjectRelation, chatProjectLabel } from '../lib/chat-project.js';
 import { AC_DEFAULTS, AC_LIMITS, STOP_TEXT } from '../lib/auto-continue.js';
@@ -13,6 +14,18 @@ const $ = (id) => document.getElementById(id);
 $('version').textContent = `v${chrome.runtime.getManifest().version}`; // shown at once; deploy details follow
 const isWorkspace = new URLSearchParams(location.search).get('view') === 'workspace';
 if (isWorkspace) { document.body.classList.add('workspace'); document.title = 'DRVO Agent Control — Workspace'; }
+function navigateWorkspace(screen){
+  if(!isWorkspace)return;
+  document.body.dataset.workspaceScreen=screen;
+  for(const a of document.querySelectorAll('.workspace-nav a[data-screen]')){
+    if((a.dataset.screen===screen||(screen==='project'&&a.dataset.screen==='projects'))&&(screen!=='advanced'||a.id==='workspace-advanced'))a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');
+  }
+  window.scrollTo(0,0);
+}
+if(isWorkspace){
+  navigateWorkspace('projects');
+  for(const a of document.querySelectorAll('.workspace-nav a[data-screen]'))a.addEventListener('click',()=>{navigateWorkspace(a.dataset.screen);if(a.id==='workspace-advanced')$('advanced-workspace').open=true;});
+}
 const state = { agents: [], settings: { ...DEFAULT_SETTINGS }, log: [], runtime: {}, pendingTab: null, livePerm: false, orch: null, taskRef: null, ac: { config: {}, runs: {} } };
 
 function el(tag, attrs, ...kids) {
@@ -539,6 +552,7 @@ async function loadContinuation(agentId) {
   $('live-confirm').checked = false;
   setStatus(`Continuation for ${a.name} loaded. Review it, tick Confirm and press Send — one send per approval.`, 'ok');
   renderAll();
+  if(isWorkspace&&document.body.dataset.workspaceScreen!=='advanced')navigateWorkspace('agents');
   $('cmd').scrollIntoView({ block: 'center' });
 }
 
@@ -676,6 +690,7 @@ async function loadInstruction(unitId) {
   $('cmd').value = u.prepared || '';
   $('live-confirm').checked = false;
   setStatus(`Instruction for “${rootTitle(u)}” loaded. Review it, confirm, then Send.`, 'ok');
+  if(isWorkspace&&document.body.dataset.workspaceScreen!=='advanced')navigateWorkspace('agents');
   renderAll();
   return true;
 }
@@ -695,7 +710,7 @@ function openSupervisorInbox(supervisorId) {
   packetSupervisorId=supervisorId;packetUnitId=null;
   packetField.value='';packetError.textContent='';
   $('supervision-import-title').textContent='Supervisor Inbox';
-  $('supervision-import-note').textContent='Paste one copied worker report or supervisor decision for '+sv.name+'. DRVO identifies the exact assigned mission and round. Import only accepts a pending response; no automatic reading or sending.';
+  $('supervision-import-note').textContent='Paste one copied supervisor plan, worker report or supervisor decision for '+sv.name+'. DRVO identifies the exact assigned mission and round. Import only accepts a pending response; no automatic reading or sending.';
   packetSource.disabled=true;
   packetDialog.showModal();
 }
@@ -703,11 +718,11 @@ function openSupervisorInbox(supervisorId) {
 function importSupervisionPacket(unitId) {
   const u=state.orch?.tasks?.[unitId];
   const root=u&&state.orch.tasks[u.rootId];
-  if(!u||u.status!=='awaiting-response'||!root?.mission||!['work','review'].includes(u.kind))return setStatus('No supervision response is awaiting import.','warn');
+  if(!u||u.status!=='awaiting-response'||!root?.mission||!(['work','review'].includes(u.kind)||usesPlanPacket(u,root)))return setStatus('No supervision response is awaiting import.','warn');
   if(packetDialog.open||packetBusy)return;
   packetSupervisorId=null;packetUnitId=unitId;
   packetField.value='';packetError.textContent='';
-  $('supervision-import-title').textContent=u.kind==='review'?'Import supervisor decision':'Import worker result';
+  $('supervision-import-title').textContent=u.kind==='plan'?'Import supervisor plan':u.kind==='review'?'Import supervisor decision':'Import worker result';
   $('supervision-import-note').textContent='Paste the response JSON (a single code fence is also accepted) from '+(state.orch.agents[u.agentId]?.name||u.agentId)+' for '+root.title+'. No automatic send.';
   packetSource.disabled=!registryPeer(u.agentId);
   packetDialog.showModal();
@@ -721,6 +736,16 @@ async function loadNextAfterImport(rootId) {
   // Refresh authoritative state after the import, not a possibly stale UI snapshot.
   let snapshot=await call('orchStatus');
   let next=snapshot.tasks?.[snapshot.nextActions?.[rootId]?.unitId];
+  // A workflow plan can advance to a child root. Keep that route in the
+  // workflow card, rather than pulling the operator back into Command Controller.
+  const importedRoot=snapshot.tasks?.[rootId];
+  const workflow=importedRoot?.kind==='group'?importedRoot:snapshot.tasks?.[importedRoot?.parentTaskId];
+  if(workflow?.kind==='group'&&workflow.id.startsWith('wf-')){
+    state.orch=snapshot;
+    renderAll();
+    setStatus('Response recorded. Review the next step on the workflow card. No message sent.','ok');
+    return null;
+  }
   if(!next||next.rootId!==rootId){
     setStatus('Response recorded. '+(snapshot.nextActions?.[rootId]?.text||'No next instruction is ready.'),'ok');
     return null;
@@ -805,7 +830,7 @@ function renderTaskStep() {
   box.replaceChildren();
   if (state.taskRef) {
     const t = state.orch.tasks[state.taskRef.unitId];
-    const structured=!!(state.orch.tasks[t.rootId]?.mission && ['work','review'].includes(t.kind));
+    const structured=!!(state.orch.tasks[t.rootId]?.mission && ['work','review','plan'].includes(t.kind));
     const stale=(t.evidenceRefreshRequired || structured) && state.taskRef.text!==t.prepared;
     if(stale){
       $('live-confirm').checked=false;
@@ -818,8 +843,8 @@ function renderTaskStep() {
     box.append(el('div', null, el('strong', null, 'Prepared: '), `${u.kind} · ${rootTitle(u)}`),
       el('div', { class: 'row' }, el('button', { class: 'primary', 'data-testid': 'load-step', onclick: () => loadInstruction(u.id) }, 'Load instruction')));
   } else if (u) {
-    if (state.orch?.tasks?.[u.rootId]?.mission && ['work','review'].includes(u.kind)) {
-      box.append(el('div', { class: 'row' }, el('button', { class: 'primary', 'data-testid': 'import-supervision-packet', onclick: () => importSupervisionPacket(u.id) }, u.kind === 'review' ? 'Import supervisor decision' : 'Import worker result')));
+    if (state.orch?.tasks?.[u.rootId]?.mission && (['work','review'].includes(u.kind)||usesPlanPacket(u,state.orch.tasks[u.rootId]))) {
+      box.append(el('div', { class: 'row' }, el('button', { class: 'primary', 'data-testid': 'import-supervision-packet', onclick: () => importSupervisionPacket(u.id) }, u.kind === 'plan' ? 'Import supervisor plan' : u.kind === 'review' ? 'Import supervisor decision' : 'Import worker result')));
     }
     box.append(el('div', null, el('strong', null, 'Waiting for you: '), `record the ${u.kind === 'review' ? 'review verdict' : 'result'} of “${rootTitle(u)}” in the workspace.`));
   }
@@ -835,7 +860,7 @@ function renderController() {
   const live = a?.targetId === 'chatgpt';
   $('live-confirm-row').hidden = !live;
   const loaded=state.taskRef && state.orch?.tasks[state.taskRef.unitId];
-  const structured=!!(loaded && state.orch?.tasks[loaded.rootId]?.mission && ['work','review'].includes(loaded.kind));
+  const structured=!!(loaded && state.orch?.tasks[loaded.rootId]?.mission && ['work','review','plan'].includes(loaded.kind));
   const stale=loaded && (loaded.evidenceRefreshRequired || structured) && state.taskRef.text!==loaded.prepared;
   $('cmd').readOnly = structured;
   $('btn-testmsg').disabled = structured;
@@ -846,7 +871,17 @@ function renderController() {
   if (a && cmd) $('preview').textContent = `→ ${a.name} (${a.conversationId}${live ? ', LIVE ChatGPT' : ', local mock'})${state.taskRef ? ` · task step ${state.taskRef.unitId}` : ''}:\n${cmd}`;
 }
 
+function renderSyncWarning() {
+  const fault=state.syncQueueFault;
+  const status=state.syncStatus;
+  const blocked=status?.state==='blocked' && status.blockedEvent;
+  const node=$('sync-warning');
+  node.hidden=!(fault||blocked);
+  node.textContent=fault?'Database sync requires attention: a record could not be queued ('+fault.reason+'). Existing queued data was preserved.':
+    blocked?'Database sync is blocked. Pending records are preserved; no confirmed data was discarded.': '';
+}
 function renderSettings() {
+  renderSyncWarning();
   $('live-enabled').checked = !!state.settings.liveEnabled;
   $('live-enabled').disabled = !state.livePerm && !state.settings.liveEnabled;
   $('perm-state').textContent = state.livePerm ? 'ChatGPT site access: granted' : 'ChatGPT site access: not granted';
@@ -1101,8 +1136,10 @@ async function refreshPerm() {
 
 // ---------- state wiring (event-driven) ----------
 async function load() {
-  const { agents = [], settings = {}, log = [], autoContinue = {} } = await chrome.storage.local.get(['agents', 'settings', 'log', 'autoContinue']);
-  const { runtime = {}, orchestrator = null, promptReadiness = {}, autoContinueRuns = {} } = await chrome.storage.session.get(['runtime', 'orchestrator', 'promptReadiness', 'autoContinueRuns']);
+  const { agents = [], settings = {}, log = [], autoContinue = {}, syncQueueFault = null } = await chrome.storage.local.get(['agents', 'settings', 'log', 'autoContinue','syncQueueFault']);
+  const { runtime = {}, orchestrator = null, promptReadiness = {}, autoContinueRuns = {}, syncStatus = null } = await chrome.storage.session.get(['runtime', 'orchestrator', 'promptReadiness', 'autoContinueRuns','syncStatus']);
+  state.syncQueueFault=syncQueueFault;
+  state.syncStatus=syncStatus;
   Object.assign(state, { agents, settings: { ...DEFAULT_SETTINGS, ...settings }, log, runtime, orch: orchestrator, ac: { config: autoContinue, runs: autoContinueRuns } });
   applyReadinessMap(promptReadiness);
   await refreshPerm();
@@ -1110,6 +1147,10 @@ async function load() {
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
+  if(area==='local'&&changes.syncQueueFault)state.syncQueueFault=changes.syncQueueFault.newValue||null;
+  if(area==='session'&&changes.syncStatus)state.syncStatus=changes.syncStatus.newValue||null;
+  // Sync telemetry is not a reason to rebuild all agent/mission cards.
+  if(Object.keys(changes).every(k=>['syncQueueFault','syncStatus','syncOutbox'].includes(k))){renderSyncWarning();return;}
   if (area === 'local') {
     if (changes.agents) state.agents = changes.agents.newValue || [];
     if (changes.settings) {
@@ -1141,6 +1182,6 @@ load().then(async () => {
   try { state.orch = await call('orchStatus'); } catch { /* engine loading */ }
   call('checkUpdate').catch(() => {}).finally(renderDeploy);
   renderDeploy();
-  if (isWorkspace) ws = initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction, importSupervisionPacket, openSupervisorInbox, createMissionDialog });
+  if (isWorkspace) ws = initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction, importSupervisionPacket, openSupervisorInbox, createMissionDialog, navigateWorkspace });
   renderAll();
 });

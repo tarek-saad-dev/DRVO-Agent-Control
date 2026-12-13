@@ -1,5 +1,41 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## v0.6.0 required result acknowledgement candidate — PR #36
+
+Added persistent checkpoint failure/recovery fixture for a validated plan: no duplicate child or command, explicit acknowledgement failure, later successful save and restore. Previous 6208a98011f980c9af3601e87c8c01ea2c070fe9 unit and release-build steps passed in run 49063742929 at observation. New exact-commit CI pending. Local checkpoint confirmation does not establish SQL delivery or unattended live communication.
+
+## v0.6.0 pre-send checkpoint candidate — PR #36
+
+Added fault-injection coverage for rejected pre-send persistence, no submission callback, scoped agent pause, restart recovery and a later successful durable claim. Previous 8e5640109140ab38dc6874fb05f8264591836ce4 unit, backend tests and release-build steps passed on run 49063628087 at observation; full regression pending. New candidate CI pending. No live send or production changes.
+
+## v0.6.0 accepted plan evidence candidate — PR #36
+
+Exact previous candidate d96f5bb0282fdced204eafef25696748f459a1eb passed Clean build 49062302435 including full regression and Windows backend. Expanded fixtures cover accepted plan evidence, rejected/duplicate packets, cancelled-plan restore and SQL task JSON projection. New candidate checks pending. No live reply collection or deployment demonstrated.
+
+## v0.6.0 snapshot projection retry candidate — PR #36
+
+Added isolated coverage for a rejected snapshot write followed by recovery from the latest source without another storage notification. Previous a66939c3ccca9e70e8e33602a8a14b7727f42325 unit, central/update and release-build steps passed on run 49062193674 at last observation. Full regression and new candidate CI pending. No actual SQL or automatic live conversation transport demonstrated.
+
+## v0.6.0 mutable projection receipt candidate — PR #36
+
+Added isolated A→B→A snapshot identity and failed-write fingerprint tests. Earlier 843631d72abf5f60ed937de473bac8c8181c1c7d unit, central/update and release-build steps passed on run 49062081553 at last observation; full regression pending. New candidate CI pending. No live SQL or automatic conversation transport demonstrated.
+
+## v0.6.0 outbox receipt recovery candidate — PR #36
+
+Added isolated local storage read and post-receipt write failure fixtures. Verify that committed events retain their keys and duplicate receipts clear them on recovery, with no command replay. Exact candidate CI pending; real SQL/Chrome integration and automatic conversation transport remain unverified.
+
+## v0.6.0 structured cycle and late review candidate — PR #36
+
+Added isolated structured plan/worker/review checkpoint lifecycle and late decision audit tests. Active failed-test approvals remain rejected; stopped missions may retain identity-validated decisions for audit only with no progress or new dispatch. Previous candidate 766121dee1a5fb66a0e1c0f766a7b0b8203696b7 Clean build 49061423554 was in progress at this checkpoint. New candidate CI pending; no live conversation integration or deployment claimed.
+
+## v0.6.0 stopped-send recovery candidate — PR #36
+
+Exact baseline 8551b7050d6532ab66d3ed7e1e730cfba44d3104 Clean build 49060208217 succeeded, including full regression and Windows backend. Added focused-card recovery of uncertain sends and tests for cancelled plan reconciliation and isolation of outstanding results; new CI pending. No actual live transfer or installation established.
+
+## v0.6.0 workflow recovery candidate — PR #36
+
+Exact baseline 89f037d66e23fef9c257d32460309e7bfb34ba51 Clean build 49050155789 succeeded (extension full regression and Windows backend). Added regression coverage for interrupted supervisor-plan recovery and a prepared sibling alongside an independently paused child. New commit CI pending; no installed-device test or automatic live conversation result transfer established.
+
 ## Project-chat supervision candidate (verification pending)
 
 Clean build 48934064295 succeeded on a85997860369bc2c7153f42d2fd9e514b8954885: 191 unit tests passed, 29 central/update tests passed and packaged direct-chat registration, linking, reopen, project mismatch and supervised lifecycle passed. The prior modal test incorrectly entered a draft behind a native modal; the corrected fixture enters it before opening. Added supervisor default persistence, version-conflict, project isolation and new mission prefill tests in subsequent commits; final candidate verification pending.
@@ -590,3 +626,29 @@ User-provided terminal output: 205/205 root unit tests passed on Node 22.23.2; n
 
 ## Candidate CI follow-up
 Exact fe7975b4 operator Windows QA passed 205 units, build, 7 layout widths and all 11 workspace scenarios. GitHub run 49014246779 Windows job passed; Linux passed units, central/update tests, release build and layout, but second cockpit setup test read the previous success feedback before the second operation completed. Fix: clear feedback at dialog open, track editing/saving/saved/error, disable setup while busy, and mark saved only after refreshed snapshot. Regression asserts fresh editing state and waits for fresh saved state. CI rerun required; no release approval.
+
+## v0.6.0 candidate — onboarding
+Five unit scenarios cover empty project, supervisor-first binding, isolation and manual startup text. Packaged workspace regression adds scratch project creation, real-shaped mock URL binding, worker linking, stale-tab refusal, focused navigation and zero sends. Advanced regression selects the Advanced view explicitly. CI and live operator verification pending.
+
+## Workflow P0 and onboarding regression repair
+Clean build 49029718070: Windows, unit, central/update, packaged build and layout passed; workspace-groups failed at line 43 after reload because the new default Projects page hides agent cards. All five existing advanced regression reloads now explicitly reopen Advanced. Added three targeted workflow-plan tests for validation, supervisor-first mock lifecycle with persisted no-replay checkpoint, and malformed-plan refusal. Latest candidate test results pending; no production change or live sends.
+
+## Workflow P0 — persistence projection candidate
+Added offline snapshot-coalescing unit coverage and a compiled backend projection regression for mission, report, decision provenance and omission of duplicate prompt/raw reply. Backend version 0.3.9, SQL schema unchanged at 6. No real SQL writes or production migration performed. Latest CI and actual SQL round-trip remain pending.
+
+## Workflow P0 — outbox safety candidate
+Added tests for durable failed head retention and recovery, bounded capacity protection, and malformed receipt rejection. Added sync fault visibility without rebuilding mission cards on outbox-only changes. New tests pending CI; no production SQL or live transport verified.
+
+## Workflow setup candidate
+Two pure unit regressions cover closed registered tabs, saved links, role/project isolation, invalid input, and explicit non-autonomous capability. New setup and compact group overview are not yet verified in the packaged browser. No live send or production change.
+
+## Workflow next-action candidate
+Added pure scoped action tests and extended packaged setup regression to closed saved tabs, supervisor-first plan creation and duplicate active-workflow refusal. Invalid-plan status regression now expects blocked. Direct review/send uses existing live guard; live verification and latest CI pending.
+
+CI 49048944606: Windows, unit and layout checks passed, packaged group regression failed at line 462 looking for the old New task shortcut after its replacement with New workflow. Restored the shortcut only in Advanced workspace; latest regression remains pending.
+
+CI 49049338777: Windows passed, 220 unit tests passed, 1 skipped and 1 static guard assertion failed because the new guard also includes plan units and a second identity/instruction recheck. Updated the assertion to require both stronger checks; the four engine.submit call-site limit is unchanged. Added group hold/restart/independent child hold and paused-plan recording unit coverage, and packaged scoped pause/resume regression. Results pending.
+
+CI 49049612790: Windows passed; 223 unit tests passed, 1 skipped, 1 failed due to expecting an unsupervised claimed criterion to be accepted. Corrected the independent project assertion to require actual completed execution and unverified claim. No acceptance criteria were weakened. Added new workflow plan identity, malformed dependency and duplicate packet regression. New CI pending.
+
+CI 49049921974: Windows and unit checks passed; seven viewport layouts and navigation passed. Packaged group regression did not execute because its new fixture declared worker twice in the same scope. Renamed the scratch worker binding and syntax-checked the entire test and edited runtime modules before pushing. Added child-specific resume regression. New packaged verification remains pending; no production or live send changes.
