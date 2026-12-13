@@ -1,5 +1,9 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## v0.6.0 mutable projection receipt candidate — PR #36
+
+Added isolated A→B→A snapshot identity and failed-write fingerprint tests. Earlier 843631d72abf5f60ed937de473bac8c8181c1c7d unit, central/update and release-build steps passed on run 49062081553 at last observation; full regression pending. New candidate CI pending. No live SQL or automatic conversation transport demonstrated.
+
 ## v0.6.0 outbox receipt recovery candidate — PR #36
 
 Added isolated local storage read and post-receipt write failure fixtures. Verify that committed events retain their keys and duplicate receipts clear them on recovery, with no command replay. Exact candidate CI pending; real SQL/Chrome integration and automatic conversation transport remain unverified.

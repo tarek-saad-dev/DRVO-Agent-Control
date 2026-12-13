@@ -5,6 +5,7 @@
 // breaks: the outbox keeps the events and they are sent later. Never reads ChatGPT page content.
 export const BACKEND_URL = 'http://127.0.0.1:47321';
 const OUTBOX_KEY = 'syncOutbox';
+const SNAPSHOT_KEYS = 'syncSnapshotKeys';
 const OUTBOX_MAX = 3000;
 const BATCH = 50;
 const MAX_TRIES = 5;
@@ -66,9 +67,18 @@ async function setStatus(patch) {
 /** Queue one event. A false return and persistent fault indicate a record was not queued.
  * Existing callers may remain best-effort; never silently evict accepted durable records.
  */
-export function enqueue(type, payload, key) {
+export function enqueue(type, payload, key, { snapshotScope, forgetSnapshotScope } = {}) {
   return locked(async () => {
     const box = await readBox();
+    // A content fingerprint is not an event identity: A → B → A is a
+    // legitimate later update. Persist only the latest queued fingerprint.
+    const marks = snapshotScope || forgetSnapshotScope
+      ? { ...((await chrome.storage.local.get(SNAPSHOT_KEYS))[SNAPSHOT_KEYS] || {}) } : null;
+    const fingerprint = key;
+    if (snapshotScope) {
+      if (Object.hasOwn(marks,snapshotScope) && marks[snapshotScope] === fingerprint) return true;
+      key = `${fingerprint}:${crypto.randomUUID()}`;
+    }
     if (box.some(e => e.key === key)) return true;
     const event = { key, type, at: Date.now(), payload, tries: 0 };
     if (box.length >= OUTBOX_MAX) {
@@ -81,7 +91,12 @@ export function enqueue(type, payload, key) {
       }
       box.splice(index,1);
     }
-    await writeBox([...box,event]);
+    if (marks) {
+      if (snapshotScope) marks[snapshotScope] = fingerprint;
+      if (forgetSnapshotScope) delete marks[forgetSnapshotScope];
+      // One local write: a failed enqueue must not advance the fingerprint.
+      await chrome.storage.local.set({ [OUTBOX_KEY]: [...box,event], [SNAPSHOT_KEYS]: marks });
+    } else await writeBox([...box,event]);
     return true;
   }).then(ok => { if(ok || !disposable({type,payload})) scheduleFlush(); return ok; })
     .catch(async () => { if(!disposable({type,payload})) await recordQueueFault(type,key,'outbox-write-failed'); return false; });
@@ -170,6 +185,11 @@ async function doFlush() {
 }
 
 // ---------- mapping extension state -> backend events ----------
+/** Mutable durable projections: suppress unchanged snapshots, not recurring states. */
+export async function enqueueSnapshot(type,payload,scope) {
+  const fingerprint = `${scope}:${await sha(JSON.stringify(payload))}`;
+  return enqueue(type,payload,fingerprint,{snapshotScope:scope});
+}
 export function agentPayload(a) {
   return {
     agentId: a.id, name: a.name, projectId: a.projectId || null, projectName: a.project, role: a.role || null,
@@ -187,10 +207,14 @@ async function syncAgents() {
   for (const a of agents) {
     const p = agentPayload(a);
     seen[a.id] = { name: p.name, projectName: p.projectName, conversationId: p.conversationId, conversationUrl: p.conversationUrl };
-    await enqueue('agent.upsert', p, `agent:${a.id}:${await sha(JSON.stringify(p))}`);
+    await enqueueSnapshot('agent.upsert',p,`agent:${a.id}`);
   }
   for (const [id, old] of Object.entries(knownAgents)) {
-    if (!seen[id]) await enqueue('agent.upsert', { agentId: id, ...old, deleted: true }, `agent-del:${id}:${Date.now()}`);
+    if (!seen[id]) {
+      const ok=await enqueue('agent.upsert',{agentId:id,...old,deleted:true},`agent-del:${id}:${crypto.randomUUID()}`,{forgetSnapshotScope:`agent:${id}`});
+      // Keep the pending deletion in memory if the durable enqueue failed.
+      if(!ok)seen[id]=old;
+    }
   }
   knownAgents = seen;
 }
@@ -199,13 +223,13 @@ async function syncSettings() {
   const s = (await chrome.storage.local.get('settings')).settings;
   if (!s) return;
   const { liveEnabled, ...rest } = s; // the live toggle is a local safety switch, not synced state
-  await enqueue('settings.upsert', { key: 'extension', value: rest }, `settings:${await sha(JSON.stringify(rest))}`);
+  await enqueueSnapshot('settings.upsert',{key:'extension',value:rest},'settings:extension');
 }
 
 async function syncOrchestrator() {
   const state = (await chrome.storage.local.get('orchestrator.v2'))['orchestrator.v2'];
   if (!state) return;
-  await enqueue('orchestrator.snapshot', { state }, `orch:${await sha(JSON.stringify(state))}`);
+  await enqueueSnapshot('orchestrator.snapshot',{state},'orch');
 }
 
 export async function syncRuns(runs) {

@@ -220,3 +220,42 @@ test('temporary outbox read failure is surfaced and recoverable',async()=>{
   assert.equal(c._local.syncOutbox.length,0);
   assert.equal(c._session.syncStatus.error,null);
 });
+
+test('mutable snapshot A → B → A has distinct receipt identities; unchanged state stays deduplicated across reload',async()=>{
+ const c=mkChrome();globalThis.chrome=c;
+ c._local.backendToken='fixture-token'.repeat(4);
+ const receipts=new Set(),applied=[];
+ globalThis.fetch=async(url,init)=>({ok:true,json:async()=>({results:JSON.parse(init.body).events.map(e=>{
+   const status=receipts.has(e.key)?'duplicate':'applied';
+   if(status==='applied'){receipts.add(e.key);applied.push(e.payload.value.theme);}
+   return {key:e.key,status};
+ })})});
+ const sync=await import('../../src/lib/sync.js?snapshot-transition');
+ const set=(s,theme)=>s.enqueueSnapshot('settings.upsert',{key:'extension',value:{theme}},'settings:extension');
+ await set(sync,'dark');await set(sync,'dark');await sync.flush();
+ await set(sync,'light');await sync.flush();
+ await set(sync,'dark');await sync.flush();
+ const restored=await import('../../src/lib/sync.js?snapshot-transition-restored');
+ await set(restored,'dark');await restored.flush();
+ assert.deepEqual(applied,['dark','light','dark']);
+ assert.equal(receipts.size,3);
+ assert.equal(Object.keys(c._local.syncSnapshotKeys).length,1);
+ assert.equal(c._local.syncOutbox.length,0);
+});
+test('rejected snapshot write cannot advance the persisted fingerprint',async()=>{
+ const c=mkChrome();globalThis.chrome=c;
+ const sync=await import('../../src/lib/sync.js?snapshot-write');
+ const set=c.storage.local.set.bind(c.storage.local);
+ const snapshot=theme=>sync.enqueueSnapshot('settings.upsert',{key:'extension',value:{theme}},'settings:extension');
+ assert.equal(await snapshot('dark'),true);
+ const before=c._local.syncSnapshotKeys['settings:extension'];
+ let fail=true;
+ c.storage.local.set=async v=>{if(fail&&Object.hasOwn(v,'syncOutbox'))throw Error('fixture failure');return set(v);};
+ assert.equal(await snapshot('light'),false);
+ assert.equal(c._local.syncSnapshotKeys['settings:extension'],before);
+ fail=false;
+ assert.equal(await snapshot('light'),true);
+ assert.notEqual(c._local.syncSnapshotKeys['settings:extension'],before);
+ assert.equal(c._local.syncOutbox.length,2);
+ assert.notEqual(c._local.syncOutbox[0].key,c._local.syncOutbox[1].key);
+});

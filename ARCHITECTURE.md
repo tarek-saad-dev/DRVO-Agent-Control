@@ -1,5 +1,9 @@
 # Architecture — DRVO Agent Control 0.2.5 (Phase 02 + readiness and Auto Continue)
 
+## Mutable projection receipt identity (v0.6.0 candidate)
+
+Agent, settings and orchestrator snapshots retain only their latest successfully queued fingerprint per scope, written atomically with the existing local outbox. A later transition back to an earlier value receives a fresh event identity, while unchanged values remain deduplicated across service-worker restarts. Confirmed enqueue of an agent deletion removes its fingerprint. This changes only local durable projections; message receipt keys, SQL schema and execution authority are unchanged. Runtime observation and run-event keys are not changed in this increment.
+
 ## Outbox receipt recovery (v0.6.0 candidate)
 
 A temporary local outbox read/write failure, including after a backend receipt, surfaces a sync error and schedules a retry using the existing backoff mechanism. Records retain their original idempotency keys; duplicate receipts may safely acknowledge a previously committed batch. A rejected durable enqueue also requests a flush, but its persistent loss warning is not silently cleared. No command replay, new queue, service, schema or runtime dependency.
