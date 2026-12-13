@@ -65,6 +65,7 @@ export class Orchestrator {
     this.state = emptyState();
     this.inflight = new Map();
     this.saving = Promise.resolve();
+    this.checkpointFailed = false;
     this.idleWaiters = [];
     this.retryTimer = null;
     this.recovering = new Set();
@@ -1223,7 +1224,14 @@ export class Orchestrator {
     return new Promise((resolve) => { this.idleWaiters.push(resolve); this.#maybeIdle(); });
   }
 
-  async flush() { await this.saving; }
+  async flush({required=false}={}) {
+    await this.saving;
+    if(required&&this.checkpointFailed){
+      // Retry only the current snapshot, not the result or the instruction.
+      try { await this.#checkpoint({required:true}); }
+      catch { throw new Error('Result applied in memory; local checkpoint not confirmed. Keep the original response; do not resend the instruction.'); }
+    }
+  }
 
   // ======================= persistence =======================
   static async restore({ transport, store, ...opts }) {
@@ -1903,7 +1911,12 @@ export class Orchestrator {
     if (Object.keys(this.state.tasks).length > this.limits.compactAfterUnits) this.compact();
     if (!this.store) return Promise.resolve();
     const snap = JSON.parse(JSON.stringify(this.state));
-    const attempt=this.saving.then(() => this.store.save(snap));
+    const attempt=this.saving.then(() => this.store.save(snap)).then(() => {
+      this.checkpointFailed=false;
+    },e=>{
+      this.checkpointFailed=true;
+      throw e;
+    });
     this.saving=attempt.catch((e) => this.#emit('checkpoint.error', { error: String(e) }));
     // Keep the serialized save chain recoverable, but a pre-send caller must
     // receive the failure of its own checkpoint, not a swallowed error.

@@ -692,16 +692,21 @@ const orchHandlers = {
   async supervisorInboxPacket({ supervisorId, raw }) {
     const o = await getOrch();
     const result = o.supervisorInboxPacket(supervisorId, raw);
-    await o.flush();
+    await o.flush({required:true});
     return result;
   },
   async operatorPacket({ unitId, raw }) {
     const o = await getOrch();
     const status = o.operatorPacket(unitId, raw);
-    await o.flush();
+    await o.flush({required:true});
     return status;
   },
-  async operatorResult({ unitId, result }) { return (await getOrch()).operatorResult(unitId, result || {}); },
+  async operatorResult({ unitId, result }) {
+    const o=await getOrch();
+    const status=o.operatorResult(unitId,result||{});
+    await o.flush({required:true});
+    return status;
+  },
   /** The operator sent the prepared text themselves (outside DRVO); recorded as such. */
   async operatorSentManually({ unitId, agentId }) {
     const o = await getOrch();

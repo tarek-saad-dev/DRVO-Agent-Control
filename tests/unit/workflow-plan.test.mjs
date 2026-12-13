@@ -297,3 +297,36 @@ test('failed durable pre-send checkpoint refuses submission and pauses only the 
  assert.equal((await store.load()).tasks[id].status,'sending');
  assert.equal(tr.sent.length,0);
 });
+
+test('required result acknowledgement retries latest checkpoint without applying the packet twice',async()=>{
+ const store=new MemoryStore(),tr=new SimulatedTransport(),o=new Orchestrator({store,transport:tr});
+ o.addProject({id:'p'});
+ o.addAgent({id:'w',projectId:'p',role:'executor',adapterId:'chrome-chatgpt'});
+ o.addAgent({id:'s',projectId:'p',role:'supervisor',adapterId:'chrome-chatgpt'});
+ const rootId='wf-result-checkpoint',unitId=rootId+'#plan';
+ o.createTask({id:rootId,projectId:'p',title:'Workflow',executorId:'w',supervisorId:'s',mission,plan:true});
+ const unit=o.state.tasks[unitId],root=o.state.tasks[rootId];
+ await o.beginOperatorSend(unitId,'s');o.operatorSent(unitId,{agentId:'s',outcome:'verified'});
+ await o.flush();
+ const save=store.save.bind(store);
+ let fail=true,failures=0;
+ store.save=async snapshot=>{
+   if(fail){failures++;throw Error('fixture disk unavailable');}
+   return save(snapshot);
+ };
+ const raw=JSON.stringify({...packetIdentity(unit,root),result:{subtasks:[{...step('a'),writes:[],needsContracts:[]}]}});
+ assert.equal(o.operatorPacket(unitId,raw),'completed');
+ await assert.rejects(o.flush({required:true}),/local checkpoint not confirmed/);
+ assert.ok(failures>=2);
+ assert.equal(o.checkpointFailed,true);
+ assert.equal((await store.load()).tasks[unitId].status,'awaiting-response');
+ assert.deepEqual(root.children,[rootId+'/a']);
+ assert.throws(()=>o.operatorPacket(unitId,raw),/not-awaiting-result/);
+ fail=false;
+ await o.flush({required:true});
+ assert.equal(o.checkpointFailed,false);
+ const restored=await Orchestrator.restore({store,transport:new SimulatedTransport()});
+ assert.equal(restored.state.tasks[unitId].status,'completed');
+ assert.deepEqual(restored.state.tasks[rootId].children,[rootId+'/a']);
+ assert.equal(tr.sent.length,0);
+});

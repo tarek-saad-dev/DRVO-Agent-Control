@@ -1,5 +1,9 @@
 # Architecture — DRVO Agent Control 0.2.5 (Phase 02 + readiness and Auto Continue)
 
+## Required result acknowledgement (v0.6.0 candidate)
+
+Operator result endpoints await the existing serialized local checkpoint chain. If its latest write failed, a required flush retries the current authoritative snapshot once; if that also fails, the endpoint reports that the result is applied in memory but persistence is unconfirmed. It never reapplies the packet or resends the instruction. Task-associated sends still require a successful pre-send checkpoint. This confirms local persistence only, not SQL delivery. No raw response extraction, new queue, dependency or schema change.
+
 ## Required pre-send checkpoint (v0.6.0 candidate)
 
 A task-associated operator send now propagates failure of its own durable `sending` checkpoint to the caller, before the submission engine is entered. The save chain remains recoverable; the affected agent pauses and the failed attempt is recorded as not sent. A later explicitly authorized send must pass the same persistence check. This does not change transport capabilities or grant new live execution authority. Other checkpoint callers retain their existing behavior.

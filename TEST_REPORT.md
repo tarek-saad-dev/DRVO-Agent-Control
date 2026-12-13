@@ -1,5 +1,9 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## v0.6.0 required result acknowledgement candidate — PR #36
+
+Added persistent checkpoint failure/recovery fixture for a validated plan: no duplicate child or command, explicit acknowledgement failure, later successful save and restore. Previous 6208a98011f980c9af3601e87c8c01ea2c070fe9 unit and release-build steps passed in run 49063742929 at observation. New exact-commit CI pending. Local checkpoint confirmation does not establish SQL delivery or unattended live communication.
+
 ## v0.6.0 pre-send checkpoint candidate — PR #36
 
 Added fault-injection coverage for rejected pre-send persistence, no submission callback, scoped agent pause, restart recovery and a later successful durable claim. Previous 8e5640109140ab38dc6874fb05f8264591836ce4 unit, backend tests and release-build steps passed on run 49063628087 at observation; full regression pending. New candidate CI pending. No live send or production changes.
