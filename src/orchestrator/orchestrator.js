@@ -867,16 +867,17 @@ export class Orchestrator {
     const root = this.state.tasks[u.rootId];
     if (u.kind === 'review' && root?.mission) {
       if (u.parentId !== this.#latestWork(root.id)?.id || u.agentId !== root.supervisorId) throw new Error('mission-stale-review');
-      if (result.verdict==='approved' && assessWorkerEvidence(this.state.tasks[u.parentId]?.workerReport,root.tests).failed.length) throw new Error('mission-reported-tests-failed');
+      // A stopped mission records a late decision as audit-only; it cannot approve evidence.
+      if (!root.cancelled && result.verdict==='approved' && assessWorkerEvidence(this.state.tasks[u.parentId]?.workerReport,root.tests).failed.length) throw new Error('mission-reported-tests-failed');
     }
     if (u.kind === 'review' && root?.mission && result.action != null) {
       validateSupervisorAction(result.action, result.verdict);
-      if (result.action === 'COMPLETE' || result.action === 'CONTINUE') {
+      if (!root.cancelled && (result.action === 'COMPLETE' || result.action === 'CONTINUE')) {
         const parent = this.state.tasks[u.parentId];
         const allCovered = parent?.status === 'completed' && root.criteria.length > 0 && root.criteria.every(c => c.state === 'verified' || (u.reviewCriteria || []).includes(c.id));
         if (result.action === 'COMPLETE' && !allCovered) throw new Error('mission-completion-criteria-not-met');
         if (result.action === 'CONTINUE' && allCovered) throw new Error('mission-use-complete');
-        if (result.action === 'COMPLETE' && (root.blockers.some(b=>!b.resolvedAt) || root.cancelled)) throw new Error('mission-completion-blocked');
+        if (result.action === 'COMPLETE' && root.blockers.some(b=>!b.resolvedAt)) throw new Error('mission-completion-blocked');
       }
     }
     if(u.kind==='plan'&&root?.mission){
@@ -1712,16 +1713,20 @@ export class Orchestrator {
       const fingerprint = report ? supervisionFingerprint(report, root.criteria, reviewed) : null;
       const prior = root.supervisionProgress;
       const noProgress = !!(fingerprint && prior?.fingerprint === fingerprint && prior.round !== parent.round);
-      if (noProgress && !HOLD_ACTIONS.includes(action) && action !== 'COMPLETE') action = 'STOP_LOOP';
-      if (fingerprint) root.supervisionProgress = { round: parent.round, fingerprint };
+      if (!root.cancelled && noProgress && !HOLD_ACTIONS.includes(action) && action !== 'COMPLETE') action = 'STOP_LOOP';
+      if (!root.cancelled && fingerprint) root.supervisionProgress = { round: parent.round, fingerprint };
       reviewTask.supervisorDecision = { action, requestedAction: r.action || null, unitId: reviewTask.id, workerUnitId: parent.id, round: reviewTask.round,
         agentId: reviewTask.agentId, missionVersion: root.mission.version, verdict: r.verdict,
         source, notes: String(r.notes || '').slice(0,600), evidence: String(evidenceNote || '').slice(0,500) };
       reviewTask.supervisorDecision.evidenceAssessment=assessWorkerEvidence(report,root.tests);
       if(report?.commitEvidence) reviewTask.supervisorDecision.commitEvidence={...report.commitEvidence};
+      if (root.cancelled) {
+        reviewTask.supervisorDecision.auditOnly = true;
+        this.#emit('supervisor.late-decision', { taskId: parent.id, rootId: root.id, action, auditOnly: true, audit: true });
+        return;
+      }
       root.lastSupervisorDecision = { ...reviewTask.supervisorDecision };
       this.#emit('supervisor.decision', { taskId: parent.id, rootId: root.id, action, audit: true });
-      if (root.cancelled) return;
       if (HOLD_ACTIONS.includes(action)) {
         parent.approved = false;
         for (const c of reviewed) if (c.state === 'under-review') this.#setCriterion(c, 'claimed', { kind: 'supervisor-hold', by: reviewTask.agentId, source, note: r.notes, ref: reviewTask.id });

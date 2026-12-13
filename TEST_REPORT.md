@@ -1,5 +1,9 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## v0.6.0 structured cycle and late review candidate — PR #36
+
+Added isolated structured plan/worker/review checkpoint lifecycle and late decision audit tests. Active failed-test approvals remain rejected; stopped missions may retain identity-validated decisions for audit only with no progress or new dispatch. Previous candidate 766121dee1a5fb66a0e1c0f766a7b0b8203696b7 Clean build 49061423554 was in progress at this checkpoint. New candidate CI pending; no live conversation integration or deployment claimed.
+
 ## v0.6.0 stopped-send recovery candidate — PR #36
 
 Exact baseline 8551b7050d6532ab66d3ed7e1e730cfba44d3104 Clean build 49060208217 succeeded, including full regression and Windows backend. Added focused-card recovery of uncertain sends and tests for cancelled plan reconciliation and isolation of outstanding results; new CI pending. No actual live transfer or installation established.

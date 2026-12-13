@@ -1,5 +1,9 @@
 # Architecture — DRVO Agent Control 0.2.5 (Phase 02 + readiness and Auto Continue)
 
+## Late supervisor decision audit (v0.6.0 candidate)
+
+A stopped structured mission may record a valid identity-bound late supervisor packet for audit only. The review unit preserves the reported decision and evidence assessment, with auditOnly=true; it does not change the root's last applied decision, verified criteria, progress or scheduling. Active missions retain completion and failed-test gates. No response retrieval or autonomous live transport is added.
+
 ## Workflow stopped-send reconciliation (v0.6.0 candidate)
 
 The focused workflow card keeps previously submitted or uncertain steps visible after Stop, scoped to that group and its children. Unknown outcomes use the existing explicit operator reconciliation dialog, never a resend. Cancelled plans can be recorded without creating child work; finished cancelled workflows show no new dispatch action. Existing live transport restrictions remain unchanged.
