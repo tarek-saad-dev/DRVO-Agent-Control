@@ -1,5 +1,9 @@
 # Architecture — DRVO Agent Control 0.2.5 (Phase 02 + readiness and Auto Continue)
 
+## Recoverable snapshot projection retry (v0.6.0 candidate)
+
+A failed mutable snapshot enqueue remains marked for resynchronization in a bounded three-category set. After outbox recovery, the existing scheduler reads the current authoritative local snapshot and retries it, rather than replaying a rejected payload. Startup snapshot categories are serialized with change notifications. No additional queue, stored payload, recurring timer, service or schema. Generic loss warnings remain visible; rejected individual message events are not reconstructed by this mechanism.
+
 ## Mutable projection receipt identity (v0.6.0 candidate)
 
 Agent, settings and orchestrator snapshots retain only their latest successfully queued fingerprint per scope, written atomically with the existing local outbox. A later transition back to an earlier value receives a fresh event identity, while unchanged values remain deduplicated across service-worker restarts. Confirmed enqueue of an agent deletion removes its fingerprint. This changes only local durable projections; message receipt keys, SQL schema and execution authority are unchanged. Runtime observation and run-event keys are not changed in this increment.

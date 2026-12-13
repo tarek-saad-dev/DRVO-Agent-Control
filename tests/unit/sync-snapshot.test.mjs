@@ -28,3 +28,43 @@ test('nearby storage changes retain all dirty categories in one ordered snapshot
   assert.equal(events[1].payload.value.liveEnabled,undefined);
   assert.equal(events[2].payload.state.projects.p.id,'p');
 });
+
+test('failed snapshot is retried from current state after outbox recovery without another storage event',async()=>{
+  const local={},session={};let changed;
+  let fail=true;
+  const area=(o,isLocal=false)=>({
+    async get(k){const keys=Array.isArray(k)?k:[k];return Object.fromEntries(keys.filter(x=>Object.hasOwn(o,x)).map(x=>[x,o[x]]));},
+    async set(v){
+      if(isLocal&&fail&&v.syncOutbox?.some(e=>e.type==='orchestrator.snapshot'))throw Error('fixture write failure');
+      Object.assign(o,v);
+    }
+  });
+  local.backendToken='fixture-token'.repeat(4);
+  local['orchestrator.v2']={run:'paused'};
+  globalThis.chrome={storage:{local:area(local,true),session:area(session),onChanged:{addListener(fn){changed=fn;}}}};
+  const applied=[];
+  globalThis.fetch=async(url,init)=>({ok:true,json:async()=>({results:JSON.parse(init.body).events.map(e=>{
+    if(e.type==='orchestrator.snapshot')applied.push(e.payload.state.run);
+    return {key:e.key,status:'applied'};
+  })})});
+  const sync=await import('../../src/lib/sync.js?snapshot-recovery');
+  sync.startSync();
+  const wait=async(predicate)=>{
+    const deadline=Date.now()+5000;
+    while(!predicate()&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,25));
+    assert.ok(predicate(),'fixture condition timed out');
+  };
+  await wait(()=>local.syncQueueFault?.reason==='outbox-write-failed');
+  assert.equal((local.syncOutbox||[]).length,0);
+  // Recovery must read the latest source rather than replay a stale rejected payload.
+  local['orchestrator.v2']={run:'stopped'};
+  fail=false;
+  await sync.flush();
+  await wait(()=>local.syncOutbox?.some(e=>e.type==='orchestrator.snapshot')||applied.length>0);
+  await sync.flush();
+  assert.deepEqual(applied,['stopped']);
+  assert.equal((local.syncOutbox||[]).length,0);
+  // A generic loss warning may include unrelated rejected events; never clear it here.
+  assert.equal(local.syncQueueFault.reason,'outbox-write-failed');
+  assert.equal(typeof changed,'function');
+});

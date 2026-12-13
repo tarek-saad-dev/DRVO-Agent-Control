@@ -126,6 +126,7 @@ async function doFlush() {
     if (!box.length) {
       const fault = (await chrome.storage.local.get(FAULT_KEY))[FAULT_KEY] || null;
       await setStatus({ state: fault ? 'blocked' : 'synced', fault, pending: 0, blockedEvent: null, error: fault?.reason || null, at: Date.now() });
+      retryFailedSnapshots();
       return;
     }
     const batch = box.slice(0, BATCH);
@@ -204,32 +205,34 @@ let knownAgents = {};
 async function syncAgents() {
   const agents = (await chrome.storage.local.get('agents')).agents || [];
   const seen = {};
+  let queued = true;
   for (const a of agents) {
     const p = agentPayload(a);
     seen[a.id] = { name: p.name, projectName: p.projectName, conversationId: p.conversationId, conversationUrl: p.conversationUrl };
-    await enqueueSnapshot('agent.upsert',p,`agent:${a.id}`);
+    if(!await enqueueSnapshot('agent.upsert',p,`agent:${a.id}`))queued=false;
   }
   for (const [id, old] of Object.entries(knownAgents)) {
     if (!seen[id]) {
       const ok=await enqueue('agent.upsert',{agentId:id,...old,deleted:true},`agent-del:${id}:${crypto.randomUUID()}`,{forgetSnapshotScope:`agent:${id}`});
       // Keep the pending deletion in memory if the durable enqueue failed.
-      if(!ok)seen[id]=old;
+      if(!ok){seen[id]=old;queued=false;}
     }
   }
   knownAgents = seen;
+  return queued;
 }
 
 async function syncSettings() {
   const s = (await chrome.storage.local.get('settings')).settings;
-  if (!s) return;
+  if (!s) return true;
   const { liveEnabled, ...rest } = s; // the live toggle is a local safety switch, not synced state
-  await enqueueSnapshot('settings.upsert',{key:'extension',value:rest},'settings:extension');
+  return enqueueSnapshot('settings.upsert',{key:'extension',value:rest},'settings:extension');
 }
 
 async function syncOrchestrator() {
   const state = (await chrome.storage.local.get('orchestrator.v2'))['orchestrator.v2'];
-  if (!state) return;
-  await enqueueSnapshot('orchestrator.snapshot',{state},'orch');
+  if (!state) return true;
+  return enqueueSnapshot('orchestrator.snapshot',{state},'orch');
 }
 
 export async function syncRuns(runs) {
@@ -256,7 +259,21 @@ const snapshotOrder = [syncAgents, syncSettings, syncOrchestrator];
 // storage event must not discard an earlier category. A single one-shot timer
 // also prevents continuous state changes from postponing the flush forever.
 const dirtySnapshots = new Set();
+const failedSnapshots = new Set(); // bounded by snapshotOrder.length; no duplicate data
 let snapshotRunning = false;
+async function syncSnapshotCategory(f) {
+  try {
+    if(await f()!==false){failedSnapshots.delete(f);return;}
+  } catch { /* retry the current local source, never a command */ }
+  failedSnapshots.add(f);
+  scheduleFlush(RETRY_MS);
+}
+function retryFailedSnapshots() {
+  if(!failedSnapshots.size)return;
+  const pending=[...failedSnapshots];
+  failedSnapshots.clear();
+  scheduleSnapshot(pending);
+}
 function scheduleSnapshot(which) {
   for (const f of which) dirtySnapshots.add(f);
   if (snapTimer || snapshotRunning || !dirtySnapshots.size) return;
@@ -266,7 +283,7 @@ function scheduleSnapshot(which) {
     try {
       const batch = snapshotOrder.filter(f => dirtySnapshots.has(f));
       dirtySnapshots.clear();
-      for (const f of batch) await f().catch(() => {});
+      for (const f of batch) await syncSnapshotCategory(f);
     } finally {
       snapshotRunning = false;
       if (dirtySnapshots.size) scheduleSnapshot([]);
@@ -291,7 +308,9 @@ export function startSync() {
     }
   });
   (async () => {
-    for (const f of all) await f().catch(() => {});
+    snapshotRunning=true;
+    try { for (const f of all) await syncSnapshotCategory(f); }
+    finally { snapshotRunning=false; if(dirtySnapshots.size)scheduleSnapshot([]); }
     const runs = (await chrome.storage.session.get('autoContinueRuns')).autoContinueRuns;
     await syncRuns(runs).catch(() => {});
     await syncRuntime().catch(() => {});

@@ -1,5 +1,9 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## v0.6.0 snapshot projection retry candidate — PR #36
+
+Added isolated coverage for a rejected snapshot write followed by recovery from the latest source without another storage notification. Previous a66939c3ccca9e70e8e33602a8a14b7727f42325 unit, central/update and release-build steps passed on run 49062193674 at last observation. Full regression and new candidate CI pending. No actual SQL or automatic live conversation transport demonstrated.
+
 ## v0.6.0 mutable projection receipt candidate — PR #36
 
 Added isolated A→B→A snapshot identity and failed-write fingerprint tests. Earlier 843631d72abf5f60ed937de473bac8c8181c1c7d unit, central/update and release-build steps passed on run 49062081553 at last observation; full regression pending. New candidate CI pending. No live SQL or automatic conversation transport demonstrated.
