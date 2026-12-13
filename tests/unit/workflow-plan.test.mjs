@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {validateMissionPlan} from '../../src/orchestrator/work-model.js';
 import {Orchestrator,MemoryStore} from '../../src/orchestrator/orchestrator.js';
 import {SimulatedTransport} from '../../src/orchestrator/sim-transport.js';
+import {packetIdentity} from '../../src/orchestrator/supervision-packet.js';
 
 const step=(key,after=[])=>({key,title:'Step '+key,criteria:['Verify '+key],after});
 test('bounded supervisor plan rejects missing, duplicate and cyclic dependencies atomically',()=>{
@@ -60,7 +61,10 @@ test('group hold persists, prevents dispatch after restore, preserves independen
   o.createTask({id:'other-task',projectId:'q',title:'Other',executorId:'other',criteria:['Done']});
   o.start();await o.idle();
   assert.equal(o.rootStatus('wf'),'paused');
-  assert.equal(o.rootStatus('other-task'),'accepted');
+  // Unsupervised work completes the execution, but its claimed criterion
+  // still requires independent verification; do not weaken the evidence gate.
+  assert.equal(o.state.tasks['other-task'].status,'completed');
+  assert.equal(o.state.tasks['other-task'].criteria[0].state,'claimed');
   assert.deepEqual(tr.sent.map(x=>x.agentId),['other']);
   await o.flush();
   const next=new SimulatedTransport(),restored=await Orchestrator.restore({store,transport:next});
@@ -97,4 +101,24 @@ test('live plan and children inherit workflow pause; response remains recordable
   o.cancelTask('wf');
   assert.equal(o.rootStatus('wf'),'cancelled');
   assert.equal(o.state.tasks['wf/a'].status,'cancelled');
+});
+
+test('new workflow uses one identity-bound plan packet; rejects wrong, malformed and duplicate results',async()=>{
+  const o=new Orchestrator({transport:new SimulatedTransport()});
+  o.addProject({id:'p'});
+  o.addAgent({id:'w',projectId:'p',role:'executor',adapterId:'chrome-chatgpt'});
+  o.addAgent({id:'s',projectId:'p',role:'supervisor',adapterId:'chrome-chatgpt'});
+  o.createTask({id:'wf-packet',projectId:'p',title:'Workflow',executorId:'w',supervisorId:'s',mission,plan:true});
+  const plan=o.state.tasks['wf-packet#plan'],root=o.state.tasks['wf-packet'];
+  assert.match(plan.prepared,/supervisor-plan/);
+  await o.beginOperatorSend(plan.id,'s');o.operatorSent(plan.id,{agentId:'s',outcome:'verified'});
+  const packet={...packetIdentity(plan,root),result:{subtasks:[{...step('a'),writes:[],needsContracts:[]}]}};
+  assert.throws(()=>o.operatorResult(plan.id,packet.result),/mission-packet-required/);
+  assert.throws(()=>o.operatorPacket(plan.id,JSON.stringify({...packet,agentId:'w'})),/packet-identity-mismatch/);
+  assert.throws(()=>o.operatorPacket(plan.id,JSON.stringify({...packet,result:{subtasks:[{...packet.result.subtasks[0],after:['missing']}]}})),/mission-plan-unknown-dependency/);
+  assert.deepEqual(root.children,[]);
+  const imported=o.supervisorInboxPacket('s',JSON.stringify(packet));
+  assert.equal(imported.unitId,plan.id);
+  assert.deepEqual(root.children,['wf-packet/a']);
+  assert.throws(()=>o.operatorPacket(plan.id,JSON.stringify(packet)),/not-awaiting-result/);
 });

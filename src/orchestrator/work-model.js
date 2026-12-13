@@ -5,6 +5,7 @@
 //   * buildHandover     — complete, structured context handover text for a replacement conversation.
 
 import { packetPrompt, assessWorkerEvidence } from './supervision-packet.js';
+import { usesPlanPacket } from './mission-plan.js';
 
 export const INSTRUCTION_MAX = 4000; // the Chrome adapter's command limit (policy LIMITS.maxCommandLength)
 
@@ -42,41 +43,7 @@ export function formatMission(mission) {
 const REF_KINDS = { repo: 'repos', file: 'files', branch: 'branches', commit: 'commits', pr: 'prs' };
 export const emptyRefs = () => ({ repos: [], files: [], branches: [], commits: [], prs: [] });
 
-// Validate the complete supervisor plan BEFORE creating any child tasks. A plan is
-// a proposal, not proof of completion. Bound the plan size and reject missing,
-// duplicate or cyclic dependencies rather than silently dropping them.
-export function validateMissionPlan(subtasks) {
-  if(!Array.isArray(subtasks)||subtasks.length<1||subtasks.length>12)throw Error('mission-plan-size');
-  const keys=new Set();
-  const list=(v,max,count,code)=>{
-    if(v===undefined)return [];
-    if(!Array.isArray(v)||v.length>count||v.some(x=>typeof x!=='string'||!x.trim()||x.length>max))throw Error(code);
-    const clean=v.map(x=>x.trim());
-    if(new Set(clean).size!==clean.length)throw Error(code);
-    return clean;
-  };
-  const plan=subtasks.map(s=>{
-    if(!s||typeof s!=='object'||typeof s.key!=='string'||!/^[a-zA-Z0-9_-]{1,40}$/.test(s.key)||keys.has(s.key))throw Error('mission-plan-key');
-    keys.add(s.key);
-    if(typeof s.title!=='string'||!s.title.trim()||s.title.length>120)throw Error('mission-plan-title');
-    const criteria=list(s.criteria,200,30,'mission-plan-criteria');
-    if(!criteria.length)throw Error('mission-plan-criteria');
-    return {key:s.key,title:s.title.trim(),criteria,after:list(s.after,40,12,'mission-plan-dependencies'),writes:list(s.writes,100,12,'mission-plan-resources'),needsContracts:list(s.needsContracts,100,12,'mission-plan-contracts')};
-  });
-  const byKey=new Map(plan.map(s=>[s.key,s]));
-  const visiting=new Set(),visited=new Set();
-  function visit(key){
-    if(visiting.has(key))throw Error('mission-plan-cycle');
-    if(visited.has(key))return;
-    const step=byKey.get(key);
-    if(!step)throw Error('mission-plan-unknown-dependency');
-    visiting.add(key);
-    for(const dep of step.after)visit(dep);
-    visiting.delete(key);visited.add(key);
-  }
-  for(const s of plan)visit(s.key);
-  return plan;
-}
+export { validateMissionPlan } from './mission-plan.js';
 
 /** Parse a mock agent's response into the structure the operator would otherwise enter. */
 export function parseMockResponse(text) {
@@ -152,7 +119,7 @@ export function buildInstruction(unit, ctx) {
       root.requirements ? `Requirements:\n${root.requirements}` : null,
       `${planOwner ? 'You own this plan.' : ''} Break the work into subtasks, each with acceptance criteria, dependencies and the shared resources it changes.`,
       root.mission ? 'Keep the plan within the owner scope. Use 1–12 concrete steps, unique keys, explicit nonempty acceptance criteria and only valid acyclic dependencies. Prefer essential checks over duplicated work. Never remove required safety or production checks.' : null,
-      root.mission ? 'For the current manual plan import, return one plain line per step: key: Title | criterion; criterion | after: key | writes: resource. Omit optional clauses when unused.' : null,
+      root.mission && !usesPlanPacket(unit,root) ? 'For the current manual plan import, return one plain line per step: key: Title | criterion; criterion | after: key | writes: resource. Omit optional clauses when unused.' : null,
     ];
   } else if (unit.kind === 'comm') {
     body = [`Information request from ${requester || 'another agent'} (same project):`, unit.commBody, 'Please answer precisely; the answer is shared with the requesting agent.'];
@@ -162,7 +129,7 @@ export function buildInstruction(unit, ctx) {
     body = [unit.command];
   }
   const mission = ['work', 'review', 'plan'].includes(unit.kind) ? formatMission(root.mission) : '';
-  const protocol = structured ? packetPrompt(unit, root) : '';
+  const protocol = structured || usesPlanPacket(unit,root) ? packetPrompt(unit, root) : '';
   const checkedCommit = structured && unit.kind === 'review' && workerReport?.commitEvidence ? 'Independent GitHub commit existence check and bounded observed workflow runs (not overall CI or deployment proof): ' + JSON.stringify(workerReport.commitEvidence) : null;
   if (structured) {
     // Owner contract, acceptance criteria, protocol, and explicit failure/correction instructions
@@ -198,6 +165,7 @@ export function buildInstruction(unit, ctx) {
     ];
     return fitMissionInstruction(required,optional);
   }
+  if(usesPlanPacket(unit,root))return fitMissionInstruction([head,mission,protocol,...body],[]);
   return clipInstruction([head, mission, protocol, checkedCommit, ...body].filter(Boolean).join('\n\n'));
 }
 

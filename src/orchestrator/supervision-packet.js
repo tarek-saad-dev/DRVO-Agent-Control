@@ -1,4 +1,5 @@
 // Versioned operator-pasted result/decision protocol. No browser or transport access.
+import { validateMissionPlan, usesPlanPacket } from './mission-plan.js';
 export const PACKET_MAX = 12000;
 export const SUPERVISOR_ACTIONS = Object.freeze(['CONTINUE','REDIRECT','REWORK','VERIFY','PRIORITIZE','STOP_LOOP','ESCALATE','COMPLETE']);
 export const HOLD_ACTIONS = Object.freeze(['STOP_LOOP','ESCALATE']);
@@ -25,7 +26,7 @@ function exactKeys(obj, keys) {
   requireThat(plain(obj) && Object.keys(obj).every(k => keys.includes(k)) && keys.every(k => Object.prototype.hasOwnProperty.call(obj,k)), 'packet-invalid-fields');
 }
 export function packetIdentity(unit, root) {
-  return { protocol: 'drvo-supervision/1', kind: unit.kind === 'work' ? 'worker-result' : 'supervisor-decision',
+  return { protocol: 'drvo-supervision/1', kind: unit.kind === 'plan' ? 'supervisor-plan' : unit.kind === 'work' ? 'worker-result' : 'supervisor-decision',
     projectId: unit.projectId, rootId: root.id, unitId: unit.id, agentId: unit.agentId, round: unit.round, missionVersion: root.mission.version };
 }
 export function eligibleCriteria(unit, root) {
@@ -48,11 +49,17 @@ export function supervisionPacketUnitId(raw) {
   return text(decodePacket(raw).unitId, 250, true);
 }
 export function parseSupervisionPacket(raw, unit, root) {
-  requireThat(root?.mission && ['work','review'].includes(unit.kind), 'packet-not-supervised');
+  requireThat(root?.mission && (['work','review'].includes(unit.kind)||usesPlanPacket(unit,root)), 'packet-not-supervised');
   const packet=decodePacket(raw);
   const identity = packetIdentity(unit, root);
   exactKeys(packet, [...Object.keys(identity), 'result']);
   for (const [key, value] of Object.entries(identity)) requireThat(packet[key] === value, 'packet-identity-mismatch');
+  if(usesPlanPacket(unit,root)){
+    exactKeys(packet.result,['subtasks']);
+    const steps=list(packet.result.subtasks,12);
+    for(const step of steps)exactKeys(step,['key','title','criteria','after','writes','needsContracts']);
+    return {...identity,result:{subtasks:validateMissionPlan(steps)}};
+  }
   const allowed = new Set(eligibleCriteria(unit,root).map(c => c.id));
   const criteria = (values) => {
     const ids = list(values, 30);
@@ -95,6 +102,7 @@ export function assessWorkerEvidence(report, history=[]) {
 
 export function packetPrompt(unit, root) {
   const identity = packetIdentity(unit,root);
+  if(usesPlanPacket(unit,root))return ['Return one JSON object for manual import into DRVO. Preserve exact identity fields; no surrounding prose. Plan only the owner scope.',JSON.stringify({...identity,result:{subtasks:[{key:'step1',title:'Concrete step',criteria:['Measurable acceptance criterion'],after:[],writes:[],needsContracts:[]}]}}),'Use 1–12 steps with unique keys, valid acyclic dependencies and measurable criteria. Do not claim the plan was executed.'].join('\n');
   const result = unit.kind === 'work'
     ? { summary:'what actually happened', claimed:[], refs:{repos:[],files:[],branches:[],commits:[],prs:[]}, tests:[], remaining:'remaining work', proposedNext:'proposed next step' }
     : { action:'CONTINUE | REDIRECT | REWORK | VERIFY | PRIORITIZE | STOP_LOOP | ESCALATE | COMPLETE', verdict:'approved or rework', notes:'review against owner scope; correction if needed', reworkCriteria:[], evidence:'specific evidence checked, or explicitly state what is unverified' };

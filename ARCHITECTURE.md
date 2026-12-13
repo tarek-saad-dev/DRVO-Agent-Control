@@ -393,3 +393,6 @@ The compact workflow card derives one action from authoritative engine state, pr
 
 ## Workflow scoped lifecycle
 A structured group can be paused using its existing missionPaused field. Child units inherit the parent hold without overwriting their individual holds; newly created children and review rounds inherit it automatically. Preparation and dispatch gates consult the same hold, and already sent results remain recordable. The card offers scoped pause/resume and explicit stop confirmation. Stopping cancels unsent units and requests cancellation of a still-armed send; it cannot recall submitted work. Global run and other projects are unchanged. No new transport or data store.
+
+## Unified plan packet
+New wf- groups use the existing supervision packet envelope for supervisor-plan, worker-result and supervisor-decision. Validate full project/root/unit/agent/round/version identity and the complete bounded plan before mutation; reject stale, wrong-agent and duplicate results. Reuse a pure mission-plan validator with no new dependency. Legacy groups retain plain-line plan recording. The source remains explicitly operator-provided; this is a transport-neutral protocol improvement, not automatic ChatGPT output access.

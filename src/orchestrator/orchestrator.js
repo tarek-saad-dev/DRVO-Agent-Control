@@ -22,6 +22,7 @@
 //             with evidence). Messages, turns, time and executor claims never count.
 
 import { parseSupervisionPacket, supervisionPacketUnitId, validateSupervisorAction, HOLD_ACTIONS, assessWorkerEvidence } from './supervision-packet.js';
+import { usesPlanPacket } from './mission-plan.js';
 import { ADAPTERS, supports } from '../adapters/capabilities.js';
 import { parseMockResponse, buildInstruction, buildHandover, emptyRefs, textHash, normalizeMission, validateMissionPlan } from './work-model.js';
 
@@ -833,8 +834,8 @@ export class Orchestrator {
     const u = Object.hasOwn(this.state.tasks, unitId) ? this.state.tasks[unitId] : null;
     const root = u && this.state.tasks[u.rootId];
     if (!root?.mission || root.projectId !== sv.projectId || u.projectId !== sv.projectId ||
-      root.supervisorId !== supervisorId || !['work','review'].includes(u.kind) ||
-      u.agentId !== (u.kind === 'review' ? supervisorId : root.agentId)) throw new Error('packet-outside-supervisor-inbox');
+      root.supervisorId !== supervisorId || !(['work','review'].includes(u.kind)||usesPlanPacket(u,root)) ||
+      u.agentId !== (u.kind === 'work' ? root.agentId : supervisorId)) throw new Error('packet-outside-supervisor-inbox');
     // Existing operatorPacket validates status, full identity, schema and evidence before mutation.
     const status = this.operatorPacket(unitId, raw);
     return { unitId, rootId: root.id, status };
@@ -852,7 +853,7 @@ export class Orchestrator {
 
   operatorResult(unitId, result = {}) {
     const u = this.state.tasks[unitId];
-    if (u && this.state.tasks[u.rootId]?.mission && ['work','review'].includes(u.kind)) throw new Error('mission-packet-required');
+    if (u && this.state.tasks[u.rootId]?.mission && (['work','review'].includes(u.kind)||usesPlanPacket(u,this.state.tasks[u.rootId]))) throw new Error('mission-packet-required');
     return this.#recordOperatorResult(unitId, result);
   }
 
@@ -879,7 +880,6 @@ export class Orchestrator {
       }
     }
     if(u.kind==='plan'&&root?.mission){
-      if(root.cancelled)throw Error('mission-plan-cancelled');
       result={...result,subtasks:validateMissionPlan(result.subtasks)};
     }
     const toText = (x) => root?.criteria?.find((c) => c.id === x)?.text || x;
@@ -1224,7 +1224,7 @@ export class Orchestrator {
     // only unsent structured instructions, never an already armed or submitted step.
     for(const t of Object.values(o.state.tasks)) {
       const root=o.state.tasks[t.rootId];
-      if(t.status!=='awaiting-operator'||!root?.mission||!['work','review'].includes(t.kind)) continue;
+      if(t.status!=='awaiting-operator'||!root?.mission||!(['work','review'].includes(t.kind)||usesPlanPacket(t,root))) continue;
       const before=t.prepared;
       if(!o.#prepareInstruction(t)) { changed=true; continue; }
       if(t.prepared!==before) { t.evidenceRefreshRequired=true; changed=true; }

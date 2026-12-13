@@ -1,4 +1,5 @@
 // UI Controller — renders state from storage; all writes go through the service worker.
+import { usesPlanPacket } from '../orchestrator/mission-plan.js';
 import { classifyUrl, sameConversation, ERRORS, DEFAULT_SETTINGS } from '../lib/policy.js';
 import { chatProjectRelation, chatProjectLabel } from '../lib/chat-project.js';
 import { AC_DEFAULTS, AC_LIMITS, STOP_TEXT } from '../lib/auto-continue.js';
@@ -709,7 +710,7 @@ function openSupervisorInbox(supervisorId) {
   packetSupervisorId=supervisorId;packetUnitId=null;
   packetField.value='';packetError.textContent='';
   $('supervision-import-title').textContent='Supervisor Inbox';
-  $('supervision-import-note').textContent='Paste one copied worker report or supervisor decision for '+sv.name+'. DRVO identifies the exact assigned mission and round. Import only accepts a pending response; no automatic reading or sending.';
+  $('supervision-import-note').textContent='Paste one copied supervisor plan, worker report or supervisor decision for '+sv.name+'. DRVO identifies the exact assigned mission and round. Import only accepts a pending response; no automatic reading or sending.';
   packetSource.disabled=true;
   packetDialog.showModal();
 }
@@ -717,11 +718,11 @@ function openSupervisorInbox(supervisorId) {
 function importSupervisionPacket(unitId) {
   const u=state.orch?.tasks?.[unitId];
   const root=u&&state.orch.tasks[u.rootId];
-  if(!u||u.status!=='awaiting-response'||!root?.mission||!['work','review'].includes(u.kind))return setStatus('No supervision response is awaiting import.','warn');
+  if(!u||u.status!=='awaiting-response'||!root?.mission||!(['work','review'].includes(u.kind)||usesPlanPacket(u,root)))return setStatus('No supervision response is awaiting import.','warn');
   if(packetDialog.open||packetBusy)return;
   packetSupervisorId=null;packetUnitId=unitId;
   packetField.value='';packetError.textContent='';
-  $('supervision-import-title').textContent=u.kind==='review'?'Import supervisor decision':'Import worker result';
+  $('supervision-import-title').textContent=u.kind==='plan'?'Import supervisor plan':u.kind==='review'?'Import supervisor decision':'Import worker result';
   $('supervision-import-note').textContent='Paste the response JSON (a single code fence is also accepted) from '+(state.orch.agents[u.agentId]?.name||u.agentId)+' for '+root.title+'. No automatic send.';
   packetSource.disabled=!registryPeer(u.agentId);
   packetDialog.showModal();
@@ -849,7 +850,7 @@ function renderController() {
   const live = a?.targetId === 'chatgpt';
   $('live-confirm-row').hidden = !live;
   const loaded=state.taskRef && state.orch?.tasks[state.taskRef.unitId];
-  const structured=!!(loaded && state.orch?.tasks[loaded.rootId]?.mission && ['work','review'].includes(loaded.kind));
+  const structured=!!(loaded && state.orch?.tasks[loaded.rootId]?.mission && ['work','review','plan'].includes(loaded.kind));
   const stale=loaded && (loaded.evidenceRefreshRequired || structured) && state.taskRef.text!==loaded.prepared;
   $('cmd').readOnly = structured;
   $('btn-testmsg').disabled = structured;

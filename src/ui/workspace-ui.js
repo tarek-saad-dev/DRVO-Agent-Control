@@ -6,6 +6,7 @@ import { STOP_TEXT } from '../lib/auto-continue.js';
 import { initProjectOnboarding } from './project-onboarding-ui.js';
 import { workflowCandidates, buildWorkflowSpec } from '../lib/workflow-setup.js';
 import { workflowAction } from '../lib/workflow-action.js';
+import { usesPlanPacket } from '../orchestrator/mission-plan.js';
 import { discoverProjectTeams, teamSetupOptions, validateTeamSetup, boardLane, projectTeamMap, indexBoardUnits } from '../lib/project-cockpit.js';
 
 const AGENT_CONN_LABEL = {
@@ -638,7 +639,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
   function recordResult(u) {
     const s = snap();
     const root = s.tasks[u.rootId];
-    if (root.mission && ['work','review'].includes(u.kind)) {
+    if (root.mission && (['work','review'].includes(u.kind)||usesPlanPacket(u,root))) {
       return importSupervisionPacket(u.id);
     }
     if (u.kind === 'review') {
