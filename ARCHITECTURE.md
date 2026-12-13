@@ -1,5 +1,9 @@
 # Architecture — DRVO Agent Control 0.2.5 (Phase 02 + readiness and Auto Continue)
 
+## Workflow recovery action ordering (v0.6.0 candidate)
+
+An unknown submission outcome is explicitly surfaced as an operator recovery action, including supervisor planning and paused workflows. Unknown outcomes take precedence over new instructions; a prepared sibling can be selected ahead of an independently paused child without changing that child's pause. The selector changes only the recommendation, never dispatches, retries, reads conversation content or relaxes submission authorization.
+
 ## Existing ChatGPT project supervision
 
 Owner-authored per-supervisor mission defaults are versioned in the existing agent checkpoint, scoped to its project and role, and used only to prefill new mission forms. Owner review is required to create each mission; existing missions are immutable. Import & load next uses the same mission's authoritative next prepared step, with explicit user action, no automatic sends and preservation of an existing controller draft. Source chat navigation never reads response content.

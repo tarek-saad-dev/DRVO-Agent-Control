@@ -1139,7 +1139,14 @@ export class Orchestrator {
       const candidates=r.children.filter(c=>!this.#rootAccepted(c)).map(c=>({id:c,next:this.nextAction(c)}));
       // Prefer an outstanding response/send over queued siblings; don't point at
       // a dependency-waiting child when another child has an actionable step.
-      const priority=n=>{const u=this.state.tasks[n.unitId];return ['needs-review','awaiting-response','sending','dispatching'].includes(u?.status)?0:n.actor==='operator'?1:n.actor?2:3;};
+      const priority=n=>{
+        const u=this.state.tasks[n.unitId];
+        if(['needs-review','awaiting-response','sending','dispatching'].includes(u?.status))return 0;
+        if(u?.status==='awaiting-operator'&&!n.resumeMission)return 1;
+        if(n.actor==='operator'&&!n.resumeMission)return 2;
+        if(n.resumeMission)return 3;
+        return n.actor?4:5;
+      };
       candidates.sort((a,b)=>priority(a.next)-priority(b.next));
       for(const {id:c,next:n} of candidates)if(n.actor)return {...n,text:`${this.state.tasks[c].title}: ${n.text}`};
       return { actor: null, text: 'Waiting for subtasks' };
@@ -1151,10 +1158,10 @@ export class Orchestrator {
     }
     const active = r.blockers.find((b) => !b.resolvedAt);
     if (active) return { actor: 'operator', text: `Resolve blocker: ${active.text}`, blockerId: active.id };
+    const nr = Object.values(this.state.tasks).find((t) => t.rootId === rootId && t.status === 'needs-review');
+    if (nr) return this.#unitAction(nr);
     const units = Object.values(this.state.tasks).filter((t) => t.rootId === rootId && !TERMINAL.has(t.status)).sort((a, b) => a.seq - b.seq);
     if (units.length) return this.#unitAction(units[0]);
-    const nr = Object.values(this.state.tasks).find((t) => t.rootId === rootId && t.status === 'needs-review');
-    if (nr) return { actor: 'operator', text: `Decide the unknown outcome of ${nr.id} (check the conversation)`, unitId: nr.id };
     const claimed = r.criteria.filter((c) => c.state === 'claimed' || c.state === 'under-review');
     if (claimed.length && !r.supervisorId) return { actor: 'operator', text: `Verify ${claimed.length} claimed criteria with evidence (no supervisor)`, criteria: claimed.map((c) => c.id) };
     if (claimed.length && r.supervisorId) return { actor: 'operator', text: 'Request a supervisor review', rereview: true };
@@ -1175,6 +1182,7 @@ export class Orchestrator {
       case 'awaiting-response': return live ? { actor: 'operator', text: `Record ${who}'s ${u.kind === 'review' ? 'review verdict' : 'result'} with evidence`, unitId: u.id, record: true } : { actor: u.kind === 'review' ? 'supervisor' : 'executor', text: `${who} is working`, unitId: u.id };
       case 'dispatching': return { actor: 'system', text: `Dispatching to ${who}`, unitId: u.id };
       case 'sending': return { actor: 'system', text: `Your confirmed send to ${who} is in progress`, unitId: u.id };
+      case 'needs-review': return { actor: 'operator', text: `Decide the unknown outcome of ${u.id} (check the conversation)`, unitId: u.id };
       case 'queued': {
         if (u.waitingOn.length) return { actor: null, text: `Waiting for: ${u.waitingOn.join(', ')}`, unitId: u.id };
         const a = this.state.agents[u.agentId];

@@ -122,3 +122,40 @@ test('new workflow uses one identity-bound plan packet; rejects wrong, malformed
   assert.deepEqual(root.children,['wf-packet/a']);
   assert.throws(()=>o.operatorPacket(plan.id,JSON.stringify(packet)),/not-awaiting-result/);
 });
+
+test('unknown supervisor plan is an explicit recovery action after interruption, never a new send',async()=>{
+  const store=new MemoryStore(),o=new Orchestrator({transport:new SimulatedTransport(),store});
+  o.addProject({id:'p'});
+  o.addAgent({id:'w',projectId:'p',role:'executor',adapterId:'chrome-chatgpt'});
+  o.addAgent({id:'s',projectId:'p',role:'supervisor',adapterId:'chrome-chatgpt'});
+  o.createTask({id:'wf-unknown',projectId:'p',title:'Workflow',executorId:'w',supervisorId:'s',mission,plan:true});
+  const id='wf-unknown#plan';
+  await o.beginOperatorSend(id,'s');
+  await o.flush();
+  const tr=new SimulatedTransport(),restored=await Orchestrator.restore({store,transport:tr});
+  const next=restored.nextAction('wf-unknown');
+  assert.equal(restored.state.tasks[id].status,'needs-review');
+  assert.equal(next.actor,'operator');
+  assert.equal(next.unitId,id);
+  assert.match(next.text,/unknown outcome/);
+  assert.equal(next.prepared,undefined);
+  assert.deepEqual(restored.state.tasks['wf-unknown'].children,[]);
+  assert.equal(tr.sent.length,0);
+  restored.setMissionPaused('wf-unknown',true);
+  assert.equal(restored.nextAction('wf-unknown').actor,'operator');
+  assert.match(restored.nextAction('wf-unknown').text,/unknown outcome/);
+});
+
+test('ready sibling instruction takes priority over an independently paused child',()=>{
+  const o=new Orchestrator({transport:new SimulatedTransport()});
+  o.addProject({id:'p'});
+  o.addAgent({id:'w',projectId:'p',role:'executor',adapterId:'chrome-chatgpt'});
+  o.addAgent({id:'s',projectId:'p',role:'supervisor',adapterId:'chrome-chatgpt'});
+  o.createTask({id:'wf-siblings',projectId:'p',title:'Workflow',executorId:'w',supervisorId:'s',mission,subtasks:[step('a'),step('b')]});
+  o.setMissionPaused('wf-siblings/a',true);
+  const next=o.nextAction('wf-siblings');
+  assert.equal(o.state.tasks['wf-siblings/b'].status,'awaiting-operator');
+  assert.equal(next.unitId,'wf-siblings/b');
+  assert.equal(next.prepared,true);
+  assert.equal(o.state.tasks['wf-siblings/a'].missionPaused,true);
+});

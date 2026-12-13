@@ -1,5 +1,9 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## v0.6.0 workflow recovery candidate — PR #36
+
+Exact baseline 89f037d66e23fef9c257d32460309e7bfb34ba51 Clean build 49050155789 succeeded (extension full regression and Windows backend). Added regression coverage for interrupted supervisor-plan recovery and a prepared sibling alongside an independently paused child. New commit CI pending; no installed-device test or automatic live conversation result transfer established.
+
 ## Project-chat supervision candidate (verification pending)
 
 Clean build 48934064295 succeeded on a85997860369bc2c7153f42d2fd9e514b8954885: 191 unit tests passed, 29 central/update tests passed and packaged direct-chat registration, linking, reopen, project mismatch and supervised lifecycle passed. The prior modal test incorrectly entered a draft behind a native modal; the corrected fixture enters it before opening. Added supervisor default persistence, version-conflict, project isolation and new mission prefill tests in subsequent commits; final candidate verification pending.
