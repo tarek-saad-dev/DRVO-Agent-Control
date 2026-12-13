@@ -113,7 +113,13 @@ export class Deployer {
     if (cur && existsSync(curManifestPath)) {
       const m = JSON.parse(readFileSync(curManifestPath, 'utf8'));
       if (m.key !== rel.manifest.key) problems.push('different extension key → different id → the installed data would not be visible');
-      if (!force && m.version === rel.version) problems.push(`v${rel.version} is already installed (use --force to redeploy)`);
+      if (m.version === rel.version) {
+        const a = cur?.files || {}, b = rel.files || {};
+        const same = Object.keys(a).length === Object.keys(b).length && Object.keys(b).every((f) => a[f] === b[f]);
+        if (!same || !force) problems.push(same
+          ? `v${rel.version} is already installed (use --force to redeploy)`
+          : `v${rel.version} is installed with different content. Use a new approved version.`);
+      }
       const perms = (x) => new Set([...(x.permissions || []), ...(x.host_permissions || [])]);
       const added = [...perms(rel.manifest)].filter((p) => !perms(m).has(p));
       if (added.length && !acceptPermissionChange) problems.push(`requests new permissions: ${added.join(', ')} (review, then re-run with --accept-permission-change; Chrome may ask you to approve)`);
