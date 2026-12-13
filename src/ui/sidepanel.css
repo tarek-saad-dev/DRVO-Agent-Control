@@ -283,3 +283,5 @@ body.workspace[data-workspace-screen="project"] #h-team {font-size:16px;color:va
 #workflow-send {width:min(640px,calc(100vw - 24px));max-height:calc(100vh - 32px);overflow:auto;padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--text)}
 #workflow-send::backdrop {background:rgba(0,0,0,.7)}
 .workflow-message {white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto;padding:12px;background:var(--bg);border-radius:8px}
+
+body.workspace[data-workspace-screen]:not([data-workspace-screen="advanced"]) .legacy-task-shortcut {display:none}

@@ -608,3 +608,5 @@ Two pure unit regressions cover closed registered tabs, saved links, role/projec
 
 ## Workflow next-action candidate
 Added pure scoped action tests and extended packaged setup regression to closed saved tabs, supervisor-first plan creation and duplicate active-workflow refusal. Invalid-plan status regression now expects blocked. Direct review/send uses existing live guard; live verification and latest CI pending.
+
+CI 49048944606: Windows, unit and layout checks passed, packaged group regression failed at line 462 looking for the old New task shortcut after its replacement with New workflow. Restored the shortcut only in Advanced workspace; latest regression remains pending.
