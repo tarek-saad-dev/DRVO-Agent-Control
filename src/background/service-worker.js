@@ -648,12 +648,21 @@ const orchHandlers = {
     const o=await getOrch();
     const changed=o.setMissionPaused(taskId,paused);
     if (changed && paused) {
-      for (const u of Object.values(o.state.tasks)) if (u.rootId===taskId && u.status==='sending') engine.stop(u.agentId);
+      for (const u of Object.values(o.state.tasks)) if ((u.rootId===taskId||o.state.tasks[u.rootId]?.parentTaskId===taskId) && u.status==='sending') engine.stop(u.agentId);
     }
     await o.flush();
     return changed;
   },
-  async cancelTask({ taskId }) { return (await getOrch()).cancelTask(taskId); },
+  async cancelTask({ taskId }) {
+    const o=await getOrch();
+    const result=o.cancelTask(taskId);
+    for(const id of result.inflight){
+      const u=o.state.tasks[id];
+      if(u?.status==='sending')engine.stop(u.agentId);
+    }
+    await o.flush();
+    return result;
+  },
   async orchApprove({ taskId }) {
     const ok = (await getOrch()).approve(taskId);
     if (ok) await log('orch.approved', `Operator approved ${taskId}`, { taskId });
@@ -923,8 +932,7 @@ const handlers = {
     await o.beginOperatorSend(unitId, agentId); // existing global/project/agent/mission gate
     let r;
     try {
-      const root=o.state.tasks[u.rootId];
-      r = root?.mission && (root.missionPaused || root.cancelled)
+      r = o.missionHold(unitId)
         ? {status:'stopped',code:'mission-paused-or-cancelled-before-submit'}
         : await engine.submit(agentId, command, { liveConfirmed }, chromeAdapter);
     } catch (e) {

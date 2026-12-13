@@ -619,13 +619,13 @@ export class Orchestrator {
   /** Pause a single mission, not its shared supervisor or unrelated work. Sent results remain recordable. */
   setMissionPaused(rootId, paused) {
     const root = this.#rootTask(rootId);
-    if (!root.mission || root.kind !== 'work' || root.cancelled || this.#rootAccepted(rootId)) throw new Error('mission-not-active');
+    if (!root.mission || !['work','group'].includes(root.kind) || root.cancelled || this.#rootAccepted(rootId)) throw new Error('mission-not-active');
     if (typeof paused !== 'boolean') throw new Error('mission-invalid-pause');
     if (!!root.missionPaused === paused) return false;
     root.missionPaused = paused;
     if (paused) {
       for (const u of Object.values(this.state.tasks)) {
-        if (u.rootId !== rootId || u.status !== 'awaiting-operator') continue;
+        if ((u.rootId !== rootId && !(root.kind==='group' && root.children.includes(u.rootId))) || u.status !== 'awaiting-operator') continue;
         u.prepared = null;
         this.#set(u, 'queued', { missionPaused: true });
       }
@@ -728,6 +728,13 @@ export class Orchestrator {
    * `sending` (persisted): it can no longer be re-gated, reassigned, cancelled or prepared again
    * until operatorSent() records the outcome. A restart in this state yields needs-review.
    */
+  /** A group hold is inherited by its children without overwriting individual holds. */
+  missionHold(unitId) {
+    const u=this.state.tasks[unitId], root=u&&this.state.tasks[u.rootId];
+    const group=root?.parentTaskId&&this.state.tasks[root.parentTaskId];
+    return !!(root?.mission&&(root.missionPaused||root.cancelled||group?.missionPaused||group?.cancelled));
+  }
+
   beginOperatorSend(unitId, agentId) {
     const u = this.state.tasks[unitId];
     if (!u) throw new Error('unknown-task');
@@ -735,7 +742,7 @@ export class Orchestrator {
     if (u.status !== 'awaiting-operator') throw new Error('not-awaiting-send');
     const a = this.state.agents[agentId];
     const p = u.projectId ? this.state.projects[u.projectId] : null;
-    if (['paused', 'stopped'].includes(this.state.run) || a?.session !== 'active' || p?.paused || this.state.tasks[u.rootId]?.missionPaused) throw new Error('orchestration-paused');
+    if (['paused', 'stopped'].includes(this.state.run) || a?.session !== 'active' || p?.paused || this.missionHold(unitId)) throw new Error('orchestration-paused');
     this.#set(u, 'sending', { by: 'operator' });
     return this.#checkpoint();
   }
@@ -763,9 +770,9 @@ export class Orchestrator {
     } else {
       // nothing was sent (refused / stopped / failed before the click): the step stays prepared
       if (u.status === 'sending') {
-        if (root?.mission && (root.cancelled || root.missionPaused)) {
+        if (this.missionHold(unitId)) {
           u.prepared=null;
-          this.#set(u, root.cancelled ? 'cancelled' : 'queued', {notSent:outcome,code,audit:true});
+          this.#set(u, (root.cancelled||this.state.tasks[root.parentTaskId]?.cancelled) ? 'cancelled' : 'queued', {notSent:outcome,code,audit:true});
         } else this.#set(u, 'awaiting-operator', { notSent: outcome, code });
       }
       this.#emit('task.send-not-completed', { taskId: unitId, agentId, outcome, code });
@@ -1011,10 +1018,10 @@ export class Orchestrator {
       if (['sending','dispatching','awaiting-response','awaiting-operator','needs-review'].includes(u.status)) {
         if (!q.current) q.current=row;
         else q.held.push({...row,reason:'Another review is outstanding'});
-      } else if (root.missionPaused || u.status==='blocked' || u.status==='awaiting-approval' ||
+      } else if (this.missionHold(u.id) || u.status==='blocked' || u.status==='awaiting-approval' ||
           sv.session!=='active' || !sv.availability.ok || this.state.projects[root.projectId]?.paused ||
           root.blockers?.some(b=>!b.resolvedAt) || u.waitingOn?.length) {
-        q.held.push({...row,reason:root.missionPaused?'Mission paused':u.blockedReason || 'Waiting for approval or availability'});
+        q.held.push({...row,reason:this.missionHold(u.id)?'Mission paused':u.blockedReason || 'Waiting for approval or availability'});
       } else q.waiting.push(row);
     }
     return queues;
@@ -1090,7 +1097,7 @@ export class Orchestrator {
     if (!r) return 'unknown';
     if (r.cancelled) return 'cancelled';
     if (this.#rootAccepted(rootId)) return 'accepted';
-    if (r.missionPaused) return 'paused';
+    if (r.missionPaused || this.state.tasks[r.parentTaskId]?.missionPaused) return 'paused';
     if (r.kind === 'group') {
       if (!r.children.length) {
         const plan=this.state.tasks[`${rootId}#plan`];
@@ -1118,6 +1125,11 @@ export class Orchestrator {
     if (!r) return { actor: null, text: 'unknown task' };
     if (r.cancelled) return { actor: null, text: 'Cancelled' };
     if (this.#rootAccepted(rootId)) return { actor: null, text: 'Done — all acceptance criteria verified' };
+    if (r.kind==='group'&&r.missionPaused) {
+      const sent=Object.values(this.state.tasks).find(u=>(u.rootId===r.id||r.children.includes(u.rootId))&&['awaiting-response','needs-review','sending','dispatching'].includes(u.status));
+      if(sent)return {...this.#unitAction(sent),text:'Workflow paused — '+this.#unitAction(sent).text};
+      return {actor:'operator',text:'Workflow paused — resume when ready',resumeMission:true};
+    }
     if (r.kind === 'group') {
       if (!r.children.length) {
         const plan = this.state.tasks[`${rootId}#plan`];
@@ -1329,7 +1341,7 @@ export class Orchestrator {
     const a = this.state.agents[t.agentId];
     const p = t.projectId ? this.state.projects[t.projectId] : null;
     const root=this.state.tasks[t.rootId];
-    if (root?.mission && (root.missionPaused || root.cancelled)) return false;
+    if (this.missionHold(t.id)) return false;
     if (!(t.status === 'queued' && !t.waitingOn.length && (!t.requiresApproval || t.approvedToRun) && t.notBefore <= now
       && a && a.session === 'active' && a.availability.ok && !(p && p.paused))) return false;
     const busy = this.#resourceBusy(t);

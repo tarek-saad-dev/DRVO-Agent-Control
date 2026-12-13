@@ -560,7 +560,13 @@ try {
   assert.match(await page.locator('[data-testid=workflow-progress]').textContent(),/Plan pending/);
   assert.equal((await request('prepareWorkflow',{projectId:scratch.id,supervisor:sup.id,worker:worker.id,title:'Duplicate',goal:'Duplicate',strategy:'fast'})).ok,false);
   assert.deepEqual(cockpitErrors,[]);
-  console.log('PASS workflow setup from closed saved chats, supervisor-first group, truthful progress, duplicate active workflow refusal; no sends');
+  await page.locator('[data-testid=workflow-pause]').click();
+  await page.getByRole('button',{name:'Resume workflow',exact:true}).waitFor();
+  assert.equal((await request('orchStatus')).data.tasks[wf.id].missionPaused,true);
+  await page.getByRole('button',{name:'Resume workflow',exact:true}).click();
+  await page.locator('[data-testid=workflow-pause]').filter({hasText:'Pause workflow'}).waitFor();
+  assert.equal(!!(await request('orchStatus')).data.tasks[wf.id].missionPaused,false);
+  console.log('PASS workflow setup from closed saved chats, supervisor-first group, truthful progress, duplicate refusal and scoped pause/resume; no sends');
 
 
 

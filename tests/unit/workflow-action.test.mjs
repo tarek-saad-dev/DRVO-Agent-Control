@@ -24,3 +24,8 @@ test('closed eligible chat can be reopened without triggering a send',()=>{
  assert.equal(workflowAction(state,root).kind,'open');
  state.tasks.plan.waitingOn=['dep'];assert.equal(workflowAction(state,root).kind,'details');
 });
+
+test('paused workflow with no ready unit offers scoped resume',()=>{
+ const {state,root}=fixture();root.missionPaused=true;state.nextActions.wf={resumeMission:true};
+ assert.deepEqual(workflowAction(state,root),{kind:'mission',taskId:'wf',text:'This workflow is paused.'});
+});

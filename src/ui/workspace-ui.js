@@ -220,7 +220,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
       // instead of silently resuming on behalf of this workflow.
       case 'global':return button('Review global controls',()=>{navigateWorkspace('advanced');$('advanced-workspace').open=true;$('orch-run').scrollIntoView({block:'center'});});
       case 'project':return button('Resume this project',()=>act(call('orchResumeProject',{projectId:action.projectId})));
-      case 'mission':return button('Resume this mission',()=>act(call('setMissionPaused',{taskId:action.taskId,paused:false})));
+      case 'mission':return button(action.taskId===root.id?'Resume workflow':'Resume this mission',()=>act(call('setMissionPaused',{taskId:action.taskId,paused:false})));
       default:return button('View details',()=>openTask(snap()?.tasks[snap()?.tasks[action.unitId]?.rootId]||root));
     }
   }
@@ -242,7 +242,10 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
         peer(root.agentId,'WORKER','workflow-worker'),
         el('div',{class:'small'},active===root?'Planning and coordination':active.title),
         el('div',{class:'small muted'},next.text||'No instruction ready.'),
-        workflowActionButton(next,root));
+        workflowActionButton(next,root),
+        !['accepted','cancelled'].includes(s.rootStatus[root.id])?el('div',{class:'row'},
+          next.kind==='mission'&&next.taskId===root.id?null:el('button',{class:'ghost','data-testid':'workflow-pause',onclick:()=>act(call('setMissionPaused',{taskId:root.id,paused:!root.missionPaused}))},root.missionPaused?'Resume workflow':'Pause workflow'),
+          el('button',{class:'ghost danger','data-testid':'workflow-stop',onclick:()=>dialog('Stop workflow',[{type:'note',label:'Cancel only this workflow’s unsent steps. Messages already sent cannot be recalled. Their outcomes remain recorded.'}],()=>act(call('cancelTask',{taskId:root.id}),'Workflow stopped.'))},'Stop workflow')):null);
     }));
   }
   $('onboarding-add-chat').addEventListener('click',()=>{if(selProject)onboarding.open(selProject);});

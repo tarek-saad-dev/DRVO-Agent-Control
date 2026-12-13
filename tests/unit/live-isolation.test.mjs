@@ -76,8 +76,8 @@ test('static scan: engine.submit has exactly four call sites, all guarded', () =
   assert.match(block, /if \(u\.agentId !== agentId\)[^\n]*throw new Error\('wrong-task-association'\)/);
   assert.match(block, /if \(u\.status !== 'awaiting-operator'\) throw new Error\('not-awaiting-send'\)/);
   assert.match(block, /if \(u\.evidenceRefreshRequired && preparedText!==u\.prepared\) throw new Error\('mission-reload-updated-instruction'\);/);
-  assert.match(block, /const missionRoot=o\.state\.tasks\[u\.rootId\];\s*const structuredMission = missionRoot\?\.mission && \['work','review'\]\.includes\(u\.kind\);\s*if \(structuredMission\) await assertRegisteredChatPair\(missionRoot\.agentId,missionRoot\.supervisorId\);/);
-  assert.match(block, /if \(structuredMission && \(!u\.prepared \|\| preparedText !== u\.prepared \|\| command !== u\.prepared\)\) throw new Error\('mission-instruction-modified'\);\s*await o\.beginOperatorSend\(unitId, agentId\);/);
+  assert.match(block, /const missionRoot=o\.state\.tasks\[u\.rootId\];\s*const structuredMission = missionRoot\?\.mission && \['work','review','plan'\]\.includes\(u\.kind\);\s*if \(structuredMission\) await assertRegisteredChatPair\(missionRoot\.agentId,missionRoot\.supervisorId\);/);
+  assert.match(block, /if \(structuredMission && \(!u\.prepared \|\| preparedText !== u\.prepared \|\| command !== u\.prepared\)\) throw new Error\('mission-instruction-modified'\);\s*if \(o\.state\.tasks\[unitId\]!==u \|\| u\.agentId!==agentId \|\| u\.status!=='awaiting-operator'\) throw Error\('not-awaiting-send'\);\s*if \(structuredMission && \(u\.prepared!==command \|\| u\.prepared!==preparedText\)\)throw Error\('mission-instruction-modified'\);\s*await o\.beginOperatorSend\(unitId, agentId\);/);
   assert.match(block, /await o\.beginOperatorSend\(unitId, agentId\);/);
   assert.match(sw, /\} catch \(e\) \{\s*r = \{ status: 'unknown'[^\n]*\n\s*\}\s*o\.operatorSent\(unitId,/);
   // 3) mock-page transport: liveConfirmed is never passed, so a live target would also fail policy (live-not-confirmed)

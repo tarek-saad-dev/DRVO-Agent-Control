@@ -610,3 +610,5 @@ Two pure unit regressions cover closed registered tabs, saved links, role/projec
 Added pure scoped action tests and extended packaged setup regression to closed saved tabs, supervisor-first plan creation and duplicate active-workflow refusal. Invalid-plan status regression now expects blocked. Direct review/send uses existing live guard; live verification and latest CI pending.
 
 CI 49048944606: Windows, unit and layout checks passed, packaged group regression failed at line 462 looking for the old New task shortcut after its replacement with New workflow. Restored the shortcut only in Advanced workspace; latest regression remains pending.
+
+CI 49049338777: Windows passed, 220 unit tests passed, 1 skipped and 1 static guard assertion failed because the new guard also includes plan units and a second identity/instruction recheck. Updated the assertion to require both stronger checks; the four engine.submit call-site limit is unchanged. Added group hold/restart/independent child hold and paused-plan recording unit coverage, and packaged scoped pause/resume regression. Results pending.
