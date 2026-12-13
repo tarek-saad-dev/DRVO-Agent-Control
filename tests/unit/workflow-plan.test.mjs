@@ -159,3 +159,23 @@ test('ready sibling instruction takes priority over an independently paused chil
   assert.equal(next.prepared,true);
   assert.equal(o.state.tasks['wf-siblings/a'].missionPaused,true);
 });
+
+test('stopped supervisor plan can be reconciled without creating worker steps or resending',async()=>{
+ const tr=new SimulatedTransport(),o=new Orchestrator({transport:tr});
+ o.addProject({id:'p'});
+ o.addAgent({id:'w',projectId:'p',role:'executor',adapterId:'chrome-chatgpt'});
+ o.addAgent({id:'s',projectId:'p',role:'supervisor',adapterId:'chrome-chatgpt'});
+ o.createTask({id:'wf-stop',projectId:'p',title:'Workflow',executorId:'w',supervisorId:'s',mission,plan:true});
+ const root=o.state.tasks['wf-stop'],u=o.state.tasks['wf-stop#plan'];
+ await o.beginOperatorSend(u.id,'s');
+ o.operatorSent(u.id,{agentId:'s',outcome:'unknown'});
+ o.cancelTask(root.id);
+ assert.equal(o.resolveReview(u.id,'completed'),true);
+ assert.equal(u.status,'awaiting-response');
+ const raw=JSON.stringify({...packetIdentity(u,root),result:{subtasks:[{...step('a'),writes:[],needsContracts:[]}]}});
+ o.operatorPacket(u.id,raw);
+ assert.equal(u.status,'completed');
+ assert.equal(o.rootStatus(root.id),'cancelled');
+ assert.deepEqual(root.children,[]);
+ assert.equal(tr.sent.length,0);
+});

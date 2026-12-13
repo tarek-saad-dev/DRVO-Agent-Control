@@ -1,5 +1,9 @@
 # Architecture — DRVO Agent Control 0.2.5 (Phase 02 + readiness and Auto Continue)
 
+## Workflow stopped-send reconciliation (v0.6.0 candidate)
+
+The focused workflow card keeps previously submitted or uncertain steps visible after Stop, scoped to that group and its children. Unknown outcomes use the existing explicit operator reconciliation dialog, never a resend. Cancelled plans can be recorded without creating child work; finished cancelled workflows show no new dispatch action. Existing live transport restrictions remain unchanged.
+
 ## Workflow recovery action ordering (v0.6.0 candidate)
 
 An unknown submission outcome is explicitly surfaced as an operator recovery action, including supervisor planning and paused workflows. Unknown outcomes take precedence over new instructions; a prepared sibling can be selected ahead of an independently paused child without changing that child's pause. The selector changes only the recommendation, never dispatches, retries, reads conversation content or relaxes submission authorization.

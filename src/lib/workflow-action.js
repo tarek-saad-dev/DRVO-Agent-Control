@@ -2,7 +2,18 @@
 export function workflowAction(state,root){
   const next=state.nextActions?.[root.id]||{};
   const unit=state.tasks[next.unitId];
-  if(['accepted','cancelled'].includes(state.rootStatus?.[root.id]))return {kind:'done',text:next.text};
+  if(state.rootStatus?.[root.id]==='accepted')return {kind:'done',text:next.text};
+  if(state.rootStatus?.[root.id]==='cancelled'){
+    // Stop prevents new work, but cannot recall a submitted message.
+    const roots=new Set([root.id,...(root.children||[])]);
+    const pending=Object.values(state.tasks).filter(t=>roots.has(t.rootId)&&['needs-review','awaiting-response','sending','dispatching'].includes(t.status));
+    const u=pending.find(t=>t.status==='needs-review')||pending.find(t=>t.status==='awaiting-response')||pending[0];
+    if(!u)return {kind:'done',text:next.text};
+    const action={unitId:u.id,agentId:u.agentId};
+    if(u.status==='needs-review')return {...action,kind:'recover',text:'Workflow stopped — resolve the previous unknown submission.'};
+    if(u.status==='awaiting-response')return {...action,kind:'record',text:'Workflow stopped — record the previously sent response.'};
+    return {...action,kind:'details',text:'Workflow stopped — previous submission is still in progress.'};
+  }
   if(!unit){
     if(root.missionPaused)return {kind:'mission',taskId:root.id,text:'This workflow is paused.'};
     const child=(root.children||[]).map(id=>state.tasks[id]).find(t=>t?.missionPaused&&state.nextActions?.[t.id]?.resumeMission);
@@ -12,7 +23,8 @@ export function workflowAction(state,root){
   const action={unitId:unit.id,agentId:unit.agentId,text:next.text||unit.status};
   // Record an already-sent result even while paused.
   if(unit.status==='awaiting-response'&&next.record)return {...action,kind:'record'};
-  if(['needs-review','sending','dispatching','failed','cancelled','blocked'].includes(unit.status))return {...action,kind:'details'};
+  if(unit.status==='needs-review')return {...action,kind:'recover'};
+  if(['sending','dispatching','failed','cancelled','blocked'].includes(unit.status))return {...action,kind:'details'};
   const a=state.agents[unit.agentId], p=state.projects[unit.projectId], own=state.tasks[unit.rootId];
   if(['paused','stopped'].includes(state.run))return {...action,kind:'global',text:'All task work is '+state.run+'.'};
   if(p?.paused)return {...action,kind:'project',projectId:p.id,text:'This project is paused.'};

@@ -1,5 +1,9 @@
 # Test Report — DRVO Agent Control 0.2.7
 
+## v0.6.0 stopped-send recovery candidate — PR #36
+
+Exact baseline 8551b7050d6532ab66d3ed7e1e730cfba44d3104 Clean build 49060208217 succeeded, including full regression and Windows backend. Added focused-card recovery of uncertain sends and tests for cancelled plan reconciliation and isolation of outstanding results; new CI pending. No actual live transfer or installation established.
+
 ## v0.6.0 workflow recovery candidate — PR #36
 
 Exact baseline 89f037d66e23fef9c257d32460309e7bfb34ba51 Clean build 49050155789 succeeded (extension full regression and Windows backend). Added regression coverage for interrupted supervisor-plan recovery and a prepared sibling alongside an independently paused child. New commit CI pending; no installed-device test or automatic live conversation result transfer established.

@@ -216,6 +216,19 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
       case 'done':return null;
       case 'send':return button('Review & send',()=>confirmWorkflowSend(action.unitId));
       case 'record':return button('Record response',()=>{const u=snap()?.tasks[action.unitId];if(u?.status==='awaiting-response')recordResult(u);});
+      case 'recover':return button('Resolve unknown send',()=>{
+        const u=snap()?.tasks[action.unitId];
+        if(u?.status!=='needs-review')return;
+        dialog('Resolve previous submission',[
+          {type:'note',label:'Check the exact saved chat for '+agentName(u.agentId)+'. This records your observation only; no message will be sent.'},
+          {name:'decision',label:'What happened?',type:'select',options:[['','Choose after checking the chat'],['completed','The message was sent — record its response next'],['failed','The message was not sent — mark failed']]},
+        ],v=>{
+          if(!['completed','failed'].includes(v.decision))return setStatus('No decision recorded.','warn');
+          return act(call('orchResolve',{taskId:u.id,decision:v.decision}).then(ok=>{
+            if(!ok)throw Error('Submission state changed. Review the workflow again.');
+          }),'Submission outcome recorded. No message resent.');
+        });
+      });
       case 'open':return button('Open next chat',()=>act(call('focusAgentTab',{agentId:action.agentId})));
       // Global resume has cross-project effects; show a separate explicit choice
       // instead of silently resuming on behalf of this workflow.
