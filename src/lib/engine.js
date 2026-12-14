@@ -123,6 +123,7 @@ async function submitOnce(agentId, command, { liveConfirmed = false, preparedMis
     const out = await adapter.runInTab(tab.id, pageAgent, ['submit', {
       expectedPath: new URL(agent.conversationUrl).pathname,
       command,
+      preparedMission,
       selectors: SELECTORS,
       verifyTimeoutMs: isLiveTarget(agent.targetId) ? Math.max(20_000, Math.min(25_000, settings.verifyTimeoutMs)) : settings.verifyTimeoutMs,
     }]);
