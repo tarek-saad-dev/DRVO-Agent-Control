@@ -503,6 +503,11 @@ try {
   assert.equal(await page.locator('#h-queues').isVisible(),true);
   await page.locator('.workspace-nav a[data-screen="projects"]').click();
   await page.locator('#cockpit-new').click();
+  await page.selectOption('[data-testid=onboarding-mode]','existing');
+  await page.locator('[data-testid=onboarding-existing-team]').waitFor({state:'visible'});
+  assert.ok(await page.locator('[data-testid=onboarding-existing-team] option').count()>1);
+  await page.selectOption('[data-testid=onboarding-mode]','new');
+  assert.equal(await page.locator('[data-testid=onboarding-existing-team]').isHidden(),true);
   await page.locator('[data-testid=onboarding-name]').fill('Scratch fixture');
   await page.locator('[data-testid=onboarding-goal]').fill('Start with a supervisor only');
   await page.locator('[data-testid=onboarding-create]').click();
@@ -538,6 +543,9 @@ try {
   await page.locator('#focused-project-title').filter({hasText:'Scratch fixture'}).waitFor();
   assert.equal(await page.locator('#project-cockpit').isHidden(),true);
   assert.equal(await page.locator('#cockpit-team-map').isVisible(),true);
+  assert.equal(await page.locator('#project-quick-control').isVisible(),true);
+  assert.match(await page.locator('#project-quick-control').textContent(),/Auto Pilot 0\/2 enabled/);
+  assert.equal(await page.locator('[data-testid=project-quick-pause]').textContent(),'Pause project');
   assert.equal(await page.locator('#team-list').isHidden(),true);
   for(const {tab} of fresh)assert.equal(await tab.evaluate(()=>window.__mock?.submitted?.length),0);
   assert.deepEqual(cockpitErrors,[]);
