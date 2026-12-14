@@ -77,6 +77,8 @@ test('activity log entries and runtime state are queued once, readiness unknowns
   await sync.syncRuntime(); await sync.syncRuntime();
   const types = chrome._local.syncOutbox.map((x) => x.type);
   assert.equal(types.filter((t) => t === 'event.log').length, 1);
+  assert.equal(types.filter(t => t === 'agent.upsert').length, 1);
+  assert.ok(types.indexOf('agent.upsert') < types.indexOf('runtime.state'));
   assert.equal(types.filter((t) => t === 'runtime.state').length, 1);
   assert.equal(chrome._local.syncOutbox.find((x) => x.type === 'runtime.state').payload.readiness, 'NOT_READY');
 });

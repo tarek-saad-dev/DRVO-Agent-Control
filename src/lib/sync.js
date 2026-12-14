@@ -473,6 +473,8 @@ export async function syncRuntime() {
   const ready = (await chrome.storage.session.get('promptReadiness')).promptReadiness || {};
   const runs = (await chrome.storage.session.get('autoContinueRuns')).autoContinueRuns || {};
   for (const a of agents) {
+    // A readiness event can arrive before the debounced registry snapshot.
+    if (!await enqueueSnapshot('agent.upsert', agentPayload(a), 'agent:' + a.id)) continue;
     const r = ready[a.id] || {};
     const st = r.status && typeof r.status === 'object' ? r.status : { state: r.status, reason: r.reason };
     const run = runs[a.id];
