@@ -546,6 +546,8 @@ function autoContinueBox(a) {
 // ---------- Auto Pilot (per agent): orchestrator-driven mission loop ----------
 const AUTOPILOT_ERROR = {
   'capture-failed': 'Reply capture failed',
+  'reply-storage-failed': 'Reply storage failed — result not processed',
+  'packet-capture-truncated': 'Reply exceeded the capture safety limit — incomplete data not accepted',
   'step-budget': 'Auto Pilot step budget reached — re-enable to continue',
   'rate-cap': 'Hourly Auto Pilot send cap reached',
   'uncertain-submission': 'An Auto Pilot send has an uncertain outcome — not retried',
@@ -562,18 +564,21 @@ function autoPilotBox(a) {
     el('input', { type: 'checkbox', 'data-testid': 'autopilot-enabled', checked: cfg.enabled, onchange: (e) => setCfg({ enabled: e.target.checked }) }),
     'Auto Pilot');
   if (!cfg.enabled) return el('div', { class: 'ac off', 'data-testid': 'autopilot' }, toggle);
+  const lengthError = /^packet-invalid-text-length:([^:]+):(\d+):(\d+)$/.exec(rt.lastError || '');
+  const errorText = lengthError ? `${lengthError[1]}: ${lengthError[2]} characters (limit ${lengthError[3]}); required fields cannot be empty.` : AUTOPILOT_ERROR[rt.lastError] || rt.lastError;
   const packetInfo = rt.lastPacket ? ` · last packet ${rt.lastPacket.status} ${new Date(rt.lastPacket.at).toLocaleTimeString()}` : '';
+  const rejected = rt.awaitingReply && /^packet-/.test(rt.lastError || '');
   const status = rt.lastReplyAt
-    ? `Last reply ${new Date(rt.lastReplyAt).toLocaleTimeString()}${rt.awaitingReply ? ' · awaiting reply' : ''}${packetInfo}`
+    ? `Last reply ${new Date(rt.lastReplyAt).toLocaleTimeString()}${rejected ? ' · reply received, validation failed' : rt.awaitingReply ? ' · awaiting reply' : ''}${packetInfo}`
     : 'No reply captured yet';
   return el('div', { class: 'ac', 'data-testid': 'autopilot' },
     toggle,
     el('div', { class: 'muted small' }, 'Auto Pilot — sends prepared mission instructions and feeds replies back to the orchestrator as supervision packets. The supervisor decides every next step.'),
     el('label', null, 'Maximum auto steps',
       el('input', { type: 'number', min: String(AUTOPILOT_LIMITS.stepsMin), max: String(AUTOPILOT_LIMITS.stepsMax), value: String(cfg.maxSteps), 'data-testid': 'autopilot-maxsteps', onchange: (e) => setCfg({ maxSteps: Number(e.target.value) }) })),
-    el('div', { class: 'small ac-line' }, el('span', null, 'Status ', el('strong', { 'data-testid': 'autopilot-status' }, `${status} · ${rt.stepsUsed || 0}/${cfg.maxSteps} steps`))),
+    el('div', { class: 'small ac-line' }, el('span', null, 'Status ', el('strong', { 'data-testid': 'autopilot-status' }, `${status} · ${rt.stepsUsed || 0}/${cfg.maxSteps} auto sends`))),
     rt.lastReplyPreview ? el('div', { class: 'small muted', 'data-testid': 'autopilot-preview', dir: 'auto' }, rt.lastReplyPreview) : null,
-    rt.lastError ? el('div', { class: 'review small', 'data-testid': 'autopilot-error' }, AUTOPILOT_ERROR[rt.lastError] || rt.lastError) : null);
+    rt.lastError ? el('div', { class: 'review small', 'data-testid': 'autopilot-error' }, errorText) : null);
 }
 
 async function loadContinuation(agentId) {

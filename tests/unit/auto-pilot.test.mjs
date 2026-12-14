@@ -284,3 +284,13 @@ test('stored reply recovery refuses wrong conversation, instruction and truncate
     assert.equal(w.packets.length,0); assert.equal(w.sends.length,0);
   }
 });
+
+
+test('an invalid stored packet is revalidated once, then held without repeated sends',async()=>{
+  const entry={agentId:'w1',conversationId:'c-w1',projectId:'p1',rootId:'r1',unitId:'u1',instructionHash:textHash('instr-u1'),turnKey:'invalid',at:1000,text:packet('u1'),truncated:false};
+  const w=world({storedSeed:[entry]}); w.addUnit('u1',{status:'awaiting-response'});
+  let attempts=0; w.orch.operatorPacket=async()=>{attempts++;throw Error('packet-invalid-fields');};
+  await w.pilot.setConfig('w1',{enabled:true}); await w.pilot.kick(); await w.pilot.kick();
+  assert.equal(attempts,1); assert.equal(w.sends.length,0); assert.equal(w.tasks.u1.status,'awaiting-response');
+  assert.equal(w.state('w1').lastError,'packet-invalid-fields');
+});
