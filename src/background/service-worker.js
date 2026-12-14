@@ -936,7 +936,7 @@ async function dispatchUnitSend({ agentId, unitId, command, preparedText, liveCo
   try {
     r = o.missionHold(unitId)
       ? {status:'stopped',code:'mission-paused-or-cancelled-before-submit'}
-      : await engine.submit(agentId, command, { liveConfirmed, preparedMission: !!structuredMission }, chromeAdapter);
+      : await engine.submit(agentId, command, { liveConfirmed, preparedMission: !!structuredMission, singleLineMission: !!structuredMission && source === 'autopilot' }, chromeAdapter);
   } catch (e) {
     r = { status: 'unknown', code: 'script-error', message: String(e?.message || e) };
   }

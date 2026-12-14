@@ -404,6 +404,7 @@ async function main() {
     assert(sW.submitted.length === 2 && sS.submitted.length === 2, `sends per leg: ${sW.submitted.length}/${sS.submitted.length}`);
     assert(sW.submitted[0].includes('drvo-supervision/1'), 'worker instruction carries the packet protocol');
     assert(sS.submitted[0].includes('drvo-supervision/1'), 'supervisor instruction carries the packet protocol');
+    assert([...sW.submitted,...sS.submitted].every(text => !/[\r\n]/.test(text)), 'every Auto Pilot mission send uses one line');
     // The rework round actually happened (orchestrator logged it, worker got round-2 instruction).
     const evts0 = ((await storage()).log || []).map((e) => e.event);
     assert(evts0.includes('orch.supervisor.rework'), 'supervisor rework verdict was applied by the orchestrator');

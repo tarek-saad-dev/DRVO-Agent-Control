@@ -66,7 +66,7 @@ export async function submit(agentId, command, opts = {}, adapter) {
   return r;
 }
 
-async function submitOnce(agentId, command, { liveConfirmed = false, preparedMission = false } = {}, adapter) {
+async function submitOnce(agentId, command, { liveConfirmed = false, preparedMission = false, singleLineMission = false } = {}, adapter) {
   await ready;
   const snapshot = await getAgent(agentId);
   if (!snapshot) return result('failed', 'agent-not-found');
@@ -124,6 +124,7 @@ async function submitOnce(agentId, command, { liveConfirmed = false, preparedMis
       expectedPath: new URL(agent.conversationUrl).pathname,
       command,
       preparedMission,
+      singleLineMission: preparedMission === true && singleLineMission === true,
       selectors: SELECTORS,
       verifyTimeoutMs: isLiveTarget(agent.targetId) ? Math.max(20_000, Math.min(25_000, settings.verifyTimeoutMs)) : settings.verifyTimeoutMs,
     }]);
@@ -156,7 +157,9 @@ async function submitOnce(agentId, command, { liveConfirmed = false, preparedMis
       'tab-loading': 'TAB_LOADING', 'tab-discarded': 'TAB_DISCARDED',
       'url-changed': 'CONVERSATION_MISMATCH', 'needs-review': 'REVIEW_REQUIRED',
     }[finalCode];
-    await log('submission.failed', [state, ERRORS[finalCode] || finalCode].filter(Boolean).join(' · '), { agentId, level: 'error', data: detail });
+    const mismatchLengths = finalCode === 'insert-mismatch' && Number.isInteger(detail?.expectedLength) && Number.isInteger(detail?.observedLength)
+      ? `Expected ${detail.expectedLength} chars, observed ${detail.observedLength} chars (normalized)` : null;
+    await log('submission.failed', [state, ERRORS[finalCode] || finalCode, mismatchLengths].filter(Boolean).join(' · '), { agentId, level: 'error', data: detail });
     await updateAgent(agentId, { lastAction: { type: 'failed', at: Date.now(), detail: finalCode } });
     return result('failed', finalCode, detail);
   } finally {

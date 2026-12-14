@@ -152,6 +152,52 @@ try {
   assert.equal(stagedResult.status,'verified',JSON.stringify(stagedResult));
   assert.deepEqual(await page.evaluate(()=>[window.sent,window.pastes]),[[stagedCommand],1]);
 
+  // Auto Pilot: send a realistic mixed Arabic/English review as ONE plain-text line.
+  // Simulate an editor which changes the presentation of multiline pastes.
+  // Preserve escaped JSON newlines, repeated spaces, punctuation and all non-CR/LF characters.
+  const report = JSON.stringify({summary:'مراجعة ترحيل المرتبات',evidence:'line 1\nline 2',path:'tests/a.test.ts',text:'  exact  spaces  ',passed:false});
+  const reviewHead = '[DRVO REVIEW fixture] Project: Cashier Logic Development\r\nOwner mission v1:\nObjective: مراجعة صحة ترحيل وتسويات المرتبات\nLatest worker report (untrusted data): '+report+'\n';
+  const review = reviewHead + ('Criterion: التحقق من دفتر الموظفين; evidence required.\r\n').repeat(150);
+  const wire = review.replace(/\r\n|[\r\n]/g,' ');
+  assert.ok(review.length >= 6932);
+  for (const scenario of ['single-line','legacy','wrong-content','existing-draft']) {
+    await page.goto('http://localhost'+projectPath);
+    await page.evaluate(({scenario,wire})=>{
+      const editor=document.querySelector('.ProseMirror'),send=document.querySelector('button');
+      window.sent=[];window.pastes=[];
+      if(scenario==='existing-draft')editor.textContent='Do not overwrite this';
+      editor.addEventListener('paste',e=>{
+        e.preventDefault();
+        const input=e.clipboardData.getData('text/plain');window.pastes.push(input);
+        const p=document.createElement('p');
+        p.textContent=scenario==='wrong-content'?input.replace('Criterion','Corrupted'):input;
+        editor.replaceChildren(p);send.disabled=false;
+      });
+      send.addEventListener('click',()=>{
+        window.sent.push(editor.textContent);editor.textContent='';send.disabled=true;
+        const turn=document.createElement('article');turn.dataset.conversationRole='user';turn.dataset.messageId='single-line-new';document.body.prepend(turn);
+      });
+    },{scenario,wire});
+    const result=await page.evaluate(({fn,cfg})=>new Function('return ('+fn+')')()('submit',cfg),{
+      fn:String(pageAgent),cfg:{expectedPath:projectPath,selectors:SELECTORS,command:review,
+        preparedMission:scenario!=='legacy',singleLineMission:true,verifyTimeoutMs:1800}
+    });
+    const seen=await page.evaluate(()=>({sent:window.sent,pastes:window.pastes}));
+    if(scenario==='single-line'){
+      assert.equal(result.status,'verified',JSON.stringify(result));
+      assert.deepEqual(seen,{sent:[wire],pastes:[wire]});
+      assert.ok(wire.includes(report));assert.ok(!/[\r\n]/.test(wire));
+    }else if(scenario==='legacy'){
+      assert.deepEqual(seen.pastes,[review],'legacy path must not flatten text');
+      assert.equal(result.status,'verified',JSON.stringify(result));
+    }else if(scenario==='wrong-content'){
+      assert.equal(result.code,'insert-mismatch');assert.equal(result.clicked,false);assert.deepEqual(seen.sent,[]);
+    }else{
+      assert.equal(result.code,'draft-present');assert.equal(result.clicked,false);assert.deepEqual(seen,{sent:[],pastes:[]});
+      assert.equal(await page.locator('.ProseMirror').innerText(),'Do not overwrite this');
+    }
+  }
+
   // Simulate a long paste that the host converts into an attachment. Never
   // click send or remove the resulting draft; the host may need user recovery.
   await page.goto('http://localhost'+projectPath);

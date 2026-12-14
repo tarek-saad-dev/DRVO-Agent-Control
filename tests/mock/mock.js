@@ -149,19 +149,34 @@
   // reply can be routed through orchestrator.operatorPacket like a real ChatGPT answer.
   let packetReworksLeft = Number(q.get('packetRework') || 0);
   function supervisionReply(text) {
-    const m = /\{[^\n]*"protocol"\s*:\s*"drvo-supervision\/1"[^\n]*\}/.exec(text);
+    // Find the actual packet template, not earlier worker-report JSON. A
+    // balanced JSON object has the same boundary in a multiline or one-line prompt.
+    const m = /\{\s*"protocol"\s*:\s*"drvo-supervision\/1"/.exec(text);
     if (!m) return null;
+    let depth = 0, quoted = false, escaped = false, end = -1;
+    for (let i = m.index; i < text.length; i++) {
+      const c = text[i];
+      if (quoted) {
+        if (escaped) escaped = false;
+        else if (c === '\\') escaped = true;
+        else if (c === '"') quoted = false;
+      } else if (c === '"') quoted = true;
+      else if (c === '{') depth++;
+      else if (c === '}' && --depth === 0) { end = i + 1; break; }
+    }
+    if (end < 0) return null;
     let p;
-    try { p = JSON.parse(m[0]); } catch { return null; }
+    try { p = JSON.parse(text.slice(m.index, end)); } catch { return null; }
+    const allowed = /Allowed criterion IDs:\s*(.*?)\s*(?:\r?\n|(?=Limits(?: \(characters\))?:)|$)/.exec(text.slice(end));
+    if (!allowed) return null;
+    const ids = allowed[1].trim() === '(none)' ? [] : allowed[1].split(',').map(s => s.trim()).filter(Boolean);
     if (p.kind === 'worker-result') {
-      const ids = (/Allowed criterion IDs:([^\n]*)/.exec(text) || [, ''])[1].split(',').map((s) => s.trim()).filter(Boolean);
       p.result = {
         summary: 'mock completed the assigned step', claimed: ids,
         refs: { repos: [], files: [], branches: [], commits: [], prs: [] },
         tests: [], remaining: '', proposedNext: '',
       };
     } else if (p.kind === 'supervisor-decision') {
-      const ids = (/Allowed criterion IDs:([^\n]*)/.exec(text) || [, ''])[1].split(',').map((s) => s.trim()).filter(Boolean);
       if (packetReworksLeft > 0) {
         packetReworksLeft -= 1;
         p.result = {
