@@ -268,13 +268,17 @@ autoPilot.ready().then(() => autoPilot.kick()).catch(console.error);
 // Agent Loop is only a bounded relay between two explicitly selected conversations.
 // Existing Auto Continue and Task Management retain ownership of their own agents.
 const RELAY_KEY = 'agentLoop';
+// Reserve only the selected agents during setup; ordinary sends remain concurrent
+// so the existing command engine rejects duplicate in-flight requests.
+const relayPreparing = new Set();
+const pendingOperatorSends = new Map();
 function hasOpenTask(o,id){
   return Object.values(o.state.tasks).some(t=>t.id===t.rootId && (t.agentId===id||t.supervisorId===id) &&
     !['accepted','cancelled'].includes(o.rootStatus(t.id)));
 }
 async function relayConflict(id){
   const {runs}=await autoContinue.snapshot();
-  return ['running','paused'].includes(runs[id]?.status)||engine.isBusy(id)||hasOpenTask(await getOrch(),id);
+  return ['running','paused'].includes(runs[id]?.status)||engine.isBusy(id)||pendingOperatorSends.has(id)||hasOpenTask(await getOrch(),id);
 }
 const relay = createRelay({
   load:async()=> (await chrome.storage.session.get(RELAY_KEY))[RELAY_KEY],
@@ -320,7 +324,7 @@ relay.ready().then(()=>readinessMonitor.sync()).then(()=>relay.kick()).catch(con
 
 async function assertRelayFree(id){
   await relay.ready();
-  if(relay.owns(id))throw Error('Stop Agent Loop before using this conversation in another workflow.');
+  if(relayPreparing.has(id)||relay.owns(id))throw Error('Stop Agent Loop before using this conversation in another workflow.');
 }
 async function prepareRelayPair(supervisorUrl,workerUrl){
   const urls=[supervisorUrl,workerUrl].map(classifyUrl);
@@ -335,6 +339,7 @@ async function prepareRelayPair(supervisorUrl,workerUrl){
     if(!['unattendedSubmission','readResponse','agentCommunication'].every(c=>supports(adapter?.id,c)))throw Error('Unsupported conversation adapter.');
     if(!(await chromeAdapter.hasPermission(u.canonicalUrl)))throw Error('Grant site access in Settings first.');
     const reg=registry.find(a=>sameConversation(a.conversationUrl,u));
+    if(reg)relayPreparing.add(reg.id);
     if(reg&&(reg.review||await relayConflict(reg.id)))throw Error('A selected chat has an active task, Auto Continue run or needs review.');
     const tabs=await chromeAdapter.findTabsByCanonicalUrl(u.canonicalUrl);
     if(tabs.length>1)throw Error('Close duplicate tabs for the selected conversation.');
@@ -350,6 +355,8 @@ async function prepareRelayPair(supervisorUrl,workerUrl){
     const loading=tab.status!=='complete'||!sameConversation(tab.url||'',u);
     let a=reg||await addAgent({name:i===0?'Loop Supervisor':'Loop Worker',project:'Agent Loop',
       environment:'Test',url:u.canonicalUrl,tabId:tab.id,source:'agent-loop'});
+    relayPreparing.add(a.id);
+    if(await relayConflict(a.id))throw Error('A selected chat has an active task or submission.');
     a=await updateAgent(a.id,{tabId:tab.id,conversationUrl:sameConversation(actual,u)?actual.canonicalUrl:u.canonicalUrl,
       connection:loading?'tab-loading':'connected'});
     if(loading)await finishRecoveredTab(a);else await syncReadiness(a);
@@ -526,7 +533,7 @@ async function isIdleForUpdate() {
 
 // Serialize only the commands that can acquire a mission/Auto Continue agent.
 let missionModeTail = Promise.resolve();
-const missionModeCommands = new Set(['createTask','updateTask','acStart','acResume','bindProjectChat','prepareWorkflow','relayStart','send','assignAgent','replaceConversation','removeAgent']);
+const missionModeCommands = new Set(['createTask','updateTask','acStart','acResume','bindProjectChat','prepareWorkflow','relayStart','assignAgent','replaceConversation','removeAgent']);
 function withMissionMode(fn) {
   const next = missionModeTail.then(fn);
   missionModeTail = next.catch(()=>{});
@@ -1062,8 +1069,10 @@ const handlers = {
   async relayStart({supervisorUrl,workerUrl}){
     await relay.ready();if(relay.active())throw Error('Agent Loop is already running.');
     await storageGuard();
-    const [supervisor,worker]=await prepareRelayPair(supervisorUrl,workerUrl);
-    return relay.start(supervisor,worker);
+    try{
+      const [supervisor,worker]=await prepareRelayPair(supervisorUrl,workerUrl);
+      return await relay.start(supervisor,worker);
+    }finally{relayPreparing.clear();}
   },
   async relayStop(){return relay.stop();},
   async bindProjectChat({projectId,role,name,tabId,expectedUrl}) {
@@ -1163,6 +1172,8 @@ const handlers = {
   async executionQueue({ agentId }) { return (await fetchQueue(agentId)) || []; },
   async agentHub({ agentId }) { return await fetchHub(agentId); },
   async send({ agentId, command, liveConfirmed, unitId = null, executionRequestId = null, preparedText = null }) {
+    pendingOperatorSends.set(agentId,(pendingOperatorSends.get(agentId)||0)+1);
+    try{
     await assertRelayFree(agentId);
     await storageGuard();
     // The operator may enable auto-confirm for live sends (Settings); the tick then becomes
@@ -1190,6 +1201,10 @@ const handlers = {
     const r = await dispatchUnitSend({ agentId, unitId, command, preparedText, liveConfirmed, source: 'operator' });
     void autoPilot.kick().catch(() => {});
     return r;
+    }finally{
+      const n=pendingOperatorSends.get(agentId)-1;
+      if(n)pendingOperatorSends.set(agentId,n);else pendingOperatorSends.delete(agentId);
+    }
   },
   async stop({ agentId }) {
     await relay.ready();if(relay.owns(agentId))return relay.stop();

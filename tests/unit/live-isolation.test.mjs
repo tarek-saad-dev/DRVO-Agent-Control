@@ -65,7 +65,7 @@ test('static scan: engine.submit has exactly five call sites, all guarded', () =
   const sw = readFileSync(path.join(root, 'src/background/service-worker.js'), 'utf8');
   // 1) operator 'send' from the extension's own pages (live gates in policy.checkSubmissionPolicy);
   //    a prepared task instruction cannot be sent untracked
-  assert.match(sw, /async send\(\{ agentId, command, liveConfirmed, unitId = null, executionRequestId = null, preparedText = null \}\) \{\s*await assertRelayFree\(agentId\);\s*await storageGuard\(\);/);
+  assert.match(sw, /async send\(\{ agentId, command, liveConfirmed, unitId = null, executionRequestId = null, preparedText = null \}\) \{\s*pendingOperatorSends\.set\(agentId,[^\n]+\);\s*try\{\s*await assertRelayFree\(agentId\);\s*await storageGuard\(\);/);
   assert.match(sw, /if \(prepared\) throw new Error\('task-step-not-associated'\);\s*const r = await engine\.submit\(agentId, command, \{ liveConfirmed \}, chromeAdapter\);/);
   assert.match(sw, /sender\.id !== chrome\.runtime\.id \|\| !sender\.url\?\.startsWith\(`chrome-extension:\/\/\$\{chrome\.runtime\.id\}\/`\)/);
   // 2) task-associated send: ONE shared guarded dispatch (dispatchUnitSend) used by both the
@@ -121,10 +121,14 @@ test('static scan: engine.submit has exactly five call sites, all guarded', () =
   assert.match(relay,/if\(!relay\.owns\(id\)\)return \{status:'stopped',code:'operator'\};\s*\/\/[^\n]*\n\s*return engine\.submit\(id,command,\{liveConfirmed:true,preparedMission:true\},chromeAdapter\);/);
   assert.doesNotMatch(relay,/singleLineMission|operatorPacket|dispatchUnitSend/);
   assert.match(sw,/async relayStart\(\{supervisorUrl,workerUrl\}\)\{\s*await relay\.ready\(\);if\(relay\.active\(\)\)throw Error/);
-  assert.match(sw,/const \[supervisor,worker\]=await prepareRelayPair\(supervisorUrl,workerUrl\);\s*return relay\.start\(supervisor,worker\);/);
+  assert.match(sw,/const \[supervisor,worker\]=await prepareRelayPair\(supervisorUrl,workerUrl\);\s*return await relay\.start\(supervisor,worker\);/);
   assert.match(sw,/assertChatProjectPair\(urls\[0\]\.canonicalUrl,urls\[1\]\.canonicalUrl\)/);
   assert.match(sw,/await chromeAdapter\.hasPermission\(u\.canonicalUrl\)/);
   assert.match(sw,/async function dispatchUnitSend\([^\n]*\{\s*await assertRelayFree\(agentId\)/);
+  assert.doesNotMatch(sw,/const missionModeCommands = new Set\(\[[^\n]*'send'/);
+  assert.match(sw,/if\(relayPreparing\.has\(id\)\|\|relay\.owns\(id\)\)/);
+  assert.match(sw,/pendingOperatorSends\.has\(id\)/);
+  assert.match(sw,/finally\{relayPreparing\.clear\(\);\}/);
   assert.match(sw,/async function requireNoMission\(agentId\) \{\s*await assertRelayFree\(agentId\)/);
   const impl=readFileSync(path.join(root,'src/lib/relay.js'),'utf8');
   assert.match(impl,/if\(result\?\.status!=='verified'\)\{await finish/);
