@@ -1,6 +1,6 @@
 {
   "name": "drvo-agent-control",
-  "version": "0.6.6",
+  "version": "0.6.7",
   "private": true,
   "type": "module",
   "description": "DRVO Agent Control — Phase 02 Agent Management & Task Orchestration (Chrome MV3 extension)",
