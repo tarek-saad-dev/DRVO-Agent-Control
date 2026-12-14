@@ -688,3 +688,5 @@ Live v0.6.6 log showed expected 6908 vs observed 6912 normalized chars and no cl
 
 ### Agent Loop v0.6.9 candidate
 New relay tests cover full multiline forwarding, alternating routing, verified generation/READY, duplicate suppression, stop, restart and the supervisor completion token. Existing Auto Continue implementation and policy are unchanged. Local mock/CI verification required before release; no live result claimed.
+
+Initial PR #47 CI: live-isolation static scan failed because it asserted four send sites and prohibited the newly authorized relay. The revised scan keeps an exact five-site inventory and asserts all original plus relay-specific guards; focused unit/browser checks reject stale replies and preserve rendered multiline code. Re-run pending.

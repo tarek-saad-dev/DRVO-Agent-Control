@@ -80,7 +80,9 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       try{result=await send(peer.id,r.pending);}catch{result={status:'unknown',code:'script-error'};}
       if(!valid(r))return;
       if(result?.status!=='verified'){await finish(r,result?.code||'submission-not-verified');return;}
-      r.sends++;r.pending=null;r.phase='waiting-response';
+      r.sends++;r.pending=null;
+      if(typeof result.detail?.submittedUserTurnId!=='string'||!result.detail.submittedUserTurnId){await finish(r,'verified-send-missing-user-turn-identity');return;}
+      r.submittedUserTurnId=result.detail.submittedUserTurnId;r.phase='waiting-response';
       r.generationSeen=!!result.detail?.generatingIndicator;r.updatedAt=now();
       await persist();
       await log('relay.sent',r.next+' received message '+r.sends);
@@ -110,15 +112,16 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       const problem=await check(r,peer,a);if(!valid(r))return;
       if(problem){await finish(r,problem);return;}
       r.phase='capturing';await persist();if(!valid(r))return;
-      const reply=await capture(peer.id);if(!valid(r))return;
-      if(!reply?.turnKey||typeof reply.text!=='string'||!reply.text.trim()){
+      const reply=await capture(peer.id,r.submittedUserTurnId);if(!valid(r))return;
+      if(!r.submittedUserTurnId||reply?.afterUserTurnId!==r.submittedUserTurnId||!reply?.turnKey||typeof reply.text!=='string'||!reply.text.trim()){
         await finish(r,'completed-reply-unavailable');return;
       }
       if(r.lastTurns[peer.id]===reply.turnKey||await seenReply(peer,reply.turnKey)){
         await finish(r,'reply-already-captured');return;
       }
       if(!valid(r))return;
-      await storeReply(peer.id,{...reply,agentId:peer.id,conversationId:peer.conversationId,
+      const {afterUserTurnId,...captured}=reply;
+      await storeReply(peer.id,{...captured,agentId:peer.id,conversationId:peer.conversationId,
         fromAgentId:r.next==='supervisor'?r.worker.id:r.supervisor.id,at:now()});
       if(!valid(r))return;
       r.lastTurns[peer.id]=reply.turnKey;
@@ -133,7 +136,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       if(r.rounds>=roundLimit){await finish(r,'existing Auto Continue cycle safety limit');return;}
       r.pending=reply.text; // preserve every captured character, including CR/LF and indentation
       r.next=r.next==='supervisor'?'worker':'supervisor';
-      r.phase='waiting-send';r.generationSeen=false;r.updatedAt=now();
+      r.phase='waiting-send';r.submittedUserTurnId=null;r.generationSeen=false;r.updatedAt=now();
       await persist();
       if(valid(r))await kickInner();
     });

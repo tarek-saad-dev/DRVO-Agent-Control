@@ -188,7 +188,7 @@ const AUTOPILOT_CONFIG_KEY = 'autoPilot';      // local: per-agent { enabled, ma
 const AUTOPILOT_STATE_KEY = 'autoPilotState';  // session: cycle/retry state (survives worker restarts)
 const REPLIES_KEY = 'agentReplies';            // local: bounded per-agent reply store (last N per agent)
 
-async function captureLastReply(agentId) {
+async function captureLastReply(agentId, afterUserTurnId) {
   const agent = await getAgent(agentId);
   if (!agent) return null;
   const bound = await resolveBinding(agent, chromeAdapter);
@@ -197,9 +197,10 @@ async function captureLastReply(agentId) {
   const out = await chromeAdapter.runInTab(bound.tab.id, pageAgent, ['capture', {
     expectedPath: url.pathname, expectedOrigin: url.origin, selectors: SELECTORS,
     maxChars: AUTOPILOT_LIMITS.replyMaxChars,
+    ...(afterUserTurnId === undefined ? {} : { afterUserTurnId }),
   }]);
   return out?.status === 'ok' && typeof out.text === 'string' && out.text.trim()
-    ? { text: out.text, turnKey: out.turnKey || null, truncated: !!out.truncated } : null;
+    ? { text: out.text, turnKey: out.turnKey || null, truncated: !!out.truncated, ...(afterUserTurnId === undefined ? {} : { afterUserTurnId: out.afterUserTurnId }) } : null;
 }
 
 async function queueCapturedReply(agentId,entry) {
@@ -284,6 +285,7 @@ const relay = createRelay({
     if(await relayConflict(peer.id))return 'agent-used-by-another-workflow';
     if(a.targetId==='chatgpt'&&!(await getSettings()).liveEnabled)return 'live-disabled';
     const b=await resolveBinding(a,chromeAdapter);
+    if(b.ok&&!sameConversation(b.canonicalUrl,peer.url))return 'binding-changed';
     return b.ok?null:b.code==='tab-loading'?null:b.code;
   },
   gate:async a=>{
@@ -294,11 +296,18 @@ const relay = createRelay({
   send:async(id,command)=>{
     await storageGuard();
     if(!relay.owns(id))return {status:'stopped',code:'operator'};
+    const a=await getAgent(id);
+    if(!a||a.review||await relayConflict(id))return {status:'rejected',code:'agent-used-by-another-workflow'};
+    const adapter=adapterForTarget(a.targetId);
+    if(!['unattendedSubmission','readResponse','agentCommunication'].every(c=>supports(adapter?.id,c)))return {status:'rejected',code:'capability-changed'};
+    if(a.targetId==='chatgpt'&&!(await getSettings()).liveEnabled)return {status:'rejected',code:'live-disabled'};
+    if(await currentUpdateHold()||inlineUpdateAction)return {status:'rejected',code:'update-pending'};
+    if(!relay.owns(id))return {status:'stopped',code:'operator'};
     // Same engine, same verification and long-message bound; never flatten a reply.
     return engine.submit(id,command,{liveConfirmed:true,preparedMission:true},chromeAdapter);
   },
   sample:id=>readinessMonitor.sampleNow(id),
-  capture:id=>captureLastReply(id),
+  capture:(id,afterUserTurnId)=>captureLastReply(id,afterUserTurnId),
   seenReply:async(peer,turnKey)=>(((await chrome.storage.local.get(REPLIES_KEY))[REPLIES_KEY]||{})[peer.id]||[])
     .some(r=>r.conversationId===peer.conversationId&&r.turnKey===turnKey),
   storeReply,
@@ -341,7 +350,7 @@ async function prepareRelayPair(supervisorUrl,workerUrl){
     const loading=tab.status!=='complete'||!sameConversation(tab.url||'',u);
     let a=reg||await addAgent({name:i===0?'Loop Supervisor':'Loop Worker',project:'Agent Loop',
       environment:'Test',url:u.canonicalUrl,tabId:tab.id,source:'agent-loop'});
-    a=await updateAgent(a.id,{tabId:tab.id,conversationUrl:actual.ok?actual.canonicalUrl:u.canonicalUrl,
+    a=await updateAgent(a.id,{tabId:tab.id,conversationUrl:sameConversation(actual,u)?actual.canonicalUrl:u.canonicalUrl,
       connection:loading?'tab-loading':'connected'});
     if(loading)await finishRecoveredTab(a);else await syncReadiness(a);
     // Same SQL outbox; enqueue the parent before any captured reply.
@@ -349,6 +358,7 @@ async function prepareRelayPair(supervisorUrl,workerUrl){
     if(!await enqueue('agent.upsert',agentPayload(a),'relay-agent:'+a.id+':'+crypto.randomUUID()))throw Error('agent-sync-queue-failed');
     result.push({id:a.id,conversationId:a.conversationId,targetId:a.targetId,url:a.conversationUrl});
   }
+  assertChatProjectPair(result[0].url,result[1].url);
   return result;
 }
 

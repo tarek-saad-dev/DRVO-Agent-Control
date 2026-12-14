@@ -257,6 +257,7 @@ try {
     const result = await run(page, projectPath, 800);
     assert.equal(result.evidence.state, appears ? 'SUBMISSION_VERIFIED' : 'SUBMISSION_UNKNOWN', JSON.stringify(result));
     assert.equal(result.evidence.userTurnsAfter, result.evidence.userTurnsBefore);
+    assert.equal(result.evidence.submittedUserTurnId, appears ? 'k3' : null);
     assert.equal(await page.evaluate(() => window.clicks), 1);
   }
   // v0.2.9/0.2.11 conversation rollover against markup like live ChatGPT (2026-12, from the operator's console):
@@ -335,6 +336,31 @@ try {
     const noNotice = await call('readiness', { detail: true, expectedOrigin: 'http://localhost', expectedPath: fullPath });
     assert.notEqual(noNotice.reason, 'conversation-limit', 'a reply mentioning the limit is not the notice');
     assert.equal((await call('rollover-collect', { expectedPath: fullPath })).code, 'limit-not-shown');
+  }
+  // Agent Loop correlation: a verified new user ID, not the last available old reply.
+  {
+    await page.goto('http://localhost'+projectPath);
+    await page.evaluate(()=>{
+      document.body.innerHTML='<main><div id="thread">'+
+        '<article data-message-author-role="user" data-message-id="old-user">Old</article>'+
+        '<article data-message-author-role="assistant" data-message-id="old-reply"><div class="markdown">Old answer</div></article>'+
+        '<article data-message-author-role="user" data-message-id="current-user">New</article></div></main>';
+    });
+    const capture = id=>page.evaluate(({fn,cfg})=>new Function('return ('+fn+')')()('capture',cfg),{
+      fn:String(pageAgent),cfg:{expectedPath:projectPath,expectedOrigin:'http://localhost',selectors:SELECTORS,afterUserTurnId:id}
+    });
+    assert.equal((await capture('current-user')).code,'no-replies-found','never fall back to the old reply');
+    assert.equal((await capture('old-user')).code,'reply-user-turn-mismatch');
+    await page.evaluate(()=>{
+      const a=document.createElement('article');a.dataset.messageAuthorRole='assistant';a.dataset.messageId='current-reply';
+      const pre=document.createElement('pre');pre.className='markdown';pre.textContent='Line one\n  indented code\n\nLine three';a.append(pre);
+      document.querySelector('#thread').append(a);
+    });
+    const reply=await capture('current-user');
+    assert.equal(reply.status,'ok');assert.equal(reply.turnKey,'current-reply');assert.equal(reply.afterUserTurnId,'current-user');
+    assert.equal(reply.text,'Line one\n  indented code\n\nLine three');
+    await page.evaluate(()=>document.querySelector('#thread').insertAdjacentHTML('beforeend','<article data-message-author-role="user" data-message-id="manual-user">Manual</article>'));
+    assert.equal((await capture('current-user')).code,'reply-user-turn-mismatch');
   }
   const url = 'https://chatgpt.com' + projectPath;
   for (const [tabState, code] of [[{ discarded: true }, 'tab-discarded'], [{ status: 'loading' }, 'tab-loading']]) {

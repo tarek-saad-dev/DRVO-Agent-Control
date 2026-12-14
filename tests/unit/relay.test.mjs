@@ -5,8 +5,8 @@ const supervisor={id:'s',conversationId:'supervisor',targetId:'mock'},worker={id
 function fixture(saved=null){
   let state=saved;const sent=[],stored=[],samples={},timers=new Map(),replies={};let seq=0;
   const relay=createRelay({load:async()=>state,save:async r=>{state=structuredClone(r);},agent:async id=>id==='s'?supervisor:worker,
-    check:async()=>null,gate:async()=>({}),sample:async id=>samples[id]||{status:'READY'},send:async(id,text)=>{sent.push([id,text]);return{status:'verified',detail:{generatingIndicator:true}};},
-    capture:async id=>replies[id],storeReply:async(id,r)=>{stored.push([id,r]);},seenReply:async()=>false,cancelSend:()=>{},
+    check:async()=>null,gate:async()=>({}),sample:async id=>samples[id]||{status:'READY'},send:async(id,text)=>{sent.push([id,text]);return{status:'verified',detail:{generatingIndicator:true,submittedUserTurnId:'user-'+sent.length}};},
+    capture:async (id,afterUserTurnId)=>replies[id]?{afterUserTurnId,...replies[id]}:null,storeReply:async(id,r)=>{stored.push([id,r]);},seenReply:async()=>false,cancelSend:()=>{},
     settleMs:4000,roundLimit:50,schedule:fn=>{timers.set(++seq,fn);return seq;},unschedule:id=>timers.delete(id)});
   const flush=async()=>{await relay.kick();await new Promise(resolve=>setImmediate(resolve));};
   const fire=async()=>{for(const [id,fn] of [...timers]){timers.delete(id);fn();}await flush();};
@@ -49,4 +49,11 @@ test('no reply is captured while generation is in progress',async()=>{
   f.samples.s={status:'READY'};await f.relay.onSample('s',f.samples.s);await f.flush();
   f.samples.s={status:'NOT_READY',reason:'response-in-progress'};await f.relay.onSample('s',f.samples.s);
   await f.fire();assert.equal(f.stored.length,0);assert.equal(f.sent.length,1);
+});
+
+test('a stale reply associated with a different user turn is never saved or forwarded',async()=>{
+  const f=fixture();await f.relay.start(supervisor,worker);await f.flush();
+  f.replies.s={text:'stale',turnKey:'old-reply',afterUserTurnId:'old-user'};await f.fire();
+  assert.equal(f.stored.length,0);assert.equal(f.sent.length,1);
+  assert.equal(f.state().reason,'completed-reply-unavailable');
 });

@@ -467,3 +467,5 @@ Per owner request, Auto Pilot's internal prepared single-line mission path no lo
 
 ### Agent Loop (v0.6.9 candidate)
 A separate two-link UI starts one explicitly authorized pair. The relay reuses the guarded engine, readiness monitor and bounded last-reply capture/SQL outbox. A verified send and observed generation followed by stable READY are required for capture; replies are forwarded without flattening or packet parsing. Stop, supervisor DRVO_DONE, existing Auto Continue maximum-cycle envelope and normal safety gates bound the run. No new response timeout or polling. Session checkpoints resume only known waiting phases; interrupted send/capture stops for review. Existing workflow ownership is exclusive. No new backend, dependency or task model.
+
+Agent Loop correlation uses the opaque new user-turn identity returned by the existing verified submit. Capture refuses an absent/superseded user turn, an assistant reply before that turn, an empty latest reply, or missing assistant identity; no fallback to old text. Legacy Auto Pilot capture and Auto Continue submission semantics stay unchanged.

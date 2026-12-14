@@ -52,7 +52,7 @@ test('the MOCK demo scenario only creates virtual agents with no conversation UR
   assert.ok(ENGINEERING_DEMO.agents.every((a) => a.id.startsWith('demo-')));
 });
 
-test('static scan: engine.submit has exactly four call sites, all guarded', () => {
+test('static scan: engine.submit has exactly five call sites, all guarded', () => {
   const files = [];
   const walk = (d) => { for (const e of readdirSync(d)) { const p = path.join(d, e); statSync(p).isDirectory() ? walk(p) : p.endsWith('.js') && files.push(p); } };
   walk(path.join(root, 'src'));
@@ -60,18 +60,19 @@ test('static scan: engine.submit has exactly four call sites, all guarded', () =
   for (const f of files) {
     readFileSync(f, 'utf8').split('\n').forEach((line, i) => { if (/engine\.submit\(/.test(line)) sites.push(`${path.relative(root, f)}:${i + 1}`); });
   }
-  assert.equal(sites.length, 4, sites.join(', '));
+  assert.equal(sites.length, 5, sites.join(', '));
+  assert.ok(sites.every(s=>s.startsWith(path.join('src','background','service-worker.js')+':')),sites.join(', '));
   const sw = readFileSync(path.join(root, 'src/background/service-worker.js'), 'utf8');
   // 1) operator 'send' from the extension's own pages (live gates in policy.checkSubmissionPolicy);
   //    a prepared task instruction cannot be sent untracked
-  assert.match(sw, /async send\(\{ agentId, command, liveConfirmed, unitId = null, executionRequestId = null, preparedText = null \}\) \{\s*await storageGuard\(\);/);
+  assert.match(sw, /async send\(\{ agentId, command, liveConfirmed, unitId = null, executionRequestId = null, preparedText = null \}\) \{\s*await assertRelayFree\(agentId\);\s*await storageGuard\(\);/);
   assert.match(sw, /if \(prepared\) throw new Error\('task-step-not-associated'\);\s*const r = await engine\.submit\(agentId, command, \{ liveConfirmed \}, chromeAdapter\);/);
   assert.match(sw, /sender\.id !== chrome\.runtime\.id \|\| !sender\.url\?\.startsWith\(`chrome-extension:\/\/\$\{chrome\.runtime\.id\}\/`\)/);
   // 2) task-associated send: ONE shared guarded dispatch (dispatchUnitSend) used by both the
   //    operator 'send' handler and Auto Pilot's internal sendUnit — association + single-send
   //    claim BEFORE the engine, same per-send confirmation, outcome always recorded.
   const taskStart = sw.indexOf('async function dispatchUnitSend(');
-  const taskSubmit = sw.indexOf('await engine.submit(agentId, command, { liveConfirmed }, chromeAdapter);', taskStart);
+  const taskSubmit = sw.indexOf('await engine.submit(agentId, command, { liveConfirmed, preparedMission: !!structuredMission, singleLineMission: !!structuredMission && source === \'autopilot\' }, chromeAdapter);', taskStart);
   assert.ok(taskStart >= 0 && taskSubmit > taskStart, 'task send call site exists');
   const block = sw.slice(taskStart, taskSubmit);
   assert.ok(block.length > 100);
@@ -89,7 +90,7 @@ test('static scan: engine.submit has exactly four call sites, all guarded', () =
   // the orchestrator has no route to the ChatGPT adapter
   assert.match(sw, /const routes = \{ 'mock-virtual': sim \};/);
   assert.doesNotMatch(sw, /'chrome-chatgpt':/);
-  // Only the isolated Auto Continue policy can supply live authorization.
+  // Auto Continue still uses the existing isolated policy and unchanged authorization.
   assert.match(sw, /engine\.submit\(agentId, prompt, authorization, chromeAdapter\)/);
   assert.match(sw, /modeFor: \(agent\) => \(supports\(adapterForTarget\(agent\.targetId\)\?\.id, 'unattendedSubmission'\) \? 'continue' : 'prepare'\)/);
   // 4) Auto Pilot sendUnit: internal callback only — it delegates to the SAME guarded
@@ -100,10 +101,36 @@ test('static scan: engine.submit has exactly four call sites, all guarded', () =
   const apBlock = sw.slice(apStart, apStart + 1200);
   assert.match(apBlock, /dispatchUnitSend\(\{ agentId: u\.agentId, unitId, command: u\.prepared, preparedText: u\.prepared, liveConfirmed: true, source: 'autopilot' \}\)/);
   assert.ok(!/engine\.submit/.test(apBlock), 'autopilot sendUnit must not call the engine directly');
-  // 5) Auto Pilot packet routing goes through orchestrator.operatorPacket — the same validated
-  //    path as an operator paste; there is no peer-to-peer forwarding left.
+  // Auto Pilot packet routing stays separate; Agent Loop cannot enter the task engine.
   assert.match(sw, /packetResult: async \(unitId, raw\) => \{\s*const o = await getOrch\(\);\s*const status = o\.operatorPacket\(unitId, raw\);/);
-  assert.ok(!sw.includes('createRelay'), 'peer-to-peer relay must be gone');
+  // 5) Agent Loop: only the internal relay callback calls the same engine, after explicit
+  // extension-page Start, exact pair binding, capabilities, live toggle and ownership.
+  const relayStart=sw.indexOf('const relay = createRelay({');
+  const relayEnd=sw.indexOf('relay.ready().then',relayStart);
+  assert.ok(relayStart>=0&&relayEnd>relayStart);
+  const relay=sw.slice(relayStart,relayEnd);
+  assert.match(relay,/await currentUpdateHold\(\)\|\|inlineUpdateAction/);
+  assert.match(relay,/await relayConflict\(peer\.id\)/);
+  assert.match(relay,/resolveBinding\(a,chromeAdapter\)/);
+  assert.match(relay,/sameConversation\(b\.canonicalUrl,peer\.url\)/);
+  assert.match(relay,/LIMITS\.liveMinIntervalMs/);
+  assert.match(relay,/send:async\(id,command\)=>\{\s*await storageGuard\(\);\s*if\(!relay\.owns\(id\)\)/);
+  assert.match(relay,/await relayConflict\(id\)/);
+  assert.match(relay,/supports\(adapter\?\.id,c\)/);
+  assert.match(relay,/a\.targetId==='chatgpt'&&!\(await getSettings\(\)\)\.liveEnabled/);
+  assert.match(relay,/if\(!relay\.owns\(id\)\)return \{status:'stopped',code:'operator'\};\s*\/\/[^\n]*\n\s*return engine\.submit\(id,command,\{liveConfirmed:true,preparedMission:true\},chromeAdapter\);/);
+  assert.doesNotMatch(relay,/singleLineMission|operatorPacket|dispatchUnitSend/);
+  assert.match(sw,/async relayStart\(\{supervisorUrl,workerUrl\}\)\{\s*await relay\.ready\(\);if\(relay\.active\(\)\)throw Error/);
+  assert.match(sw,/const \[supervisor,worker\]=await prepareRelayPair\(supervisorUrl,workerUrl\);\s*return relay\.start\(supervisor,worker\);/);
+  assert.match(sw,/assertChatProjectPair\(urls\[0\]\.canonicalUrl,urls\[1\]\.canonicalUrl\)/);
+  assert.match(sw,/await chromeAdapter\.hasPermission\(u\.canonicalUrl\)/);
+  assert.match(sw,/async function dispatchUnitSend\([^\n]*\{\s*await assertRelayFree\(agentId\)/);
+  assert.match(sw,/async function requireNoMission\(agentId\) \{\s*await assertRelayFree\(agentId\)/);
+  const impl=readFileSync(path.join(root,'src/lib/relay.js'),'utf8');
+  assert.match(impl,/if\(result\?\.status!=='verified'\)\{await finish/);
+  assert.match(impl,/capture\(peer\.id,r\.submittedUserTurnId\)/);
+  assert.match(impl,/reply\?\.afterUserTurnId!==r\.submittedUserTurnId/);
+  assert.doesNotMatch(impl,/engine\.submit|operatorPacket|dispatchUnitSend|chrome\.scripting/);
 });
 
 test('no test-only code ships: tests/, tools/ and route interception are absent from runtime sources', () => {
