@@ -461,3 +461,6 @@ Auto Pilot uses a fresh readiness sample before entering the existing guarded en
 
 ### v0.6.6 candidate — single-line Auto Pilot transport
 The internal Auto Pilot prepared-mission submission flag replaces CR/LF line separators with spaces immediately before the existing page paste. The persisted prepared text, packet identity, command association, JSON escapes and other characters remain intact; manual and Auto Continue sends retain their original text. The page still verifies the complete normalized transport text, never overwrites drafts, and clicks only once. Mismatch diagnostics expose normalized lengths, not message content.
+
+### v0.6.7 candidate — simple Auto Pilot send
+Per owner request, Auto Pilot's internal prepared single-line mission path no longer compares the inserted text character-for-character with the original instruction. It waits for a nonempty composer with at least 95% of the original normalized length (coarse truncation guard), settles 350ms, and requires the resulting draft to remain unchanged until the one verified click. Trusted edits stop the attempt. This deliberately accepts small text transformations, not an integrity guarantee. Manual and Auto Continue paths retain strict comparison. Existing draft, binding, live policy, rate limit and unknown-outcome protections remain.

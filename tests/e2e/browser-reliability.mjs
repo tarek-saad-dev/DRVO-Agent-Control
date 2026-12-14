@@ -160,7 +160,7 @@ try {
   const review = reviewHead + ('Criterion: التحقق من دفتر الموظفين; evidence required.\r\n').repeat(150);
   const wire = review.replace(/\r\n|[\r\n]/g,' ');
   assert.ok(review.length >= 6932);
-  for (const scenario of ['single-line','legacy','wrong-content','existing-draft']) {
+  for (const scenario of ['single-line','legacy','four-extra','truncated','legacy-mismatch','existing-draft']) {
     await page.goto('http://localhost'+projectPath);
     await page.evaluate(({scenario,wire})=>{
       const editor=document.querySelector('.ProseMirror'),send=document.querySelector('button');
@@ -170,7 +170,8 @@ try {
         e.preventDefault();
         const input=e.clipboardData.getData('text/plain');window.pastes.push(input);
         const p=document.createElement('p');
-        p.textContent=scenario==='wrong-content'?input.replace('Criterion','Corrupted'):input;
+        p.textContent=scenario==='four-extra'?input.replace('Criterion','\u200e\u200f\u200e\u200fCriterion'):
+          scenario==='truncated'?input.slice(0,300):scenario==='legacy-mismatch'?input.replace('Criterion','Corrupted'):input;
         editor.replaceChildren(p);send.disabled=false;
       });
       send.addEventListener('click',()=>{
@@ -180,7 +181,7 @@ try {
     },{scenario,wire});
     const result=await page.evaluate(({fn,cfg})=>new Function('return ('+fn+')')()('submit',cfg),{
       fn:String(pageAgent),cfg:{expectedPath:projectPath,selectors:SELECTORS,command:review,
-        preparedMission:scenario!=='legacy',singleLineMission:true,verifyTimeoutMs:1800}
+        preparedMission:!['legacy','legacy-mismatch'].includes(scenario),singleLineMission:true,verifyTimeoutMs:1800}
     });
     const seen=await page.evaluate(()=>({sent:window.sent,pastes:window.pastes}));
     if(scenario==='single-line'){
@@ -190,7 +191,11 @@ try {
     }else if(scenario==='legacy'){
       assert.deepEqual(seen.pastes,[review],'legacy path must not flatten text');
       assert.equal(result.status,'verified',JSON.stringify(result));
-    }else if(scenario==='wrong-content'){
+    }else if(scenario==='four-extra'){
+      assert.equal(result.status,'verified',JSON.stringify(result));
+      assert.deepEqual(seen,{sent:[wire.replace('Criterion','\u200e\u200f\u200e\u200fCriterion')],pastes:[wire]});
+      assert.equal(result.evidence.insertedLength-result.evidence.expectedLength,4);
+    }else if(['truncated','legacy-mismatch'].includes(scenario)){
       assert.equal(result.code,'insert-mismatch');assert.equal(result.clicked,false);assert.deepEqual(seen.sent,[]);
     }else{
       assert.equal(result.code,'draft-present');assert.equal(result.clicked,false);assert.deepEqual(seen,{sent:[],pastes:[]});

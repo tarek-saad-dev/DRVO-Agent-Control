@@ -347,10 +347,25 @@ export async function pageAgent(mode, cfg) {
   // Auto Pilot sends one plain-text line through the original paste/click path.
   // The prepared instruction and its hash stay unchanged in the orchestrator.
   // Only actual CR/LF separators change; JSON escapes and every other character remain intact.
-  const command = cfg.preparedMission === true && cfg.singleLineMission === true && !cfg.newChat
-    ? cfg.command.replace(/\r\n|[\r\n]/g, ' ') : cfg.command;
+  const simpleMission = cfg.preparedMission === true && cfg.singleLineMission === true && !cfg.newChat;
+  const command = simpleMission ? cfg.command.replace(/\r\n|[\r\n]/g, ' ') : cfg.command;
   const norm = (t) => t.replace(/^[\s\p{Default_Ignorable_Code_Point}]+|[\s\p{Default_Ignorable_Code_Point}]+$/gu, '').replace(/\s+/g, ' ');
 
+  // Auto Pilot: no character-by-character comparison against the original
+  // command. Keep only a coarse nonempty/truncation guard and protect against
+  // a user editing the composer during the attempt. Manual/legacy sends stay exact.
+  const minInsertedLength = simpleMission ? Math.max(1, Math.floor(norm(command).length * 0.95)) : 0;
+  const inserted = () => simpleMission
+    ? hasDraftText(composer) && norm(composerText(composer)).length >= minInsertedLength
+    : norm(composerText(composer)) === norm(command);
+  let userEdited = false;
+  const inputGuard = new AbortController();
+  if (simpleMission) {
+    for (const type of ['beforeinput','input','paste','drop','keydown']) {
+      composer.addEventListener(type, e => { if (e.isTrusted) userEdited = true; }, {capture:true, signal:inputGuard.signal});
+    }
+  }
+  try {
   // Insertion does not depend on keyboard focus (the operator's focus is in the side panel).
   // 1) a paste event, which ProseMirror-based composers handle through their own paste pipeline;
   // 2) fallback: execCommand('insertText').
@@ -382,16 +397,16 @@ export async function pageAgent(mode, cfg) {
   // is not evidence that the whole instruction was inserted. Wait on DOM
   // changes for the complete normalized command, never paste it a second time.
   if (cfg.preparedMission === true && !cfg.newChat) {
-    const expected = norm(command);
     await waitFor(() => pathNow() !== cfg.expectedPath || pickComposer() !== composer ||
-      composerDisabled(composer) || hasDraftAttachment(composer) ||
-      !!pickNear(S.stopButton, composer) || norm(composerText(composer)) === expected, 10000);
+      composerDisabled(composer) || hasDraftAttachment(composer) || userEdited ||
+      !!pickNear(S.stopButton, composer) || inserted(), 10000);
     if (pathNow() !== cfg.expectedPath) return fail('wrong-page', false, { insertMethods });
     if (pickComposer() !== composer || composerDisabled(composer)) return fail('input-unavailable', false, { insertMethods });
     if (hasDraftAttachment(composer)) return fail('draft-present', false, { insertMethods, draft: draftEvidence(composer, 'mission-insertion', 'attachment') });
     if (pickNear(S.stopButton, composer)) return fail('response-in-progress', false, { insertMethods });
   }
-  await wait(80);
+  await wait(simpleMission ? 350 : 80);
+  const insertedSnapshot = simpleMission ? composerText(composer) : null;
 
   // Removes only text we inserted (the composer was verified empty before insertion).
   async function clearOwnText() {
@@ -416,8 +431,9 @@ export async function pageAgent(mode, cfg) {
     return !hasDraftText(composer);
   }
 
-  if (norm(composerText(composer)) !== norm(command)) {
-    const cleaned = await clearOwnText();
+  if (simpleMission && userEdited) return fail('draft-present', false, { insertMethods, draft: draftEvidence(composer, 'submit-before-click', 'user-edited') });
+  if (!inserted()) {
+    const cleaned = simpleMission ? false : await clearOwnText();
     return fail('insert-mismatch', false, { insertMethods, cleaned, expectedLength: norm(command).length, observedLength: norm(composerText(composer)).length, previousState: 'INPUT_INSERTED' });
   }
 
@@ -427,7 +443,7 @@ export async function pageAgent(mode, cfg) {
     !!pickNear(S.stopButton, composer) || sendEnabled((send = pickNear(S.sendButton, composer))), cfg.preparedMission === true ? 10000 : 5000);
   if (pathNow() !== cfg.expectedPath) return fail('wrong-page', false, { insertMethods });
   if (pickComposer() !== composer || composerDisabled(composer)) return fail('input-unavailable', false, { insertMethods });
-  if (norm(composerText(composer)) !== norm(command) || hasDraftAttachment(composer)) {
+  if ((simpleMission ? userEdited || !inserted() || composerText(composer) !== insertedSnapshot : !inserted()) || hasDraftAttachment(composer)) {
     return fail('draft-present', false, { insertMethods, draft: draftEvidence(composer, 'submit-before-click', hasDraftAttachment(composer) ? 'attachment' : 'composer-changed') });
   }
   if (pickNear(S.stopButton, composer)) {
@@ -463,7 +479,8 @@ export async function pageAgent(mode, cfg) {
     : e.pathUnchanged && e.composerCleared && (e.userTurnsAfter > e.userTurnsBefore || e.newUserTurnIdentity));
   let pathChanged = false;
   await waitFor(() => (!cfg.newChat && (pathChanged ||= pathNow() !== cfg.expectedPath)) || confirmed(evidence()), cfg.verifyTimeoutMs || 20000);
-  const e = { ...evidence(), msToEvidence: Date.now() - clickedAt, insertMethods, previousState: 'SEND_ATTEMPTED', newPath: newChatPath() };
+  const e = { ...evidence(), msToEvidence: Date.now() - clickedAt, insertMethods, previousState: 'SEND_ATTEMPTED', newPath: newChatPath(), ...(simpleMission ? { verificationMode:'simple-mission', expectedLength:norm(command).length, insertedLength:norm(insertedSnapshot).length } : {}) };
   if (!pathChanged && confirmed(e)) return { status: 'verified', clicked: true, evidence: { ...e, state: 'SUBMISSION_VERIFIED' } };
   return { status: 'unverified', code: 'unknown-outcome', clicked: true, evidence: { ...e, state: 'SUBMISSION_UNKNOWN' } };
+  } finally { inputGuard.abort(); }
 }
