@@ -8,6 +8,8 @@ const OUTBOX_KEY = 'syncOutbox';
 const SNAPSHOT_KEYS = 'syncSnapshotKeys';
 const OUTBOX_MAX = 3000;
 const BATCH = 50;
+const BATCH_BYTES = 4 * 1024 * 1024;
+const REPLY_CACHE_KEY = 'agentReplies';
 const MAX_TRIES = 5;
 const RETRY_MS = 15_000;
 // Only explicitly disposable observations may be evicted. Unknown event types
@@ -53,6 +55,56 @@ async function sha(text) {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 40);
 }
 export { sha as hashText };
+
+// Keep unresolved replies even during offline operation. Only an exact successful
+// SQL receipt permits eviction of an old redundant local copy.
+export function trimCapturedReplyCache(cache, tasks={}) {
+  const result={};
+  for(const [id,entries] of Object.entries(cache||{})){
+    const recent=new Set(entries.slice(-2));
+    result[id]=entries.filter(r=>!r.synced || recent.has(r) ||
+      (r.unitId && (!tasks[r.unitId] || !['completed','failed','cancelled'].includes(tasks[r.unitId].status))));
+  }
+  return result;
+}
+export function cacheCapturedReply(agentId, entry) {
+  return locked(async()=>{
+    const local=await chrome.storage.local.get([REPLY_CACHE_KEY,'orchestrator.v2']);
+    const all=local[REPLY_CACHE_KEY]||{};
+    const old=all[agentId]||[];
+    const match=old.find(r=>r.turnKey===entry.turnKey && r.conversationId===entry.conversationId);
+    const same=match && match.text===entry.text && !!match.truncated===!!entry.truncated;
+    all[agentId]=[...old.filter(r=>r!==match),{...entry,synced:!!(same && match.synced)}];
+    await chrome.storage.local.set({[REPLY_CACHE_KEY]:trimCapturedReplyCache(all,local['orchestrator.v2']?.tasks)});
+  });
+}
+function receiptConfirmedReplies(cache, batch, done) {
+  let changed=false;
+  const byAgent=new Map();
+  for(const e of batch){
+    if(e.type!=='agent.reply' || !done.has(e.key))continue;
+    const p=e.payload;
+    const records=byAgent.get(p.agentId)||[];records.push(p);byAgent.set(p.agentId,records);
+  }
+  for(const [id,records] of byAgent){
+    if(!cache[id])continue;
+    cache[id]=cache[id].map(r=>{
+      if(r.synced || !records.some(p=>p.conversationId===r.conversationId && p.turnKey===r.turnKey && p.content===r.text && !!p.truncated===!!r.truncated))return r;
+      changed=true;return {...r,synced:true};
+    });
+  }
+  return changed;
+}
+function boundedBatch(box){
+  const batch=[];let bytes=16;
+  const encoder=new TextEncoder();
+  for(const e of box.slice(0,BATCH)){
+    const size=encoder.encode(JSON.stringify({key:e.key,type:e.type,at:e.at,payload:e.payload})).length+1;
+    if(batch.length && bytes+size>BATCH_BYTES)break;
+    batch.push(e);bytes+=size;
+  }
+  return batch;
+}
 
 async function readBox() { return (await chrome.storage.local.get(OUTBOX_KEY))[OUTBOX_KEY] || []; }
 async function writeBox(box) { await chrome.storage.local.set({ [OUTBOX_KEY]: box }); }
@@ -129,7 +181,7 @@ async function doFlush() {
       retryFailedSnapshots();
       return;
     }
-    const batch = box.slice(0, BATCH);
+    const batch = boundedBatch(box);
     let results;
     try {
       const r = await bfetch('/sync', {
@@ -171,7 +223,11 @@ async function doFlush() {
         }
         next.push(e);
       }
-      await writeBox(next);
+      const local=await chrome.storage.local.get([REPLY_CACHE_KEY,'orchestrator.v2']);
+      const cache=local[REPLY_CACHE_KEY]||{};
+      if(receiptConfirmedReplies(cache,batch,done)){
+        await chrome.storage.local.set({[OUTBOX_KEY]:next,[REPLY_CACHE_KEY]:trimCapturedReplyCache(cache,local['orchestrator.v2']?.tasks)});
+      } else await writeBox(next);
     });
     if (failed) {
       await setStatus({ state: blockedEvent ? 'blocked' : 'error', blockedEvent, pending: (await readBox()).length, error: String(failed.error || '').slice(0, 160), at: Date.now() });

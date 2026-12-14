@@ -45,6 +45,37 @@ function decodePacket(raw) {
   return packet;
 }
 
+// Auto Pilot may repair trailing delimiters only. Never extract embedded JSON, add
+// missing fields, change values, guess identity, or repair a truncated response.
+export function repairPacketSyntax(raw) {
+  if(typeof raw!=='string' || raw.length>PACKET_MAX) return null;
+  const trimmed=raw.trim();
+  const fenced=/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(trimmed);
+  const source=fenced ? fenced[1] : trimmed;
+  try { JSON.parse(source); return null; } catch {}
+  let quoted=false, escaped=false, previous='', changed=false;
+  const parts=[];
+  for(let i=0;i<source.length;i++){
+    const ch=source[i];
+    if(quoted){
+      parts.push(ch);
+      if(escaped) escaped=false;
+      else if(ch==='\\') escaped=true;
+      else if(ch==='"'){quoted=false;previous='"';}
+      continue;
+    }
+    if(ch==='"'){quoted=true;parts.push(ch);continue;}
+    if(ch===',' && previous && !'{[, :'.includes(previous)){
+      let j=i+1; while(j<source.length && /\s/.test(source[j]))j++;
+      if(source[j]==='}' || source[j]===']'){changed=true;continue;}
+    }
+    parts.push(ch);if(!/\s/.test(ch))previous=ch;
+  }
+  if(!changed || quoted) return null;
+  const corrected=parts.join('');
+  try { return plain(JSON.parse(corrected)) ? corrected : null; } catch { return null; }
+}
+
 // Routing hint only; callers must validate the full packet against the exact pending unit.
 export function supervisionPacketUnitId(raw) {
   return text(decodePacket(raw).unitId, 250, true, 'unitId');

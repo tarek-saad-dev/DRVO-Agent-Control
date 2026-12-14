@@ -24,7 +24,7 @@
 // short one-shot settle/retry timers. No polling.
 
 import { usesPlanPacket } from '../orchestrator/mission-plan.js';
-import { supervisionPacketUnitId } from '../orchestrator/supervision-packet.js';
+import { supervisionPacketUnitId, repairPacketSyntax } from '../orchestrator/supervision-packet.js';
 import { textHash } from '../orchestrator/work-model.js';
 import { MISSION_PACKET_MAX } from './mission-limits.js';
 
@@ -71,7 +71,7 @@ export function isPacketUnit(u, tasks) {
 export function createAutoPilot(deps) {
   const {
     getAgent, getAgents, getOrch, isAcActive = async () => false, isBusy = () => false,
-    resample, capture, sendUnit, packetResult, storeReply, readStoredReplies = async () => [],
+    resample, capture, sendUnit, packetResult, storeReply, readStoredReplies = async () => [], ensureReplyQueued = async () => {},
     log = async () => {}, store, settleMs = () => 2500,
     now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
   } = deps;
@@ -259,6 +259,7 @@ export function createAutoPilot(deps) {
     const records=await readStoredReplies(agentId);
     const entry=[...records].reverse().find(r=>r.agentId===agentId && r.conversationId===agent.conversationId && r.projectId===u.projectId && r.rootId===u.rootId && r.unitId===u.id && r.instructionHash===hash);
     if(!entry?.turnKey || entry.truncated || recoveryTried.get(agentId)===entry.turnKey) return;
+    try { await ensureReplyQueued(agentId,entry); } catch { s.lastError='reply-storage-failed'; return persist(); }
     recoveryTried.set(agentId,entry.turnKey);
     s.lastTurnKey=entry.turnKey; s.probes[u.id]=entry.turnKey; s.lastReplyAt=entry.at; s.lastReplyPreview=entry.text.slice(0,AUTOPILOT_LIMITS.previewChars);
     await consumeStoredPacket(agentId,u,entry);
@@ -268,7 +269,9 @@ export function createAutoPilot(deps) {
     const s=st(agentId), text=entry.text;
     try {
       if (entry.truncated) throw new Error('packet-capture-truncated');
-      const status = await packetResult(unit.id, text);
+      const corrected=repairPacketSyntax(text);
+      const status = await packetResult(unit.id, corrected || text);
+      if(corrected) await log('autopilot.packet-syntax-repaired', 'Removed trailing JSON delimiters; original reply retained and full validation passed', { agentId, data: { unitId:unit.id } }).catch(()=>{});
       s.lastError = null;
       s.lastPacket = { unitId: unit.id, status, at: now() };
       s.awaitingReply = null;

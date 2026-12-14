@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Orchestrator, MemoryStore } from '../../src/orchestrator/orchestrator.js';
 import { SimulatedTransport } from '../../src/orchestrator/sim-transport.js';
 import { fitMissionInstruction } from '../../src/orchestrator/work-model.js';
-import { packetIdentity, parseSupervisionPacket } from '../../src/orchestrator/supervision-packet.js';
+import { packetIdentity, parseSupervisionPacket, repairPacketSyntax } from '../../src/orchestrator/supervision-packet.js';
 
 const mission = { objective: 'Fix booking', scope: 'Pricing and capacity', outOfScope: 'Unrelated infrastructure', instructions: 'Verify before completion' };
 const setup = (store = null, requirements = '') => {
@@ -685,4 +685,19 @@ test('packet length errors identify the exact field and preserve pending work',(
   assert.ok(review);
   assert.match(review.prepared,/notes 20000, evidence 30000/);
   assert.equal(transport.sent.length,0);
+});
+
+test('syntax correction removes trailing commas only and never guesses identity or evidence',()=>{
+  const {o}=setup();markSent(o,'t');
+  const r=workerResult(['t:c1']);r.summary='literal ,} and ,] and escaped "quote"';
+  const valid=packet(o,'t',r);
+  const raw=valid.replace(/}}$/,'},}');
+  assert.equal(repairPacketSyntax(valid),null);
+  assert.deepEqual(JSON.parse(repairPacketSyntax(raw)),JSON.parse(valid));
+  for(const bad of ['{,}','[1,,]','prefix '+raw,raw.slice(0,-1),'{"a":}'])assert.equal(repairPacketSyntax(bad),null);
+  const wrong=packet(o,'t',r,{agentId:'s'}).replace(/}}$/,'},}');
+  assert.throws(()=>o.operatorPacket('t',repairPacketSyntax(wrong)),/packet-identity-mismatch/);
+  assert.equal(o.state.tasks.t.status,'awaiting-response');
+  o.operatorPacket('t',repairPacketSyntax(raw));
+  assert.equal(o.state.tasks.t.workerReport.summary,r.summary);
 });

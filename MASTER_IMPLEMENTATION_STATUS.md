@@ -1,5 +1,8 @@
 # DRVO implementation status
 
+## v0.6.3 — syntax recovery and receipt-backed cache candidate
+Conservative trailing-comma correction, durable enqueue gate, receipt-backed cache cleanup, byte-aware sync batches and granular optional context packing. No new submission authority or schema changes. Live segmentation, real quota/load and signed installation remain pending.
+
 ## v0.6.3 — expanded mission packet candidate
 100,000-character packet envelope, 120,000-character exact prepared mission envelope, complete current-round structured report/decision and stored-reply revalidation. Ordinary commands and Auto Continue unchanged. Malformed reply repair, context segmentation, resource stress and live validation remain open; CI pending.
 

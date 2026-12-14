@@ -294,3 +294,13 @@ test('an invalid stored packet is revalidated once, then held without repeated s
   assert.equal(attempts,1); assert.equal(w.sends.length,0); assert.equal(w.tasks.u1.status,'awaiting-response');
   assert.equal(w.state('w1').lastError,'packet-invalid-fields');
 });
+
+test('syntax-only recovery preserves raw reply, values and one verified mission send',async()=>{
+  const raw=packet('u1',{summary:'literal comma,} and comma,] in evidence'}).replace(/}}$/,'},}');
+  const w=world({replies:new Map([['w1',{text:raw,turnKey:'repair'}]])});
+  w.addUnit('u1');await w.pilot.setConfig('w1',{enabled:true});await w.pilot.kick();await w.respond('w1');
+  assert.equal(w.sends.length,1);assert.equal(w.packets.length,1);
+  assert.equal(w.stored[0].text,raw);
+  assert.equal(JSON.parse(w.packets[0].raw).result.summary,'literal comma,} and comma,] in evidence');
+  assert.ok(w.logs.some(l=>l.event==='autopilot.packet-syntax-repaired'));
+});

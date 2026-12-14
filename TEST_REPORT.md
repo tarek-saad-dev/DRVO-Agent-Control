@@ -669,3 +669,6 @@ Added regression coverage for field-specific length rejection, unchanged pending
 
 ### Expanded v0.6.3 candidate tests
 Added long structured report/decision, evidence transfer and restore, mission-only command budget, and stored reply recovery regressions. Full CI and actual installed Chrome/SQL verification pending. Existing 4,000-character helper and ordinary command limit remain covered. No test success claimed before CI.
+
+### Recovery and storage regression candidate
+Added syntax-only repair and identity rejection checks, plus synthetic 50 large replies across five agents with offline/online receipts, pending-unit retention and UTF-8 batch size checks. Latest CI pending; this is not a real Chrome quota or SQL load test.
