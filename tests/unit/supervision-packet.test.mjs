@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Orchestrator, MemoryStore } from '../../src/orchestrator/orchestrator.js';
 import { SimulatedTransport } from '../../src/orchestrator/sim-transport.js';
 import { fitMissionInstruction } from '../../src/orchestrator/work-model.js';
-import { packetIdentity, parseSupervisionPacket } from '../../src/orchestrator/supervision-packet.js';
+import { packetIdentity, parseSupervisionPacket, repairPacketSyntax } from '../../src/orchestrator/supervision-packet.js';
 
 const mission = { objective: 'Fix booking', scope: 'Pricing and capacity', outOfScope: 'Unrelated infrastructure', instructions: 'Verify before completion' };
 const setup = (store = null, requirements = '') => {
@@ -39,7 +39,7 @@ test('worker result identity and fields are checked before mutating the live tas
   assert.throws(()=>o.operatorPacket('t','not json'),/packet-invalid-json/);
   assert.throws(()=>o.operatorPacket('t',packet(o,'t',workerResult(['other:c1']))),/packet-invalid-criteria/);
   assert.throws(()=>o.operatorPacket('t',packet(o,'t',{...r,mission:{scope:'other'}})),/packet-invalid-fields/);
-  assert.throws(()=>o.operatorPacket('t',packet(o,'t',{...r,summary:'x'.repeat(601)})),/packet-invalid-text-length/);
+  assert.throws(()=>o.operatorPacket('t',packet(o,'t',{...r,summary:'x'.repeat(20001)})),/packet-invalid-text-length/);
   assert.equal(o.state.tasks.t.status,'awaiting-response');
   assert.equal(o.state.tasks.t.criteria[0].state,'open');
   assert.equal(transport.sent.length,0);
@@ -462,78 +462,41 @@ test('mission instruction budget keeps required sections whole and explicitly om
   assert.throws(()=>fitMissionInstruction(['x'.repeat(4001)],[]),/mission-instruction-too-long/);
 });
 
-test('oversized owner requirements hold work without preparing or dispatching, including after restoration',async()=>{
+test('long report and owner requirements survive preparation and checkpoint restore',async()=>{
   const store=new MemoryStore();
-  const {o,transport}=setup(store);
-  o.createTask({id:'oversized',projectId:'p',title:'Large mission',executorId:'w',criteria:['All mandatory criteria'],mission,requirements:'r'.repeat(4000)});
+  const {o,transport}=setup(store,'r'.repeat(4000));
   markSent(o,'t');
-  o.operatorPacket('t',packet(o,'t',workerResult(['t:c1','t:c2'])));
+  const report={...workerResult(['t:c1','t:c2']),summary:'s'.repeat(18000),remaining:'r'.repeat(8000),proposedNext:'n'.repeat(8000),
+    refs:{repos:[],files:Array.from({length:30},(_,i)=>'path/'+i+'/'+'f'.repeat(180)),branches:[],commits:[],prs:[]},
+    tests:Array.from({length:20},(_,i)=>({name:'test '+i,result:'PASS',note:'d'.repeat(1000)}))};
+  const raw=packet(o,'t',report);
+  assert.ok(raw.length>12000 && raw.length<100000);
+  o.operatorPacket('t',raw);
   const review=pending(o,'review');
-  markSent(o,review.id);
-  o.operatorPacket(review.id,packet(o,review.id,{...reviewResult(),action:'COMPLETE'}));
-  assert.equal(o.state.tasks.oversized.status,'blocked');
-  assert.equal(o.state.tasks.oversized.blockedReason,'mission-instruction-too-long');
-  assert.equal(o.state.tasks.oversized.prepared,null);
-  assert.equal(o.state.tasks.oversized.attempts,0);
-  assert.match(o.nextAction('oversized').text,/Nothing sent.*split the mission/);
-  await assert.rejects(async()=>o.beginOperatorSend('oversized','w'),/not-awaiting-send/);
+  assert.ok(review.prepared.length>4000 && review.prepared.length<=120000);
+  assert.deepEqual(o.state.tasks.t.workerReport.refs,report.refs);
+  assert.deepEqual(o.state.tasks.t.workerReport.tests,report.tests);
+  assert.ok(review.prepared.includes(report.summary));
+  assert.ok(review.prepared.includes(report.refs.files.at(-1)));
+  assert.ok(review.prepared.includes(report.tests.at(-1).note));
   await o.flush();
   const restored=await Orchestrator.restore({store,transport});
-  assert.equal(restored.state.tasks.oversized.status,'blocked');
-  assert.equal(restored.state.tasks.oversized.prepared,null);
+  assert.equal(restored.state.tasks.t.workerReport.remaining,report.remaining);
+  assert.equal(restored.state.tasks[review.id].prepared,review.prepared);
+  markSent(restored,review.id);
+  const decision={...reviewResult(),action:'COMPLETE',notes:'n'.repeat(15000),evidence:'e'.repeat(25000)};
+  restored.operatorPacket(review.id,packet(restored,review.id,decision));
+  assert.equal(restored.state.tasks[review.id].supervisorDecision.evidence,decision.evidence);
+  assert.equal(restored.rootStatus('t'),'accepted');
   assert.equal(transport.sent.length,0);
 });
 
-test('oversized latest worker report cannot disappear from a supervisor review',async()=>{
-  const store=new MemoryStore();
-  const {o,transport}=setup(store,'r'.repeat(2000));
-  markSent(o,'t');
-  const report={...workerResult(['t:c1','t:c2']),summary:'s'.repeat(600),remaining:'r'.repeat(300),proposedNext:'n'.repeat(300)};
-  o.operatorPacket('t',packet(o,'t',report));
-  const review=Object.values(o.state.tasks).find(u=>u.kind==='review');
-  assert.ok(review);
-  assert.equal(review.status,'blocked');
-  assert.equal(review.blockedReason,'mission-instruction-too-long');
-  assert.equal(review.prepared,null);
-  assert.equal(review.attempts,0);
-  assert.equal(o.state.tasks.t.workerReport.summary,report.summary);
-  assert.notEqual(o.rootStatus('t'),'accepted');
-  await assert.rejects(async()=>o.beginOperatorSend(review.id,'s'),/not-awaiting-send/);
-  await o.flush();
-  const restored=await Orchestrator.restore({store,transport});
-  assert.equal(restored.state.tasks[review.id].status,'blocked');
-  assert.equal(restored.state.tasks.t.workerReport.summary,report.summary);
-  assert.equal(transport.sent.length,0);
-});
-
-test('oversized review cannot strand the next eligible worker at a shared supervisor',async()=>{
-  const store=new MemoryStore();
-  const {o,transport}=setup(store,'r'.repeat(2000));
-  o.addAgent({id:'w2',projectId:'p',role:'executor',adapterId:'chrome-chatgpt'});
-  o.setAgentSupervisor('w2','s');
-  o.createTask({id:'second',projectId:'p',title:'Short mission',executorId:'w2',criteria:['Independent check'],mission});
-  const pkg=(id,result)=>JSON.stringify({...packetIdentity(o.state.tasks[id],o.state.tasks[o.state.tasks[id].rootId]),result});
-  // Pause the supervisor so both reviews queue before a single resume event.
-  o.pause('s','test');
-  markSent(o,'t');
-  o.operatorPacket('t',packet(o,'t',{...workerResult(['t:c1','t:c2']),summary:'s'.repeat(600),remaining:'r'.repeat(300),proposedNext:'n'.repeat(300)}));
-  markSent(o,'second');
-  o.operatorPacket('second',pkg('second',workerResult(['second:c1'])));
-  o.resume('s');
-  const q=o.supervisorQueues().s;
-  assert.equal(q.current.rootId,'second');
-  assert.equal(q.held.length,1);
-  assert.equal(q.held[0].rootId,'t');
-  assert.equal(q.held[0].reason,'mission-instruction-too-long');
-  const first=o.state.tasks[q.held[0].unitId];
-  assert.equal(first.prepared,null);
-  assert.equal(first.attempts,0);
-  assert.equal(o.state.tasks[q.current.unitId].status,'awaiting-operator');
-  await o.flush();
-  const restored=await Orchestrator.restore({store,transport});
-  assert.equal(restored.supervisorQueues().s.current.rootId,'second');
-  assert.equal(restored.supervisorQueues().s.held[0].rootId,'t');
-  assert.equal(transport.sent.length,0);
+test('expanded instruction envelope never clips required evidence',()=>{
+  assert.throws(()=>fitMissionInstruction(['x'.repeat(120001)],[],120000),/mission-instruction-too-long/);
+  const required='x'.repeat(110000);
+  const result=fitMissionInstruction([required],['y'.repeat(15000),'short context'],120000);
+  assert.ok(result.includes(required)); assert.ok(result.includes('short context'));
+  assert.match(result,/secondary context omitted/);
 });
 
 test('owner supervisor defaults are versioned, scoped, persistent and never mutate active missions',async()=>{
@@ -593,7 +556,7 @@ test('shared project memory reuses accepted work across agents without sharing o
   assert.match(prepared,/Price verified/);
   assert.match(prepared,/"independentlyVerified":false/);
   assert.doesNotMatch(prepared,/FOREIGN_SECRET_FIXTURE|UNFINISHED_FIXTURE/);
-  assert.ok(prepared.length<=4000);
+  assert.ok(prepared.length<=120000);
   assert.equal(o.state.tasks.followup.criteria[0].state,'open');
   await o.flush();
   const restored=await Orchestrator.restore({store,transport});
@@ -703,4 +666,38 @@ test('supervisor inbox routes exact pending reports and rejects foreign assignme
   assert.equal(o.supervisorInboxPacket('s',decision).rootId,'t');
   assert.equal(o.rootStatus('t'),'accepted');
   assert.equal(transport.sent.length,0);
+});
+
+
+test('packet length errors identify the exact field and preserve pending work',()=>{
+  const {o,transport}=setup();
+  assert.match(o.state.tasks.t.prepared,/summary 20000/);
+  assert.match(o.state.tasks.t.prepared,/remaining\/proposedNext 10000/);
+  markSent(o,'t');
+  const result=workerResult(['t:c1']);
+  assert.throws(()=>o.operatorPacket('t',packet(o,'t',{...result,summary:'x'.repeat(20001)})),/packet-invalid-text-length:result.summary:20001:20000/);
+  assert.throws(()=>o.operatorPacket('t',packet(o,'t',{...result,remaining:'x'.repeat(10001)})),/packet-invalid-text-length:result.remaining:10001:10000/);
+  assert.throws(()=>o.operatorPacket('t',packet(o,'t',{...result,summary:' '})),/packet-invalid-text-length:result.summary:0:20000/);
+  assert.equal(o.state.tasks.t.status,'awaiting-response');
+  assert.equal(o.state.tasks.t.criteria[0].state,'open');
+  o.operatorPacket('t',packet(o,'t',result));
+  const review=pending(o,'review');
+  assert.ok(review);
+  assert.match(review.prepared,/notes 20000, evidence 30000/);
+  assert.equal(transport.sent.length,0);
+});
+
+test('syntax correction removes trailing commas only and never guesses identity or evidence',()=>{
+  const {o}=setup();markSent(o,'t');
+  const r=workerResult(['t:c1']);r.summary='literal ,} and ,] and escaped "quote"';
+  const valid=packet(o,'t',r);
+  const raw=valid.replace(/}}$/,'},}');
+  assert.equal(repairPacketSyntax(valid),null);
+  assert.deepEqual(JSON.parse(repairPacketSyntax(raw)),JSON.parse(valid));
+  for(const bad of ['{,}','[1,,]','prefix '+raw,raw.slice(0,-1),'{"a":}'])assert.equal(repairPacketSyntax(bad),null);
+  const wrong=packet(o,'t',r,{agentId:'s'}).replace(/}}$/,'},}');
+  assert.throws(()=>o.operatorPacket('t',repairPacketSyntax(wrong)),/packet-identity-mismatch/);
+  assert.equal(o.state.tasks.t.status,'awaiting-response');
+  o.operatorPacket('t',repairPacketSyntax(raw));
+  assert.equal(o.state.tasks.t.workerReport.summary,r.summary);
 });

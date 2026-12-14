@@ -23,6 +23,7 @@
 
 import { parseSupervisionPacket, supervisionPacketUnitId, validateSupervisorAction, HOLD_ACTIONS, assessWorkerEvidence } from './supervision-packet.js';
 import { usesPlanPacket } from './mission-plan.js';
+import { REPORT_LIMITS as L, MISSION_INSTRUCTION_MAX } from '../lib/mission-limits.js';
 import { ADAPTERS, supports } from '../adapters/capabilities.js';
 import { parseMockResponse, buildInstruction, buildHandover, emptyRefs, textHash, normalizeMission, validateMissionPlan } from './work-model.js';
 
@@ -1193,7 +1194,7 @@ export class Orchestrator {
     const live = !this.#autonomous(this.state.agents[u.agentId]);
     switch (u.status) {
       case 'awaiting-approval': return { actor: 'operator', text: `Approve dispatch of ${u.kind} ${u.id}`, unitId: u.id };
-      case 'blocked': return { actor: 'operator', text: u.blockedReason==='mission-instruction-too-long' ? 'Instruction exceeds the 4000-character limit. Nothing sent. Preserve this checkpoint; split the mission or create a smaller replacement mission rather than dropping required instructions.' : `Blocked: ${u.blockedReason}`, unitId: u.id };
+      case 'blocked': return { actor: 'operator', text: u.blockedReason==='mission-instruction-too-long' ? `Instruction exceeds the ${MISSION_INSTRUCTION_MAX}-character limit. Nothing sent. Preserve this checkpoint; split the mission or create a smaller replacement mission rather than dropping required instructions.` : `Blocked: ${u.blockedReason}`, unitId: u.id };
       case 'awaiting-operator': return { actor: 'operator', text: `Send the prepared ${u.kind} instruction to ${who} (per-send confirmation)`, unitId: u.id, prepared: true };
       case 'awaiting-response': return live ? { actor: 'operator', text: `Record ${who}'s ${u.kind === 'review' ? 'review verdict' : 'result'} with evidence`, unitId: u.id, record: true } : { actor: u.kind === 'review' ? 'supervisor' : 'executor', text: `${who} is working`, unitId: u.id };
       case 'dispatching': return { actor: 'system', text: `Dispatching to ${who}`, unitId: u.id };
@@ -1630,16 +1631,16 @@ export class Orchestrator {
       if (root.mission) {
         task.workerReport = {
           unitId: task.id, round: task.round, agentId: agent.id, missionVersion: root.mission.version,
-          source, summary: String(r.summary || task.response?.text || r.evidence || 'No summary supplied').slice(0,600),
-          remaining: String(r.remaining || '').slice(0,300), proposedNext: String(r.proposedNext || '').slice(0,300),
+          source, summary: String(r.summary || task.response?.text || r.evidence || 'No summary supplied').slice(0,L.summary),
+          remaining: String(r.remaining || '').slice(0,L.remaining), proposedNext: String(r.proposedNext || '').slice(0,L.proposedNext),
           // Keep current-round evidence separate from the accumulated task evidence.
-          refs: Object.fromEntries(Object.keys(emptyRefs()).map(k=>[k, (r.refs?.[k] || []).slice(0,4).map(v=>String(v).slice(0,150))])),
-          tests: (r.tests || []).slice(0,10).map(t=>({name:String(t.name || '').slice(0,120),result:String(t.result || '').slice(0,12),note:String(t.note || '').slice(0,150)})),
+          refs: Object.fromEntries(Object.keys(emptyRefs()).map(k=>[k, (r.refs?.[k] || []).slice(0,L.refs).map(v=>String(v).slice(0,L.refLength))])),
+          tests: (r.tests || []).slice(0,L.tests).map(t=>({name:String(t.name || '').slice(0,L.testName),result:String(t.result || '').slice(0,12),note:String(t.note || '').slice(0,L.testNote)})),
         };
       }
       for (const c of root.criteria) {
         const item = task.checklist.find((i) => i.text === c.text);
-        if (item?.done && c.state !== 'verified') this.#setCriterion(c, 'claimed', { kind: 'executor-claim', by: agent.id, source, note: r.summary || r.evidence || 'claimed complete', ref: task.id });
+        if (item?.done && c.state !== 'verified') this.#setCriterion(c, 'claimed', { kind: 'executor-claim', by: agent.id, source, note: evidencePreview(r.summary || r.evidence || 'claimed complete'), ref: task.id });
       }
       this.#set(task, allDone ? 'completed' : 'failed', allDone ? {} : { code: 'checklist-incomplete' });
       if (root.mission && task.supervisorId) {
@@ -1739,7 +1740,7 @@ export class Orchestrator {
       if (!root.cancelled && fingerprint) root.supervisionProgress = { round: parent.round, fingerprint };
       reviewTask.supervisorDecision = { action, requestedAction: r.action || null, unitId: reviewTask.id, workerUnitId: parent.id, round: reviewTask.round,
         agentId: reviewTask.agentId, missionVersion: root.mission.version, verdict: r.verdict,
-        source, notes: String(r.notes || '').slice(0,600), evidence: String(evidenceNote || '').slice(0,500) };
+        source, notes: String(r.notes || '').slice(0,L.notes), evidence: String(evidenceNote || '').slice(0,L.evidence) };
       reviewTask.supervisorDecision.evidenceAssessment=assessWorkerEvidence(report,root.tests);
       if(report?.commitEvidence) reviewTask.supervisorDecision.commitEvidence={...report.commitEvidence};
       if (root.cancelled) {
@@ -1751,14 +1752,14 @@ export class Orchestrator {
       this.#emit('supervisor.decision', { taskId: parent.id, rootId: root.id, action, audit: true });
       if (HOLD_ACTIONS.includes(action)) {
         parent.approved = false;
-        for (const c of reviewed) if (c.state === 'under-review') this.#setCriterion(c, 'claimed', { kind: 'supervisor-hold', by: reviewTask.agentId, source, note: r.notes, ref: reviewTask.id });
+        for (const c of reviewed) if (c.state === 'under-review') this.#setCriterion(c, 'claimed', { kind: 'supervisor-hold', by: reviewTask.agentId, source, note: evidencePreview(r.notes), ref: reviewTask.id });
         this.addBlocker(root.id, action + ': ' + (noProgress ? 'Repeated worker report with no new criteria. Owner decision required.' : (r.notes || 'Owner decision required')));
         return;
       }
     }
     if (r.verdict === 'approved') {
       parent.approved = true;
-      for (const c of reviewed) this.#setCriterion(c, 'verified', { kind: 'supervisor-review', by: reviewTask.agentId, source, note: evidenceNote, ref: reviewTask.id });
+      for (const c of reviewed) this.#setCriterion(c, 'verified', { kind: 'supervisor-review', by: reviewTask.agentId, source, note: evidencePreview(evidenceNote), ref: reviewTask.id });
       this.#recordContext(parent, 'approved');
       // a contract published by this task becomes agreed once its work is accepted
       const p = this.state.projects[root.projectId];
@@ -1783,10 +1784,10 @@ export class Orchestrator {
       // a rework verdict never verifies anything unless the criteria needing rework are identified
       const affected = named.length ? named : reviewed;
       const ok = reviewed.filter((c) => !affected.includes(c));
-      for (const c of affected) this.#setCriterion(c, 'rework', { kind: 'supervisor-rework', by: reviewTask.agentId, source, note: notes, ref: reviewTask.id });
+      for (const c of affected) this.#setCriterion(c, 'rework', { kind: 'supervisor-rework', by: reviewTask.agentId, source, note: evidencePreview(notes), ref: reviewTask.id });
       // A named correction must not redo the other claims or grant them unearned credit.
       // They remain claimed and join the next review alongside the corrected criteria.
-      for (const c of ok) this.#setCriterion(c, root.mission ? 'claimed' : 'verified', { kind: root.mission ? 'review-deferred' : 'supervisor-review', by: reviewTask.agentId, source, note: root.mission ? 'Review deferred until the targeted correction is returned: ' + notes : `accepted in partial review: ${notes}`, ref: reviewTask.id });
+      for (const c of ok) this.#setCriterion(c, root.mission ? 'claimed' : 'verified', { kind: root.mission ? 'review-deferred' : 'supervisor-review', by: reviewTask.agentId, source, note: evidencePreview(root.mission ? 'Review deferred until the targeted correction is returned: ' + notes : `accepted in partial review: ${notes}`), ref: reviewTask.id });
       this.#emit('supervisor.rework', { taskId: parent.id, rootId: root.id, notes, criteria: affected.length, audit: true });
       if ((root.reworkRounds || 0) + 1 > this.limits.maxReworkRounds) { this.#emit('supervisor.rework-limit', { taskId: parent.id, audit: true }); if (root.mission) this.addBlocker(root.id, 'Supervisor correction limit reached. Owner decision required.'); return; }
       root.reworkRounds = (root.reworkRounds || 0) + 1;
@@ -1962,6 +1963,12 @@ function newProject(id, name, mock, at) {
 function rootFields({ requirements = null, mission = null, writes = [], needsContracts = [], parentTaskId = null }) {
   const contract = normalizeMission(mission);
   return { ...(contract ? { mission: contract } : {}), requirements: requirements ? String(requirements).slice(0, 8000) : '', writes: [...writes], needsContracts: [...needsContracts], parentTaskId, blockers: [], refs: emptyRefs(), tests: [], commands: [] };
+}
+
+// The full report/decision is stored on its source unit. Criterion records point to it.
+function evidencePreview(value) {
+  const s=String(value || '');
+  return s.length<=1000 ? s : s.slice(0,950)+' [Full evidence on referenced unit]';
 }
 
 function mergeRefs(into, refs) {

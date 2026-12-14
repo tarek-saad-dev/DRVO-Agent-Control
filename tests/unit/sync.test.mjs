@@ -259,3 +259,55 @@ test('rejected snapshot write cannot advance the persisted fingerprint',async()=
  assert.equal(c._local.syncOutbox.length,2);
  assert.notEqual(c._local.syncOutbox[0].key,c._local.syncOutbox[1].key);
 });
+
+test('large reply cache removes only receipt-confirmed redundant completed copies',async()=>{
+  globalThis.chrome=mkChrome();
+  chrome._local.backendToken='test-token';
+  const sync=await import('../../src/lib/sync.js?large-replies');
+  const tasks={};chrome._local['orchestrator.v2']={tasks};
+  let online=false;const batches=[];
+  globalThis.fetch=async(url,init)=>{
+    if(!online)throw Error('offline');
+    const events=JSON.parse(init.body).events;batches.push(new TextEncoder().encode(init.body).length);
+    return {ok:true,json:async()=>({results:events.map(e=>({key:e.key,status:'applied'}))})};
+  };
+  for(let i=0;i<50;i++){
+    const agentId='agent'+(i%5),unitId='unit'+i,turnKey='turn'+i,conversationId='c'+agentId;
+    tasks[unitId]={status:i===0?'awaiting-response':'completed'};
+    const entry={agentId,unitId,turnKey,conversationId,text:'x'.repeat(95000),truncated:false};
+    await sync.cacheCapturedReply(agentId,entry);
+    assert.equal(await sync.enqueue('agent.reply',{...entry,content:entry.text,text:undefined},'reply:'+conversationId+':'+turnKey),true);
+  }
+  const count=()=>Object.values(chrome._local.agentReplies).flat().length;
+  await sync.flush();assert.equal(count(),50);assert.equal(chrome._local.syncOutbox.length,50);
+  online=true;await sync.flush();
+  assert.equal(chrome._local.syncOutbox.length,0);assert.equal(count(),11);
+  assert.ok(Object.values(chrome._local.agentReplies).flat().some(r=>r.unitId==='unit0'));
+  assert.ok(batches.length>1 && batches.every(n=>n<=4*1024*1024));
+});
+
+test('receipt cache budget is global and never evicts unconfirmed or unresolved turns',async()=>{
+  const {trimCapturedReplyCache}=await import('../../src/lib/sync.js?cache-budget');
+  const cache={},tasks={};
+  for(let i=0;i<30;i++){
+    const unitId='u'+i;tasks[unitId]={status:i===0?'awaiting-response':'completed'};
+    cache['a'+i]=[{unitId,text:'x'.repeat(95000),synced:i!==1,at:i}];
+  }
+  const rows=Object.values(trimCapturedReplyCache(cache,tasks)).flat();
+  assert.ok(rows.some(r=>r.unitId==='u0'));assert.ok(rows.some(r=>r.unitId==='u1'));
+  assert.ok(rows.some(r=>r.unitId==='u29'));
+  const disposable=rows.filter(r=>r.synced&&tasks[r.unitId].status==='completed');
+  assert.ok(disposable.length<=11);
+  assert.ok(new TextEncoder().encode(JSON.stringify(disposable)).length<=1024*1024);
+});
+test('a captured turn cannot be overwritten with different content or assignment',async()=>{
+  globalThis.chrome=mkChrome();
+  const sync=await import('../../src/lib/sync.js?turn-conflict');
+  const original={agentId:'a',unitId:'u',conversationId:'c',turnKey:'k',text:'original'};
+  await sync.cacheCapturedReply('a',original);
+  await sync.cacheCapturedReply('a',original);
+  await assert.rejects(sync.cacheCapturedReply('a',{...original,text:'different'}),/reply-turn-conflict/);
+  await assert.rejects(sync.cacheCapturedReply('a',{...original,unitId:'other'}),/reply-turn-conflict/);
+  assert.equal(chrome._local.agentReplies.a.length,1);
+  assert.equal(chrome._local.agentReplies.a[0].text,'original');
+});
