@@ -33,13 +33,24 @@ export function initProjectOnboarding({call,el,state,onProjectReady,existingTeam
     const connectSaved=btn('Choose team',()=>{if(busy||!picker.value)return;dlg.close();if(!onExistingTeam(picker.value)){dlg.showModal();say('This team is no longer available. Refresh and try again.',true);}},{class:'primary',disabled:true,'data-testid':'onboarding-existing-next'});
     const existing=el('div',{class:'onboarding-instructions',hidden:true},el('strong',null,'Already registered?'),note('Choose a known project to reuse its registered conversations. No messages are sent.'),picker,connectSaved);
     if(!saved.length)existing.append(note('No eligible registered teams. Create a local project and connect its open saved chats below.'));
-    picker.addEventListener('change',()=>{connectSaved.disabled=!picker.value;});
-    mode.addEventListener('change',()=>{existing.hidden=mode.value!=='existing';});
-    const form=el('form',{class:'onboarding-form'},el('label',null,'How do you want to start?',mode),existing,el('label',null,'Project name',name),
-      el('label',null,'Project goal (optional)',goal),el('details',{class:'onboarding-optional'},el('summary',null,'Optional worker names'),el('label',null,'Planned workers (optional, one per line)',workers)),
-      note('Create a local project first, then connect its saved chats. You can start with just a supervisor.'),el('button',{type:'submit',class:'primary','data-testid':'onboarding-create'},'Create project & continue'));
+    const manual=el('div',{class:'onboarding-form','data-testid':'onboarding-manual'},
+      el('label',null,'Project name',name),el('label',null,'Project goal (optional)',goal),
+      el('details',{class:'onboarding-optional'},el('summary',null,'Optional worker names'),el('label',null,'Planned workers (optional, one per line)',workers)),
+      note('Create a local project first, then connect its saved chats. You can start with just a supervisor.'),
+      el('button',{type:'submit',class:'primary','data-testid':'onboarding-create'},'Create project & continue'));
+    function updateMode(){
+      const reuse=mode.value==='existing'&&!!picker.value;
+      existing.hidden=mode.value!=='existing';
+      connectSaved.disabled=!picker.value;
+      manual.hidden=reuse;
+      name.disabled=reuse;goal.disabled=reuse;workers.disabled=reuse;
+    }
+    picker.addEventListener('change',updateMode);
+    mode.addEventListener('change',updateMode);
+    const form=el('form',{class:'onboarding-form'},el('label',null,'How do you want to start?',mode),existing,manual);
+    updateMode();
     form.addEventListener('submit',async e=>{
-      e.preventDefault();if(busy)return;
+      e.preventDefault();if(busy||(mode.value==='existing'&&picker.value))return;
       const n=name.value.trim(),roles=workers.value.split('\n').map(v=>v.trim()).filter(Boolean);
       if(!n||roles.length>8||roles.some(v=>v.length>60)){say('Enter a name and up to 8 worker names (60 characters each).',true);return;}
       lock(true);say('Creating local project…');
@@ -82,7 +93,7 @@ export function initProjectOnboarding({call,el,state,onProjectReady,existingTeam
           }catch{return [];}
           return [{id:t.id,url:c.canonicalUrl,title:t.title||'ChatGPT conversation'}];
         });
-        tabs.replaceChildren(el('option',{value:''},choices.length?'Choose saved conversation':'No eligible saved project chats'),...choices.map(t=>el('option',{value:String(t.id)},t.title+' · '+t.url)));
+        tabs.replaceChildren(el('option',{value:''},choices.length?'Choose saved conversation':'No eligible saved project chats'),...choices.map(t=>el('option',{value:String(t.id),title:t.url},t.title+' · '+t.url.slice(-8))));
         if(choices.some(t=>String(t.id)===previous))tabs.value=previous;
         hint.textContent=choices.length?'Only compatible saved ChatGPT Project chats are listed.':'Create/open a saved chat inside the intended ChatGPT Project, then refresh.';
         update();
@@ -96,7 +107,12 @@ export function initProjectOnboarding({call,el,state,onProjectReady,existingTeam
       el('details',{class:'onboarding-optional'},el('summary',null,'Need to create or prepare a chat?'),
         note(sv?'Create a different saved chat inside the supervisor’s ChatGPT Project.':plan.mode==='new'?'Create a Project in ChatGPT and a saved conversation inside it.':'Open the existing ChatGPT Project and its supervisor chat.'),
         note('This optional starting message can be reviewed and submitted manually. DRVO does not send it.'),prompt,btn('Copy starting message',async()=>{try{await navigator.clipboard.writeText(prompt.value);say('Starting message copied.');}catch{prompt.focus();prompt.select();say('Press Ctrl+C to copy the selected text.');}},{class:'ghost'})));
-    name.addEventListener('input',update);tabs.addEventListener('change',update);
+    name.addEventListener('input',update);
+    tabs.addEventListener('change',()=>{
+      const selected=choices.find(t=>String(t.id)===tabs.value);
+      if(sv&&!name.value.trim()&&selected)name.value=selected.title.slice(0,60);
+      update();
+    });
     form.addEventListener('submit',async e=>{
       e.preventDefault();if(busy)return;
       const selected=choices.find(t=>String(t.id)===tabs.value);if(!selected||!name.value.trim())return;

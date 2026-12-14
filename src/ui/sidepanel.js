@@ -554,26 +554,26 @@ const AUTOPILOT_ERROR = {
   'orchestration-paused': 'Orchestration is paused',
 };
 
-function autoPilotBox(a) {
+function autoPilotBox(a, {prefix='autopilot', compact=false}={}) {
   const cfg = { ...AUTOPILOT_DEFAULTS, ...(state.autopilot.config[a.id] || {}) };
   const rt = state.autopilot.runtime[a.id] || {};
   const setCfg = (patch) => call('autoPilotConfig', { agentId: a.id, patch }).catch(showErr);
   const toggle = el('label', { class: 'check ac-toggle' },
-    el('input', { type: 'checkbox', 'data-testid': 'autopilot-enabled', checked: cfg.enabled, onchange: (e) => setCfg({ enabled: e.target.checked }) }),
+    el('input', { type: 'checkbox', 'data-testid': prefix+'-enabled', checked: cfg.enabled, onchange: (e) => setCfg({ enabled: e.target.checked }) }),
     'Auto Pilot');
-  if (!cfg.enabled) return el('div', { class: 'ac off', 'data-testid': 'autopilot' }, toggle);
+  if (!cfg.enabled) return el('div', { class: 'ac off', 'data-testid': prefix }, toggle);
   const packetInfo = rt.lastPacket ? ` · last packet ${rt.lastPacket.status} ${new Date(rt.lastPacket.at).toLocaleTimeString()}` : '';
   const status = rt.lastReplyAt
     ? `Last reply ${new Date(rt.lastReplyAt).toLocaleTimeString()}${rt.awaitingReply ? ' · awaiting reply' : ''}${packetInfo}`
     : 'No reply captured yet';
-  return el('div', { class: 'ac', 'data-testid': 'autopilot' },
+  return el('div', { class: 'ac', 'data-testid': prefix },
     toggle,
-    el('div', { class: 'muted small' }, 'Auto Pilot — sends prepared mission instructions and feeds replies back to the orchestrator as supervision packets. The supervisor decides every next step.'),
+    compact ? null : el('div', { class: 'muted small' }, 'Auto Pilot — sends prepared mission instructions and feeds replies back to the orchestrator as supervision packets. The supervisor decides every next step.'),
     el('label', null, 'Maximum auto steps',
-      el('input', { type: 'number', min: String(AUTOPILOT_LIMITS.stepsMin), max: String(AUTOPILOT_LIMITS.stepsMax), value: String(cfg.maxSteps), 'data-testid': 'autopilot-maxsteps', onchange: (e) => setCfg({ maxSteps: Number(e.target.value) }) })),
-    el('div', { class: 'small ac-line' }, el('span', null, 'Status ', el('strong', { 'data-testid': 'autopilot-status' }, `${status} · ${rt.stepsUsed || 0}/${cfg.maxSteps} steps`))),
-    rt.lastReplyPreview ? el('div', { class: 'small muted', 'data-testid': 'autopilot-preview', dir: 'auto' }, rt.lastReplyPreview) : null,
-    rt.lastError ? el('div', { class: 'review small', 'data-testid': 'autopilot-error' }, AUTOPILOT_ERROR[rt.lastError] || rt.lastError) : null);
+      el('input', { type: 'number', min: String(AUTOPILOT_LIMITS.stepsMin), max: String(AUTOPILOT_LIMITS.stepsMax), value: String(cfg.maxSteps), 'data-testid': prefix+'-maxsteps', onchange: (e) => setCfg({ maxSteps: Number(e.target.value) }) })),
+    el('div', { class: 'small ac-line' }, el('span', null, 'Status ', el('strong', { 'data-testid': prefix+'-status' }, `${status} · ${rt.stepsUsed || 0}/${cfg.maxSteps} steps`))),
+    !compact && rt.lastReplyPreview ? el('div', { class: 'small muted', 'data-testid': prefix+'-preview', dir: 'auto' }, rt.lastReplyPreview) : null,
+    rt.lastError ? el('div', { class: 'review small', 'data-testid': prefix+'-error' }, AUTOPILOT_ERROR[rt.lastError] || rt.lastError) : null);
 }
 
 async function loadContinuation(agentId) {
@@ -1233,6 +1233,6 @@ load().then(async () => {
   try { state.orch = await call('orchStatus'); } catch { /* engine loading */ }
   call('checkUpdate').catch(() => {}).finally(renderDeploy);
   renderDeploy();
-  if (isWorkspace) ws = initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction, importSupervisionPacket, openSupervisorInbox, createMissionDialog, navigateWorkspace });
+  if (isWorkspace) ws = initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction, importSupervisionPacket, openSupervisorInbox, createMissionDialog, navigateWorkspace, renderProjectAutoPilot:a=>autoPilotBox(a,{prefix:'project-autopilot',compact:true}) });
   renderAll();
 });
