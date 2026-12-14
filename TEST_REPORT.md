@@ -685,3 +685,6 @@ First full regression: 20 browser reliability checks passed, 264 unit tests pass
 
 ### v0.6.7 candidate
 Live v0.6.6 log showed expected 6908 vs observed 6912 normalized chars and no click. New local browser tests exercise four added direction marks, severe truncation refusal, unchanged strict legacy path and existing-draft protection. No live send or CI result claimed yet.
+
+### Agent Loop v0.6.9 candidate
+New relay tests cover full multiline forwarding, alternating routing, verified generation/READY, duplicate suppression, stop, restart and the supervisor completion token. Existing Auto Continue implementation and policy are unchanged. Local mock/CI verification required before release; no live result claimed.

@@ -31,6 +31,9 @@ import { checkReloadReadiness, inspectDeployment, chromeDeps } from '../lib/upda
 import { HOLD_KEY, extensionUpdateJob, holdForVersion, updateIsIdle } from '../lib/inline-update.js';
 import { createAutoContinue, rolloverText, ROLLOVER_REPLIES } from '../lib/auto-continue.js';
 import { createAutoPilot, AUTOPILOT_LIMITS } from '../lib/auto-pilot.js';
+import { createRelay } from '../lib/relay.js';
+import { AC_LIMITS } from '../lib/auto-continue.js';
+import { agentPayload } from '../lib/sync.js';
 import { pageAgent, SELECTORS } from '../adapters/page-agent.js';
 
 chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -114,7 +117,7 @@ const readinessMonitor = createReadinessMonitor({
   getAgent,
   isBusy: engine.isBusy,
   publish: publishReadiness,
-  onSample: (agentId, sample) => { autoContinue.onSample(agentId, sample); autoPilot.onSample(agentId, sample); },
+  onSample: (agentId, sample) => { autoContinue.onSample(agentId, sample); autoPilot.onSample(agentId, sample); void relay.onSample(agentId, sample).catch(console.error); },
   onOrphanHint: () => resyncReadinessSoon(),
 });
 
@@ -261,6 +264,94 @@ const autoPilot = createAutoPilot({
 });
 autoPilot.ready().then(() => autoPilot.kick()).catch(console.error);
 
+// Agent Loop is only a bounded relay between two explicitly selected conversations.
+// Existing Auto Continue and Task Management retain ownership of their own agents.
+const RELAY_KEY = 'agentLoop';
+function hasOpenTask(o,id){
+  return Object.values(o.state.tasks).some(t=>t.id===t.rootId && (t.agentId===id||t.supervisorId===id) &&
+    !['accepted','cancelled'].includes(o.rootStatus(t.id)));
+}
+async function relayConflict(id){
+  const {runs}=await autoContinue.snapshot();
+  return ['running','paused'].includes(runs[id]?.status)||engine.isBusy(id)||hasOpenTask(await getOrch(),id);
+}
+const relay = createRelay({
+  load:async()=> (await chrome.storage.session.get(RELAY_KEY))[RELAY_KEY],
+  save:r=>chrome.storage.session.set({[RELAY_KEY]:r}),
+  agent:getAgent,
+  check:async(r,peer,a)=>{
+    if(await currentUpdateHold()||inlineUpdateAction)return 'update-pending';
+    if(await relayConflict(peer.id))return 'agent-used-by-another-workflow';
+    if(a.targetId==='chatgpt'&&!(await getSettings()).liveEnabled)return 'live-disabled';
+    const b=await resolveBinding(a,chromeAdapter);
+    return b.ok?null:b.code==='tab-loading'?null:b.code;
+  },
+  gate:async a=>{
+    if(a.targetId!=='chatgpt')return {};
+    const waitMs=LIMITS.liveMinIntervalMs-(Date.now()-(a.lastLiveSubmitAt||0));
+    return waitMs>0?{reason:'live-rate-limited',waitMs}:{};
+  },
+  send:async(id,command)=>{
+    await storageGuard();
+    if(!relay.owns(id))return {status:'stopped',code:'operator'};
+    // Same engine, same verification and long-message bound; never flatten a reply.
+    return engine.submit(id,command,{liveConfirmed:true,preparedMission:true},chromeAdapter);
+  },
+  sample:id=>readinessMonitor.sampleNow(id),
+  capture:id=>captureLastReply(id),
+  seenReply:async(peer,turnKey)=>(((await chrome.storage.local.get(REPLIES_KEY))[REPLIES_KEY]||{})[peer.id]||[])
+    .some(r=>r.conversationId===peer.conversationId&&r.turnKey===turnKey),
+  storeReply,
+  cancelSend:id=>engine.stop(id),
+  log:(event,msg)=>log(event,msg),
+  settleMs:4000,
+  roundLimit:AC_LIMITS.cyclesMax,
+});
+relay.ready().then(()=>readinessMonitor.sync()).then(()=>relay.kick()).catch(console.error);
+
+async function assertRelayFree(id){
+  await relay.ready();
+  if(relay.owns(id))throw Error('Stop Agent Loop before using this conversation in another workflow.');
+}
+async function prepareRelayPair(supervisorUrl,workerUrl){
+  const urls=[supervisorUrl,workerUrl].map(classifyUrl);
+  if(urls.some(u=>!u.ok))throw Error('Enter two valid conversation links.');
+  if(urls[0].targetId!==urls[1].targetId)throw Error('Both chats must use the same supported adapter.');
+  assertChatProjectPair(urls[0].canonicalUrl,urls[1].canonicalUrl);
+  if(urls[0].targetId==='chatgpt'&&!(await getSettings()).liveEnabled)throw Error('Enable Live sends in Settings first.');
+  const registry=await getAgents(), peers=[];
+  // Validate both links and any existing ownership before registering anything.
+  for(const u of urls){
+    const adapter=adapterForTarget(u.targetId);
+    if(!['unattendedSubmission','readResponse','agentCommunication'].every(c=>supports(adapter?.id,c)))throw Error('Unsupported conversation adapter.');
+    if(!(await chromeAdapter.hasPermission(u.canonicalUrl)))throw Error('Grant site access in Settings first.');
+    const reg=registry.find(a=>sameConversation(a.conversationUrl,u));
+    if(reg&&(reg.review||await relayConflict(reg.id)))throw Error('A selected chat has an active task, Auto Continue run or needs review.');
+    const tabs=await chromeAdapter.findTabsByCanonicalUrl(u.canonicalUrl);
+    if(tabs.length>1)throw Error('Close duplicate tabs for the selected conversation.');
+    peers.push({u,reg,tab:tabs[0]||null});
+  }
+  const result=[];
+  for(let i=0;i<peers.length;i++){
+    const {u,reg}=peers[i];
+    const tab=peers[i].tab||await chromeAdapter.openConversation(u.canonicalUrl);
+    if(!tab||!sameConversation(tab.pendingUrl||tab.url||'',u))throw Error('Could not open the exact conversation.');
+    if(tab.discarded||tab.frozen)throw Error('Open the discarded or frozen conversation first.');
+    const actual=classifyUrl(tab.url||tab.pendingUrl||'');
+    const loading=tab.status!=='complete'||!sameConversation(tab.url||'',u);
+    let a=reg||await addAgent({name:i===0?'Loop Supervisor':'Loop Worker',project:'Agent Loop',
+      environment:'Test',url:u.canonicalUrl,tabId:tab.id,source:'agent-loop'});
+    a=await updateAgent(a.id,{tabId:tab.id,conversationUrl:actual.ok?actual.canonicalUrl:u.canonicalUrl,
+      connection:loading?'tab-loading':'connected'});
+    if(loading)await finishRecoveredTab(a);else await syncReadiness(a);
+    // Same SQL outbox; enqueue the parent before any captured reply.
+    a=await getAgent(a.id);
+    if(!await enqueue('agent.upsert',agentPayload(a),'relay-agent:'+a.id+':'+crypto.randomUUID()))throw Error('agent-sync-queue-failed');
+    result.push({id:a.id,conversationId:a.conversationId,targetId:a.targetId,url:a.conversationUrl});
+  }
+  return result;
+}
+
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local' || !changes.agents) return;
   const before = new Map((changes.agents.oldValue || []).map((a) => [a.id, a]));
@@ -269,6 +360,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     const x = before.get(id); const y = after.get(id);
     if (!x || !y || x.tabId !== y.tabId || x.conversationId !== y.conversationId || x.connection !== y.connection || !!x.review !== !!y.review) {
       autoContinue.onAgentChanged(id).catch(() => {});
+      relay.onAgentChanged(id).catch(() => {});
     }
   }
 });
@@ -418,12 +510,13 @@ async function isIdleForUpdate() {
   const o = await getOrch();
   const { runs } = await autoContinue.snapshot();
   const { inflight = {} } = await chrome.storage.local.get('inflight');
-  return !o.inflight.size && updateIsIdle({ engineBusy: engine.anyBusy(), orch: o.state, runs, inflight });
+  await relay.ready();
+  return !relay.active() && !o.inflight.size && updateIsIdle({ engineBusy: engine.anyBusy(), orch: o.state, runs, inflight });
 }
 
 // Serialize only the commands that can acquire a mission/Auto Continue agent.
 let missionModeTail = Promise.resolve();
-const missionModeCommands = new Set(['createTask','updateTask','acStart','acResume','bindProjectChat','prepareWorkflow']);
+const missionModeCommands = new Set(['createTask','updateTask','acStart','acResume','bindProjectChat','prepareWorkflow','relayStart','send','assignAgent','replaceConversation','removeAgent']);
 function withMissionMode(fn) {
   const next = missionModeTail.then(fn);
   missionModeTail = next.catch(()=>{});
@@ -436,14 +529,16 @@ function hasActiveMission(o, agentId) {
 async function requireIdleAutoContinue(ids) {
   const {runs}=await autoContinue.snapshot();
   for(const id of new Set(ids.filter(Boolean))) {
+    await assertRelayFree(id);
     if(['running','paused'].includes(runs[id]?.status) || engine.isBusy(id)) throw new Error('Stop Auto Continue and finish any in-flight command before using this agent in a supervised mission.');
   }
 }
 async function requireNoMission(agentId) {
+  await assertRelayFree(agentId);
   if(hasActiveMission(await getOrch(),agentId)) throw new Error('This agent has an active supervised mission. Complete or cancel it before starting Auto Continue.');
 }
 let inlineUpdateAction = false, pendingMutations = 0;
-const updateReads = new Set(['inlineUpdateStatus','inlineUpdateStart','inlineUpdateReload','deployStatus','checkUpdate','orchStatus','acStatus','autoPilotStatus','autoPilotReplies','isReadyForNextPrompt','refreshReadiness','executionQueue','agentHub','storageStats','historyStats','historyQuery']);
+const updateReads = new Set(['relayStatus','inlineUpdateStatus','inlineUpdateStart','inlineUpdateReload','deployStatus','checkUpdate','orchStatus','acStatus','autoPilotStatus','autoPilotReplies','isReadyForNextPrompt','refreshReadiness','executionQueue','agentHub','storageStats','historyStats','historyQuery']);
 const runningVersion = () => chrome.runtime.getManifest().version;
 async function currentUpdateHold() {
   return holdForVersion((await chrome.storage.local.get(HOLD_KEY))[HOLD_KEY], runningVersion());
@@ -622,6 +717,7 @@ const orchHandlers = {
 
   // ----- agents -----
   async assignAgent({ agentId, projectId, role, expectedUnassigned = false, expectedChatProject = null }) {
+    await assertRelayFree(agentId);
     const reg = await getAgent(agentId);
     if (!reg) throw new Error('agent-not-found');
     if (expectedUnassigned) {
@@ -648,6 +744,7 @@ const orchHandlers = {
     return a;
   },
   async replaceConversation({ agentId, tabId, reason = 'replacement' }) {
+    await assertRelayFree(agentId);
     const tab = await chromeAdapter.getTab(tabId);
     if (!tab) throw new Error('tab-closed');
     const before = await getAgent(agentId);
@@ -919,6 +1016,7 @@ async function finishRecoveredTab(a) {
  * submit, operatorSent recording. `source` only changes attribution in Auto Continue's view.
  */
 async function dispatchUnitSend({ agentId, unitId, command, preparedText, liveConfirmed, source = 'operator' }) {
+  await assertRelayFree(agentId);
   const o = await getOrch();
   const u = o.state.tasks[unitId];
   if (!u) throw new Error('unknown-task');
@@ -950,6 +1048,14 @@ async function dispatchUnitSend({ agentId, unitId, command, preparedText, liveCo
 }
 
 const handlers = {
+  async relayStatus(){await relay.ready();return relay.snapshot();},
+  async relayStart({supervisorUrl,workerUrl}){
+    await relay.ready();if(relay.active())throw Error('Agent Loop is already running.');
+    await storageGuard();
+    const [supervisor,worker]=await prepareRelayPair(supervisorUrl,workerUrl);
+    return relay.start(supervisor,worker);
+  },
+  async relayStop(){return relay.stop();},
   async bindProjectChat({projectId,role,name,tabId,expectedUrl}) {
     const verify=async()=>{
       const tab=await chromeAdapter.getTab(tabId);
@@ -969,6 +1075,7 @@ const handlers = {
     }
     let reg=registry.find(a=>a.id===spec.registeredId);
     if(reg){
+      await assertRelayFree(reg.id);
       const runs=(await autoContinue.snapshot()).runs;
       if(reg.review||engine.isBusy(reg.id)||['running','paused'].includes(runs[reg.id]?.status))throw Error('Resolve the active run or review before changing team links.');
     }
@@ -1001,6 +1108,7 @@ const handlers = {
     return agent;
   },
   async removeAgent({ agentId }) {
+    await assertRelayFree(agentId);
     engine.stop(agentId);
     const o = await getOrch();
     if (o.state.agents[agentId]) o.retireAgent(agentId, 'removed');
@@ -1045,6 +1153,7 @@ const handlers = {
   async executionQueue({ agentId }) { return (await fetchQueue(agentId)) || []; },
   async agentHub({ agentId }) { return await fetchHub(agentId); },
   async send({ agentId, command, liveConfirmed, unitId = null, executionRequestId = null, preparedText = null }) {
+    await assertRelayFree(agentId);
     await storageGuard();
     // The operator may enable auto-confirm for live sends (Settings); the tick then becomes
     // optional. Live toggle, 30 s interval, draft/review/binding guards are unchanged.
@@ -1073,6 +1182,7 @@ const handlers = {
     return r;
   },
   async stop({ agentId }) {
+    await relay.ready();if(relay.owns(agentId))return relay.stop();
     const r = engine.stop(agentId);
     if (!r.stopped) await log('operation.stop-ignored', r.reason === 'already-submitting' ? 'Stop requested after the single submission had started; it cannot be recalled' : 'Stop requested while idle', { agentId, level: 'warn' });
     return r;
@@ -1090,6 +1200,7 @@ const handlers = {
     const s = await patchSettings(allowed);
     if ('liveEnabled' in allowed) {
       await log('settings.changed', `Live ChatGPT submissions ${allowed.liveEnabled ? 'ENABLED' : 'disabled'}`, { level: allowed.liveEnabled ? 'warn' : 'info' });
+      if(!allowed.liveEnabled)await relay.stop('live-disabled');
       void autoContinue.onLiveSettingsChanged().catch(console.error);
     }
     return s;
