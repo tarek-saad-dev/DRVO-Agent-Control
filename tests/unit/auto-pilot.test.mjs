@@ -304,3 +304,30 @@ test('syntax-only recovery preserves raw reply, values and one verified mission 
   assert.equal(JSON.parse(w.packets[0].raw).result.summary,'literal comma,} and comma,] in evidence');
   assert.ok(w.logs.some(l=>l.event==='autopilot.packet-syntax-repaired'));
 });
+
+test('prepared review waits for a ready composer, then sends exactly once',async()=>{
+  const w=world();
+  w.addUnit('u2',{agentId:'s1',kind:'review'});
+  w.page.set('s1',{status:'NOT_READY',reason:'draft-present'});
+  await w.pilot.setConfig('s1',{enabled:true});await w.pilot.kick();
+  assert.equal(w.sends.length,0);assert.equal(w.state('s1').lastError,'draft-present');
+  await w.pilot.kick();await w.advance(120000);assert.equal(w.sends.length,0);
+  await w.set('s1','READY');await w.advance(600);await w.pilot.kick();
+  assert.equal(w.sends.length,1);assert.equal(w.tasks.u2.status,'awaiting-response');
+});
+test('draft appearing between readiness and submit waits without repeated attempts',async()=>{
+  let calls=0;
+  const w=world({sendImpl:()=>++calls===1?{status:'failed',code:'draft-present'}:{status:'verified'}});
+  w.addUnit('u1');await w.pilot.setConfig('w1',{enabled:true});await w.pilot.kick();
+  await w.set('w1','NOT_READY','draft-present');await w.advance(120000);await w.pilot.kick();
+  assert.equal(w.sends.length,1);
+  await w.set('w1','READY');await w.advance(600);assert.equal(w.sends.length,2);
+  assert.equal(w.tasks.u1.status,'awaiting-response');
+});
+test('exhausted safe refusals do not restart the retry budget on unrelated kicks',async()=>{
+  const w=world({sendImpl:()=>({status:'failed',code:'live-rate-limited'})});
+  w.addUnit('u1');await w.pilot.setConfig('w1',{enabled:true});await w.pilot.kick();
+  await w.advance(120000);
+  const count=w.sends.length;assert.equal(count,1+AUTOPILOT_LIMITS.retriesMax);
+  await w.pilot.kick();await w.advance(120000);assert.equal(w.sends.length,count);
+});

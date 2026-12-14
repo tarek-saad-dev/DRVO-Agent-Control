@@ -138,6 +138,7 @@ export function createAutoPilot(deps) {
       const next = normalizeConfig({ ...prev, ...patch });
       config[agentId] = next;
       if (patch.resetSteps) st(agentId).stepsUsed = 0;
+      if(next.enabled && !prev.enabled){const s=st(agentId);s.waitForReady=null;s.retries=null;s.exhausted=null;}
       await store.saveConfig(config);
       await log(next.enabled && !prev.enabled ? 'autopilot.enabled' : !next.enabled && prev.enabled ? 'autopilot.disabled' : 'autopilot.config',
         `Auto Pilot ${next.enabled ? `enabled (max ${next.maxSteps} steps)` : 'disabled'}`, { agentId });
@@ -169,6 +170,10 @@ export function createAutoPilot(deps) {
     if (status === 'NOT_READY' && reason === 'response-in-progress') { s.generating = true; return persist(); }
     if (status === 'NOT_READY') { if (s.generating && reason !== 'submission-in-progress') s.generating = false; return persist(); }
     if (status !== 'READY') return persist();
+
+    const wakeSend=!!s.waitForReady;
+    s.waitForReady=null;
+    if(wakeSend) schedule(`ready-send:${agentId}`, settleMs(await getAgent(agentId)), () => serial(agentId, () => attemptSend(agentId)));
 
     if (s.generating) {
       // READY after observed generation: confirm once after the settle window, then complete.
@@ -298,7 +303,7 @@ export function createAutoPilot(deps) {
 
     const tasks = await tasksOf();
     const o = await orch();
-    if (['paused', 'stopped'].includes(o.state?.run)) return persist();
+    if (['paused', 'stopped'].includes(o.state?.run)) { if(packetUnitsFor(tasks,agentId,'awaiting-operator').length || packetUnitsFor(tasks,agentId,'queued').length)s.lastError='orchestration-paused'; return persist(); }
     // Step budget resets naturally when the agent has no live packet units (mission idle).
     const live = packetUnitsFor(tasks, agentId).filter((u) => !['completed', 'failed', 'needs-review', 'cancelled'].includes(u.status));
     if (!live.length) s.stepsUsed = 0;
@@ -315,7 +320,16 @@ export function createAutoPilot(deps) {
     const pending = s.retries?.[unit.id];
     if (pending && pending.dueAt > now()) return persist();
     if (o.missionHold?.(unit.id)) return persist(); // paused/cancelled mission: orchestrator gate also enforces
-
+    if(s.exhausted===unit.id || s.waitForReady===unit.id)return persist();
+    const sample=await resample(agentId).catch(()=>null);
+    if(sample?.status!=='READY'){
+      s.lastError=sample?.reason||'not-ready';
+      s.waitForReady=unit.id;
+      return persist();
+    }
+    // The shared engine revalidates the exact binding, draft and policy again.
+    if(!config[agentId]?.enabled || o.state.tasks[unit.id]!==unit ||
+       unit.status!=='awaiting-operator' || ['paused','stopped'].includes(o.state.run) || o.missionHold?.(unit.id))return persist();
     const res = await sendUnit(unit.id).catch((e) => ({ status: 'failed', code: String(e?.message || e) }));
     if (res?.status === 'verified') {
       sentLog.push(now());
@@ -323,6 +337,7 @@ export function createAutoPilot(deps) {
       s.awaitingReply = unit.id;
       s.lastError = null;
       s.retries = null;
+      s.waitForReady=null;s.exhausted=null;
       await log('autopilot.sent', `Prepared instruction sent automatically (${unit.kind}, step ${s.stepsUsed}/${cfg.maxSteps})`, { agentId, data: { unitId: unit.id, kind: unit.kind } });
       // The send path re-samples readiness; the reply cycle will complete via onSample.
     } else if (res?.status === 'unknown') {
@@ -339,6 +354,13 @@ export function createAutoPilot(deps) {
         s.lastError = res.code;
         return persist();
       }
+      // An unsent draft (including a previous version's leftover draft) is
+      // never adopted, overwritten or resent. Readiness recovery is event-driven.
+      if(['draft-present','response-in-progress'].includes(res?.code)){
+        s.lastError=res.code;s.waitForReady=unit.id;
+        s.retries=null;
+        return persist();
+      }
       const retries = s.retries || {};
       const count = (retries[unit.id]?.count || 0) + 1;
       if (count <= AUTOPILOT_LIMITS.retriesMax) {
@@ -350,6 +372,7 @@ export function createAutoPilot(deps) {
         await log('autopilot.retry', `Auto Pilot send for ${unit.id} deferred (${res?.code || 'failed'}); retry ${count}/${AUTOPILOT_LIMITS.retriesMax}`, { agentId, level: 'warn' });
       } else {
         delete retries[unit.id];
+        s.exhausted=unit.id;
         s.retries = Object.keys(retries).length ? retries : null;
         s.lastError = res?.code || 'send-failed';
         await log('autopilot.send-failed', `Auto Pilot send for ${unit.id} failed (${res?.code || 'unknown'}) after ${AUTOPILOT_LIMITS.retriesMax} retries`, { agentId, level: 'warn' });

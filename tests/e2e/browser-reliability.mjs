@@ -128,6 +128,30 @@ try {
     assert.equal(await page.evaluate(() => window.clicks), Number(clicked));
     if (setup === 'draft') assert.equal(await page.locator('.ProseMirror').innerText(), 'Existing draft');
   }
+  // A prepared multiline review may appear in the editor incrementally.
+  // The common engine must wait for the entire command and click only once.
+  await page.goto('http://localhost'+projectPath);
+  const stagedCommand='[DRVO REVIEW test]'+('\nEvidence: details of a reported test.').repeat(250);
+  await page.evaluate(()=>{
+    const editor=document.querySelector('.ProseMirror'),send=document.querySelector('button');
+    window.sent=[];window.pastes=0;
+    editor.addEventListener('paste',e=>{
+      e.preventDefault();window.pastes++;
+      const text=e.clipboardData.getData('text/plain');
+      editor.textContent=text.slice(0,300);send.disabled=false;
+      setTimeout(()=>{editor.textContent=text;},350);
+    });
+    send.addEventListener('click',()=>{
+      window.sent.push(editor.textContent);editor.textContent='';send.disabled=true;
+      const turn=document.createElement('article');turn.dataset.conversationRole='user';turn.dataset.messageId='review-new';document.body.prepend(turn);
+    });
+  });
+  const stagedResult=await page.evaluate(({fn,cfg})=>new Function('return ('+fn+')')()('submit',cfg),{
+    fn:String(pageAgent),cfg:{expectedPath:projectPath,selectors:SELECTORS,command:stagedCommand,preparedMission:true,verifyTimeoutMs:1800}
+  });
+  assert.equal(stagedResult.status,'verified',JSON.stringify(stagedResult));
+  assert.deepEqual(await page.evaluate(()=>[window.sent,window.pastes]),[[stagedCommand],1]);
+
   // Simulate a long paste that the host converts into an attachment. Never
   // click send or remove the resulting draft; the host may need user recovery.
   await page.goto('http://localhost'+projectPath);

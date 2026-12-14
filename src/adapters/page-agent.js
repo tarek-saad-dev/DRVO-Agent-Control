@@ -374,6 +374,19 @@ export async function pageAgent(mode, cfg) {
       insertMethods.push('execCommand');
     }
   }
+  // A multiline mission paste can render in stages. The first visible text
+  // is not evidence that the whole instruction was inserted. Wait on DOM
+  // changes for the complete normalized command, never paste it a second time.
+  if (cfg.preparedMission === true && !cfg.newChat) {
+    const expected = norm(command);
+    await waitFor(() => pathNow() !== cfg.expectedPath || pickComposer() !== composer ||
+      composerDisabled(composer) || hasDraftAttachment(composer) ||
+      !!pickNear(S.stopButton, composer) || norm(composerText(composer)) === expected, 10000);
+    if (pathNow() !== cfg.expectedPath) return fail('wrong-page', false, { insertMethods });
+    if (pickComposer() !== composer || composerDisabled(composer)) return fail('input-unavailable', false, { insertMethods });
+    if (hasDraftAttachment(composer)) return fail('draft-present', false, { insertMethods, draft: draftEvidence(composer, 'mission-insertion', 'attachment') });
+    if (pickNear(S.stopButton, composer)) return fail('response-in-progress', false, { insertMethods });
+  }
   await wait(80);
 
   // Removes only text we inserted (the composer was verified empty before insertion).
@@ -401,13 +414,13 @@ export async function pageAgent(mode, cfg) {
 
   if (norm(composerText(composer)) !== norm(command)) {
     const cleaned = await clearOwnText();
-    return fail('insert-mismatch', false, { insertMethods, cleaned });
+    return fail('insert-mismatch', false, { insertMethods, cleaned, expectedLength: norm(command).length, observedLength: norm(composerText(composer)).length, previousState: 'INPUT_INSERTED' });
   }
 
   // Send button usually enables a moment after input.
   let send = null;
   await waitFor(() => pathNow() !== cfg.expectedPath || pickComposer() !== composer ||
-    !!pickNear(S.stopButton, composer) || sendEnabled((send = pickNear(S.sendButton, composer))), 5000);
+    !!pickNear(S.stopButton, composer) || sendEnabled((send = pickNear(S.sendButton, composer))), cfg.preparedMission === true ? 10000 : 5000);
   if (pathNow() !== cfg.expectedPath) return fail('wrong-page', false, { insertMethods });
   if (pickComposer() !== composer || composerDisabled(composer)) return fail('input-unavailable', false, { insertMethods });
   if (norm(composerText(composer)) !== norm(command) || hasDraftAttachment(composer)) {

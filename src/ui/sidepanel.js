@@ -566,7 +566,7 @@ function autoPilotBox(a, {prefix='autopilot', compact=false}={}) {
   if (!cfg.enabled) return el('div', { class: 'ac off', 'data-testid': prefix }, toggle);
   const lengthError = /^packet-invalid-text-length:([^:]+):(\d+):(\d+)$/.exec(rt.lastError || '');
   const errorText = lengthError ? `${lengthError[1]}: ${lengthError[2]} characters (limit ${lengthError[3]}); required fields cannot be empty.` : AUTOPILOT_ERROR[rt.lastError] || rt.lastError;
-  const packetInfo = rt.lastPacket ? ` · last packet ${rt.lastPacket.status} ${new Date(rt.lastPacket.at).toLocaleTimeString()}` : '';
+  const packetInfo = rt.lastPacket ? ` · packet accepted (${rt.lastPacket.status === 'failed' ? 'work incomplete' : rt.lastPacket.status}) ${new Date(rt.lastPacket.at).toLocaleTimeString()}` : '';
   const rejected = rt.awaitingReply && /^packet-/.test(rt.lastError || '');
   const status = rt.lastReplyAt
     ? `Last reply ${new Date(rt.lastReplyAt).toLocaleTimeString()}${rejected ? ' · reply received, validation failed' : rt.awaitingReply ? ' · awaiting reply' : ''}${packetInfo}`
