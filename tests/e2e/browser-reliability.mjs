@@ -58,6 +58,7 @@ try {
   for (const [path, command, rotate, delay] of [
     ['/c/test-conversation', 'Run the test', false, 100],
     [projectPath, arabic, true, 2250],
+    [projectPath, '0123456789'.repeat(12000), false, 100],
   ]) {
     await page.goto('http://localhost' + path);
     await page.evaluate(({ rotate, delay }) => {
@@ -127,6 +128,26 @@ try {
     assert.equal(await page.evaluate(() => window.clicks), Number(clicked));
     if (setup === 'draft') assert.equal(await page.locator('.ProseMirror').innerText(), 'Existing draft');
   }
+  // Simulate a long paste that the host converts into an attachment. Never
+  // click send or remove the resulting draft; the host may need user recovery.
+  await page.goto('http://localhost'+projectPath);
+  await page.evaluate(()=>{
+    const editor=document.querySelector('.ProseMirror'),send=document.querySelector('button');
+    window.clicks=0;
+    editor.addEventListener('paste',e=>{
+      e.preventDefault();
+      document.querySelector('form').insertAdjacentHTML('beforeend','<button type="button" aria-label="Remove attachment">Remove</button>');
+      send.disabled=false;
+    });
+    send.addEventListener('click',()=>window.clicks++);
+  });
+  const attachmentResult=await page.evaluate(({fn,cfg})=>new Function('return ('+fn+')')()('submit',cfg),{
+    fn:String(pageAgent),cfg:{expectedPath:projectPath,selectors:SELECTORS,command:'x'.repeat(120000),verifyTimeoutMs:1800}
+  });
+  assert.equal(attachmentResult.clicked,false);
+  assert.equal(await page.evaluate(()=>window.clicks),0);
+  assert.equal(await page.locator('[aria-label="Remove attachment"]').count(),1);
+
   // Live ChatGPT (2026-12): turns are virtualized ([data-virtualized-turn][data-turn-key]) and carry no
   // data-message-id. Mounting the new user turn unmounts the oldest one, so the count stays flat; the
   // submission must still verify through the new turn key — and still fail when no new turn appears.

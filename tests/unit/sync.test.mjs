@@ -285,3 +285,29 @@ test('large reply cache removes only receipt-confirmed redundant completed copie
   assert.ok(Object.values(chrome._local.agentReplies).flat().some(r=>r.unitId==='unit0'));
   assert.ok(batches.length>1 && batches.every(n=>n<=4*1024*1024));
 });
+
+test('receipt cache budget is global and never evicts unconfirmed or unresolved turns',async()=>{
+  const {trimCapturedReplyCache}=await import('../../src/lib/sync.js?cache-budget');
+  const cache={},tasks={};
+  for(let i=0;i<30;i++){
+    const unitId='u'+i;tasks[unitId]={status:i===0?'awaiting-response':'completed'};
+    cache['a'+i]=[{unitId,text:'x'.repeat(95000),synced:i!==1,at:i}];
+  }
+  const rows=Object.values(trimCapturedReplyCache(cache,tasks)).flat();
+  assert.ok(rows.some(r=>r.unitId==='u0'));assert.ok(rows.some(r=>r.unitId==='u1'));
+  assert.ok(rows.some(r=>r.unitId==='u29'));
+  const disposable=rows.filter(r=>r.synced&&tasks[r.unitId].status==='completed');
+  assert.ok(disposable.length<=11);
+  assert.ok(new TextEncoder().encode(JSON.stringify(disposable)).length<=1024*1024);
+});
+test('a captured turn cannot be overwritten with different content or assignment',async()=>{
+  globalThis.chrome=mkChrome();
+  const sync=await import('../../src/lib/sync.js?turn-conflict');
+  const original={agentId:'a',unitId:'u',conversationId:'c',turnKey:'k',text:'original'};
+  await sync.cacheCapturedReply('a',original);
+  await sync.cacheCapturedReply('a',original);
+  await assert.rejects(sync.cacheCapturedReply('a',{...original,text:'different'}),/reply-turn-conflict/);
+  await assert.rejects(sync.cacheCapturedReply('a',{...original,unitId:'other'}),/reply-turn-conflict/);
+  assert.equal(chrome._local.agentReplies.a.length,1);
+  assert.equal(chrome._local.agentReplies.a[0].text,'original');
+});

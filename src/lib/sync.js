@@ -10,6 +10,7 @@ const OUTBOX_MAX = 3000;
 const BATCH = 50;
 const BATCH_BYTES = 4 * 1024 * 1024;
 const REPLY_CACHE_KEY = 'agentReplies';
+const REDUNDANT_REPLY_CACHE_BYTES = 1024 * 1024;
 const MAX_TRIES = 5;
 const RETRY_MS = 15_000;
 // Only explicitly disposable observations may be evicted. Unknown event types
@@ -59,11 +60,23 @@ export { sha as hashText };
 // Keep unresolved replies even during offline operation. Only an exact successful
 // SQL receipt permits eviction of an old redundant local copy.
 export function trimCapturedReplyCache(cache, tasks={}) {
-  const result={};
+  const result={}, candidates=[], protectedReply=r=>!r.synced ||
+    (r.unitId && (!tasks[r.unitId] || !['completed','failed','cancelled'].includes(tasks[r.unitId].status)));
   for(const [id,entries] of Object.entries(cache||{})){
-    const recent=new Set(entries.slice(-2));
-    result[id]=entries.filter(r=>!r.synced || recent.has(r) ||
-      (r.unitId && (!tasks[r.unitId] || !['completed','failed','cancelled'].includes(tasks[r.unitId].status))));
+    result[id]=entries.filter(protectedReply);
+    for(const r of entries.slice(-2))if(!protectedReply(r))candidates.push({id,r});
+  }
+  // Keep the newest redundant copies within a global budget, not N large
+  // copies per agent without bound. Pending/unconfirmed records are exempt.
+  const encoder=new TextEncoder();let used=0;
+  for(const {id,r} of candidates.sort((a,b)=>(b.r.at||0)-(a.r.at||0))){
+    const bytes=encoder.encode(JSON.stringify(r)).length;
+    if(used+bytes>REDUNDANT_REPLY_CACHE_BYTES)continue;
+    result[id].push(r);used+=bytes;
+  }
+  for(const [id,entries] of Object.entries(cache||{})){
+    const keep=new Set(result[id]);
+    result[id]=entries.filter(r=>keep.has(r));
   }
   return result;
 }
@@ -73,8 +86,14 @@ export function cacheCapturedReply(agentId, entry) {
     const all=local[REPLY_CACHE_KEY]||{};
     const old=all[agentId]||[];
     const match=old.find(r=>r.turnKey===entry.turnKey && r.conversationId===entry.conversationId);
-    const same=match && match.text===entry.text && !!match.truncated===!!entry.truncated;
-    all[agentId]=[...old.filter(r=>r!==match),{...entry,synced:!!(same && match.synced)}];
+    if(match){
+      // A turn identity is immutable. Reusing its receipt key with changed
+      // content or task association would falsely acknowledge another record.
+      if(match.text!==entry.text || !!match.truncated!==!!entry.truncated ||
+        ['agentId','projectId','rootId','unitId','instructionHash'].some(k=>(match[k]||null)!==(entry[k]||null)))throw Error('reply-turn-conflict');
+      return;
+    }
+    all[agentId]=[...old,{...entry,synced:false}];
     await chrome.storage.local.set({[REPLY_CACHE_KEY]:trimCapturedReplyCache(all,local['orchestrator.v2']?.tasks)});
   });
 }

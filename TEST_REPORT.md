@@ -672,3 +672,5 @@ Added long structured report/decision, evidence transfer and restore, mission-on
 
 ### Recovery and storage regression candidate
 Added syntax-only repair and identity rejection checks, plus synthetic 50 large replies across five agents with offline/online receipts, pending-unit retention and UTF-8 batch size checks. Latest CI pending; this is not a real Chrome quota or SQL load test.
+
+Added a global cache budget test, immutable-turn conflict regression, and local browser long-paste/attachment guard fixtures. Latest exact revision CI pending.
