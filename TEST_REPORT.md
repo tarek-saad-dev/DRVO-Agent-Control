@@ -695,3 +695,6 @@ PR #47 full regression at 1b576f7: 271 unit passed (1 existing skip), browser re
 
 ### v0.6.10 candidate
 Live v0.6.9 operator evidence: two verified messages, then a 23,535-character reply was represented as a pasted-text card (zero characters in composer); no third click. Added isolated regression cases for new text cards, attachment representation, host-normalized text, old draft cards, empty paste, legacy strict mode and uncertain outcome. Full CI and live retest required; no success claim yet.
+
+### v0.6.11 candidate
+Operator reports v0.6.10 stopped again with insert-mismatch, 33,817 original characters and zero normalized composer characters. Source inspection confirms the relay still required a recognized draft representation before Send. Replaced that dependency with Send readiness following one paste. Expanded isolated regressions for a completely unrecognized card, delayed Send activation, old opaque draft, no Send activation and an opaque draft retained after click. CI and live retest pending.

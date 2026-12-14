@@ -384,7 +384,14 @@ export async function pageAgent(mode, cfg) {
   // command. Keep only a coarse nonempty/truncation guard and protect against
   // a user editing the composer during the attempt. Manual/legacy sends stay exact.
   const minInsertedLength = simpleMission ? Math.max(1, Math.floor(norm(command).length * 0.95)) : 0;
-  const inserted = () => relayPaste ? hasDraftContent(composer) : simpleMission
+  // Agent Loop trusts the host's Send control, not the shape of its paste.
+  // A Send already available before insertion may be an unrecognized draft.
+  const relaySend = c => {
+    const b = pickNear(S.sendButton, c);
+    return sendEnabled(b) && b !== pickNear(S.idleControl, c) && b !== pickNear(S.stopButton, c) ? b : null;
+  };
+  if (relayPaste && relaySend(composer)) return fail('draft-present', false, { draft: draftEvidence(composer, 'relay-preflight', 'send-already-enabled') });
+  const inserted = () => simpleMission
     ? hasDraftText(composer) && norm(composerText(composer)).length >= minInsertedLength
     : norm(composerText(composer)) === norm(command);
   // Only Agent Loop accepts the result of its own text paste in any draft form.
@@ -414,8 +421,8 @@ export async function pageAgent(mode, cfg) {
     dt.setData('text/plain', command);
     const pasteHandled = !composer.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     insertMethods.push('paste-event');
-    await waitFor(() => (relayPaste ? hasDraftContent(composer) : hasDraftText(composer)) || pathNow() !== cfg.expectedPath, pasteHandled ? 3000 : 600);
-    if (!pasteHandled && !hasDraftContent(composer) && !userEdited && pathNow() === cfg.expectedPath &&
+    if (!relayPaste) await waitFor(() => hasDraftText(composer) || pathNow() !== cfg.expectedPath, pasteHandled ? 3000 : 600);
+    if (!relayPaste && !pasteHandled && !hasDraftContent(composer) && !userEdited && pathNow() === cfg.expectedPath &&
       pickComposer() === composer && document.hasFocus()) {
       composer.focus();
       const range = document.createRange();
@@ -430,7 +437,7 @@ export async function pageAgent(mode, cfg) {
   // A multiline mission paste can render in stages. The first visible text
   // is not evidence that the whole instruction was inserted. Wait on DOM
   // changes for the complete normalized command, never paste it a second time.
-  if (cfg.preparedMission === true && !cfg.newChat) {
+  if (!relayPaste && cfg.preparedMission === true && !cfg.newChat) {
     await waitFor(() => pathNow() !== cfg.expectedPath || pickComposer() !== composer ||
       composerDisabled(composer) || unexpectedAttachment() || userEdited ||
       !!pickNear(S.stopButton, composer) || inserted(), 10000);
@@ -466,26 +473,26 @@ export async function pageAgent(mode, cfg) {
   }
 
   if ((simpleMission || relayPaste) && userEdited) return fail('draft-present', false, { insertMethods, draft: draftEvidence(composer, 'submit-before-click', 'user-edited') });
-  if (!inserted()) {
-    const cleaned = simpleMission || relayPaste ? false : await clearOwnText();
+  if (!relayPaste && !inserted()) {
+    const cleaned = simpleMission ? false : await clearOwnText();
     return fail('insert-mismatch', false, { insertMethods, cleaned, expectedLength: norm(command).length, observedLength: norm(composerText(composer)).length, previousState: 'INPUT_INSERTED' });
   }
 
   // Send button usually enables a moment after input.
   let send = null;
   await waitFor(() => pathNow() !== cfg.expectedPath || pickComposer() !== composer ||
-    !!pickNear(S.stopButton, composer) || sendEnabled((send = pickNear(S.sendButton, composer))), cfg.preparedMission === true ? 10000 : 5000);
+    !!pickNear(S.stopButton, composer) || (relayPaste && userEdited) || sendEnabled((send = relayPaste ? relaySend(composer) : pickNear(S.sendButton, composer))), cfg.preparedMission === true ? 10000 : 5000);
   if (pathNow() !== cfg.expectedPath) return fail('wrong-page', false, { insertMethods });
   if (pickComposer() !== composer || composerDisabled(composer)) return fail('input-unavailable', false, { insertMethods });
-  if ((simpleMission ? userEdited || !inserted() || composerText(composer) !== insertedSnapshot : !inserted()) || unexpectedAttachment() || (relayPaste && userEdited)) {
+  if ((relayPaste ? userEdited : simpleMission ? userEdited || !inserted() || composerText(composer) !== insertedSnapshot : !inserted()) || unexpectedAttachment()) {
     return fail('draft-present', false, { insertMethods, draft: draftEvidence(composer, 'submit-before-click', hasDraftAttachment(composer) ? 'attachment' : 'composer-changed') });
   }
   if (pickNear(S.stopButton, composer)) {
-    const cleaned = await clearOwnText();
+    const cleaned = relayPaste ? false : await clearOwnText();
     return fail('response-in-progress', false, { insertMethods, cleaned });
   }
-  if (!sendEnabled(send = pickNear(S.sendButton, composer))) {
-    const cleaned = await clearOwnText();
+  if (!sendEnabled(send = relayPaste ? relaySend(composer) : pickNear(S.sendButton, composer))) {
+    const cleaned = relayPaste ? false : await clearOwnText();
     return fail('submit-unavailable', false, { insertMethods, cleaned, previousState: 'INPUT_INSERTED' });
   }
 
@@ -502,7 +509,7 @@ export async function pageAgent(mode, cfg) {
       userTurnsAfter: userTurns(),
       newUserTurnIdentity: idsBefore.size > 0 && !!lastId && !idsBefore.has(lastId),
       submittedUserTurnId: lastId && !idsBefore.has(lastId) ? lastId : null,
-      composerCleared: !!c && !hasDraftContent(c),
+      composerCleared: !!c && !hasDraftContent(c) && (!relayPaste || !relaySend(c)),
       generatingIndicator: !!(c && pickNear(S.stopButton, c)),
       pathUnchanged: pathNow() === cfg.expectedPath,
     };
@@ -514,7 +521,7 @@ export async function pageAgent(mode, cfg) {
     : e.pathUnchanged && e.composerCleared && (e.userTurnsAfter > e.userTurnsBefore || e.newUserTurnIdentity));
   let pathChanged = false;
   await waitFor(() => (!cfg.newChat && (pathChanged ||= pathNow() !== cfg.expectedPath)) || confirmed(evidence()), cfg.verifyTimeoutMs || 20000);
-  const e = { ...evidence(), msToEvidence: Date.now() - clickedAt, insertMethods, previousState: 'SEND_ATTEMPTED', newPath: newChatPath(), ...(simpleMission ? { verificationMode:'simple-mission', expectedLength:norm(command).length, insertedLength:norm(insertedSnapshot).length } : {}), ...(relayPaste ? { verificationMode:'relay-paste', expectedLength:command.length } : {}) };
+  const e = { ...evidence(), msToEvidence: Date.now() - clickedAt, insertMethods, previousState: 'SEND_ATTEMPTED', newPath: newChatPath(), ...(simpleMission ? { verificationMode:'simple-mission', expectedLength:norm(command).length, insertedLength:norm(insertedSnapshot).length } : {}), ...(relayPaste ? { verificationMode:'relay-send-ready', expectedLength:command.length } : {}) };
   if (!pathChanged && confirmed(e)) return { status: 'verified', clicked: true, evidence: { ...e, state: 'SUBMISSION_VERIFIED' } };
   return { status: 'unverified', code: 'unknown-outcome', clicked: true, evidence: { ...e, state: 'SUBMISSION_UNKNOWN' } };
   } finally { inputGuard.abort(); }
