@@ -66,7 +66,7 @@ export async function submit(agentId, command, opts = {}, adapter) {
   return r;
 }
 
-async function submitOnce(agentId, command, { liveConfirmed = false, preparedMission = false, singleLineMission = false } = {}, adapter) {
+async function submitOnce(agentId, command, { liveConfirmed = false, preparedMission = false, singleLineMission = false, relayPaste = false } = {}, adapter) {
   await ready;
   const snapshot = await getAgent(agentId);
   if (!snapshot) return result('failed', 'agent-not-found');
@@ -125,6 +125,7 @@ async function submitOnce(agentId, command, { liveConfirmed = false, preparedMis
       command,
       preparedMission,
       singleLineMission: preparedMission === true && singleLineMission === true,
+      relayPaste: preparedMission === true && relayPaste === true && singleLineMission !== true,
       selectors: SELECTORS,
       verifyTimeoutMs: isLiveTarget(agent.targetId) ? Math.max(20_000, Math.min(25_000, settings.verifyTimeoutMs)) : settings.verifyTimeoutMs,
     }]);
