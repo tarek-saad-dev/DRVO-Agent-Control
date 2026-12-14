@@ -308,7 +308,7 @@ const relay = createRelay({
     if(await currentUpdateHold()||inlineUpdateAction)return {status:'rejected',code:'update-pending'};
     if(!relay.owns(id))return {status:'stopped',code:'operator'};
     // Same engine, same verification and long-message bound; never flatten a reply.
-    return engine.submit(id,command,{liveConfirmed:true,preparedMission:true},chromeAdapter);
+    return engine.submit(id,command,{liveConfirmed:true,preparedMission:true,relayPaste:true},chromeAdapter);
   },
   sample:id=>readinessMonitor.sampleNow(id),
   capture:(id,afterUserTurnId)=>captureLastReply(id,afterUserTurnId),

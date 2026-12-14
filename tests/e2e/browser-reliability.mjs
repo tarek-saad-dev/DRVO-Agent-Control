@@ -223,6 +223,48 @@ try {
   assert.equal(await page.evaluate(()=>window.clicks),0);
   assert.equal(await page.locator('[aria-label="Remove attachment"]').count(),1);
 
+  // Agent Loop: the text-only paste can become text, a paste card or a generic
+  // draft attachment. Only its own newly created content may be sent.
+  for (const scenario of ['relay-card','relay-attachment','relay-text','legacy-card','old-card','empty','uncertain-card']) {
+    await page.goto('http://localhost'+projectPath);
+    const payload='Long reply\n  code indentation\n\n'+ 'x'.repeat(23500);
+    await page.evaluate(scenario=>{
+      const editor=document.querySelector('.ProseMirror'),send=document.querySelector('button'),form=document.querySelector('form');
+      window.pastes=[];window.sent=[];window.clicks=0;
+      const card=()=>{const c=document.createElement('div');c.className='paste-card';c.innerHTML='<span>Long text</span><span>Show in text field</span>';form.prepend(c);};
+      if(scenario==='old-card'){card();send.disabled=false;}
+      editor.addEventListener('paste',e=>{
+        e.preventDefault();window.pastes.push(e.clipboardData.getData('text/plain'));
+        if(scenario==='relay-text')editor.textContent='UI-normalized text';
+        else if(scenario==='relay-attachment')form.insertAdjacentHTML('afterbegin','<div data-testid="attachment-preview">Pasted text</div>');
+        else if(scenario!=='empty')card();
+        send.disabled=false;
+      });
+      send.addEventListener('click',()=>{
+        window.clicks++;
+        if(scenario==='uncertain-card')return;
+        window.sent.push(window.pastes[0]);
+        form.querySelectorAll('.paste-card,[data-testid="attachment-preview"]').forEach(c=>c.remove());
+        editor.textContent='';send.disabled=true;
+        form.insertAdjacentHTML('beforebegin','<article data-message-author-role="user" data-message-id="new-card-turn"></article>');
+      });
+    },scenario);
+    const result=await page.evaluate(({fn,cfg})=>new Function('return ('+fn+')')()('submit',cfg),{
+      fn:String(pageAgent),cfg:{expectedPath:projectPath,selectors:SELECTORS,command:payload,preparedMission:true,relayPaste:scenario!=='legacy-card',verifyTimeoutMs:1200}
+    });
+    const seen=await page.evaluate(()=>({pastes:window.pastes,sent:window.sent,clicks:window.clicks}));
+    if(['relay-card','relay-attachment','relay-text'].includes(scenario)){
+      assert.equal(result.status,'verified',JSON.stringify(result));assert.equal(result.evidence.verificationMode,'relay-paste');
+      assert.equal(result.evidence.submittedUserTurnId,'new-card-turn');
+      assert.deepEqual(seen,{pastes:[payload],sent:[payload],clicks:1});
+    }else if(scenario==='uncertain-card'){
+      assert.equal(result.status,'unverified');assert.equal(seen.clicks,1);
+    }else{
+      assert.equal(result.clicked,false,scenario+' '+JSON.stringify(result));assert.equal(seen.clicks,0);
+      if(scenario==='old-card')assert.deepEqual(seen.pastes,[]);
+    }
+  }
+
   // Live ChatGPT (2026-12): turns are virtualized ([data-virtualized-turn][data-turn-key]) and carry no
   // data-message-id. Mounting the new user turn unmounts the oldest one, so the count stays flat; the
   // submission must still verify through the new turn key — and still fail when no new turn appears.
