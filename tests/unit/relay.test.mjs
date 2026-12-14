@@ -57,3 +57,18 @@ test('a stale reply associated with a different user turn is never saved or forw
   assert.equal(f.stored.length,0);assert.equal(f.sent.length,1);
   assert.equal(f.state().reason,'completed-reply-unavailable');
 });
+
+test('monitor callbacks from own fresh samples do not create a rate-limit polling loop',async()=>{
+  let relay, reads=0, waits=0;
+  relay=createRelay({load:async()=>null,save:async()=>{},agent:async id=>id==='s'?supervisor:worker,
+    check:async()=>null,gate:async()=>({reason:'live-rate-limited',waitMs:30000}),
+    sample:async id=>{reads++;void relay.onSample(id,{status:'READY'});return{status:'READY'};},
+    send:async()=>{assert.fail('rate limited');},capture:async()=>null,storeReply:async()=>{},seenReply:async()=>false,
+    cancelSend:()=>{},settleMs:4000,roundLimit:50,schedule:()=>++waits,unschedule:()=>{}});
+  await relay.start(supervisor,worker);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(reads,1);assert.equal(waits,1);
+  await relay.onSample('s',{status:'READY'});
+  assert.equal(reads,1);assert.equal(waits,1);
+  await relay.stop();
+});

@@ -3,6 +3,13 @@
 export function createRelay({load,save,agent,check,send,capture,storeReply,seenReply,sample,gate,
   cancelSend,log=async()=>{},settleMs,roundLimit,now=Date.now,schedule=setTimeout,unschedule=clearTimeout}) {
   let run=null, tail=Promise.resolve(), timer=null;
+  const sampling=new Set();
+  // The monitor publishes every sample, including our own fresh reads. Do not
+  // turn those notifications into a feedback loop during a rate-limit wait.
+  async function freshSample(id){
+    sampling.add(id);
+    try{return await sample(id);}finally{sampling.delete(id);}
+  }
   const active=()=>run?.status==='running';
   const owns=id=>active()&&[run.supervisor.id,run.worker.id].includes(id);
   const current=()=>run?.next==='supervisor'?run.supervisor:run?.worker;
@@ -63,7 +70,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     if(r.phase==='waiting-send'){
       const problem=await check(r,peer,a);if(!valid(r))return;
       if(problem){await finish(r,problem);return;}
-      const s=await sample(peer.id);if(!valid(r))return;
+      const s=await freshSample(peer.id);if(!valid(r))return;
       if(s?.status!=='READY'){
         if(s?.reason==='response-in-progress'||s?.reason==='tab-loading'||s?.reason==='not-monitored'||s?.reason==='observer-detached'||s?.reason==='engine-busy')return;
         await finish(r,s?.reason||'not-ready');return;
@@ -86,9 +93,9 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       r.generationSeen=!!result.detail?.generatingIndicator;r.updatedAt=now();
       await persist();
       await log('relay.sent',r.next+' received message '+r.sends);
-      if(valid(r))await observe(r,await sample(peer.id));
+      if(valid(r))await observe(r,await freshSample(peer.id));
     }else if(r.phase==='waiting-response'){
-      await observe(r,await sample(peer.id));
+      await observe(r,await freshSample(peer.id));
     }
   }
   async function observe(r,s){
@@ -107,7 +114,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     if(!r.generationSeen||timer!==null)return;
     later(r,settleMs,async()=>{
       const peer=current(), a=await bound(r,peer);if(!a)return;
-      const fresh=await sample(peer.id);if(!valid(r))return;
+      const fresh=await freshSample(peer.id);if(!valid(r))return;
       if(fresh?.status!=='READY'){await observe(r,fresh);return;}
       const problem=await check(r,peer,a);if(!valid(r))return;
       if(problem){await finish(r,problem);return;}
@@ -142,11 +149,12 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     });
   }
   async function onSample(id,s){
+    if(sampling.has(id))return;
     await ready;
     if(!owns(id)||current()?.id!==id)return;
     return serial(async()=>{
       const r=run;if(!valid(r)||current()?.id!==id)return;
-      if(r.phase==='waiting-send'&&s?.status==='READY')await kickInner();
+      if(r.phase==='waiting-send'&&s?.status==='READY'&&timer===null)await kickInner();
       else if(r.phase==='waiting-response')await observe(r,s);
     });
   }
