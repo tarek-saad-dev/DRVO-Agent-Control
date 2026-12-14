@@ -344,7 +344,11 @@ export async function pageAgent(mode, cfg) {
 
   // ---- submit ----
   const composer = pre.composer;
-  const command = cfg.command;
+  // Auto Pilot sends one plain-text line through the original paste/click path.
+  // The prepared instruction and its hash stay unchanged in the orchestrator.
+  // Only actual CR/LF separators change; JSON escapes and every other character remain intact.
+  const command = cfg.preparedMission === true && cfg.singleLineMission === true && !cfg.newChat
+    ? cfg.command.replace(/\r\n|[\r\n]/g, ' ') : cfg.command;
   const norm = (t) => t.replace(/^[\s\p{Default_Ignorable_Code_Point}]+|[\s\p{Default_Ignorable_Code_Point}]+$/gu, '').replace(/\s+/g, ' ');
 
   // Insertion does not depend on keyboard focus (the operator's focus is in the side panel).

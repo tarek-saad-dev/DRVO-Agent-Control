@@ -677,3 +677,6 @@ Added a global cache budget test, immutable-turn conflict regression, and local 
 
 ### v0.6.5 candidate
 Added mock browser regression for incremental multiline paste and unit regressions for draft readiness wake, pre-click draft race and exhausted retry cap. CI pending; no live ChatGPT send performed.
+
+### v0.6.6 candidate
+Added mock browser coverage for an Arabic/English review larger than the reported 6,932-character failure, including escaped JSON, one-line paste, legacy preservation, corrupted content refusal and existing-draft protection. CI pending. The live cause is not yet independently verified; no production conversation was sent during development.

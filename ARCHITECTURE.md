@@ -458,3 +458,6 @@ Redundant receipt-confirmed cache entries additionally share a 1 MiB global budg
 
 ### v0.6.5 candidate — shared send readiness
 Auto Pilot uses a fresh readiness sample before entering the existing guarded engine. A draft or active response waits for readiness events; it does not consume a send attempt or repeatedly paste. A prepared mission waits for complete multiline insertion (bounded DOM observation) before the same single-click path. The ordinary Auto Continue path is unchanged. Previously existing drafts and unknown outcomes are not adopted or retried. Exhausted transient retries remain held until explicit re-enable. The UI distinguishes accepted packets with incomplete work from validation failures.
+
+### v0.6.6 candidate — single-line Auto Pilot transport
+The internal Auto Pilot prepared-mission submission flag replaces CR/LF line separators with spaces immediately before the existing page paste. The persisted prepared text, packet identity, command association, JSON escapes and other characters remain intact; manual and Auto Continue sends retain their original text. The page still verifies the complete normalized transport text, never overwrites drafts, and clicks only once. Mismatch diagnostics expose normalized lengths, not message content.
