@@ -199,9 +199,15 @@ async function captureLastReply(agentId) {
     ? { text: out.text, turnKey: out.turnKey || null, truncated: !!out.truncated } : null;
 }
 
-async function storeReply(agentId, entry) {
+let replyWrite = Promise.resolve();
+function storeReply(agentId, entry) {
+  const next=replyWrite.then(()=>persistReply(agentId,entry));
+  replyWrite=next.catch(()=>{});
+  return next;
+}
+async function persistReply(agentId, entry) {
   const all = (await chrome.storage.local.get(REPLIES_KEY))[REPLIES_KEY] || {};
-  all[agentId] = [...(all[agentId] || []), entry].slice(-20);
+  all[agentId] = [...(all[agentId] || []).filter(r=>r.turnKey!==entry.turnKey || r.conversationId!==entry.conversationId), entry].slice(-20);
   await chrome.storage.local.set({ [REPLIES_KEY]: all });
   // Central record: full reply text linked to agent/conversation/project/root/unit.
   // Idempotent by (conversationId, turnKey); the backend stores NVARCHAR(MAX) — no truncation.
@@ -246,6 +252,7 @@ const autoPilot = createAutoPilot({
     await o.flush({ required: true }).catch(() => {});
     return status;
   },
+  readStoredReplies: async (agentId) => ((await chrome.storage.local.get(REPLIES_KEY))[REPLIES_KEY] || {})[agentId] || [],
   storeReply: async (agentId, entry) => {
     await storeReply(agentId, entry);
     await log('autopilot.reply-captured', `Reply stored (${entry.text.length} chars${entry.truncated ? ', TRUNCATED at capture bound' : ''}${entry.unitId ? `, unit ${entry.unitId}` : ''})`, { agentId });
@@ -935,7 +942,7 @@ async function dispatchUnitSend({ agentId, unitId, command, preparedText, liveCo
   try {
     r = o.missionHold(unitId)
       ? {status:'stopped',code:'mission-paused-or-cancelled-before-submit'}
-      : await engine.submit(agentId, command, { liveConfirmed }, chromeAdapter);
+      : await engine.submit(agentId, command, { liveConfirmed, preparedMission: !!structuredMission }, chromeAdapter);
   } catch (e) {
     r = { status: 'unknown', code: 'script-error', message: String(e?.message || e) };
   }

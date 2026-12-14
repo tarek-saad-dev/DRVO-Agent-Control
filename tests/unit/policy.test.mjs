@@ -67,3 +67,12 @@ test('orchestration stays mock-only; response reading is bounded on ChatGPT (Aut
   // Bounded last-reply capture after a verified cycle is the only ChatGPT read (v0.6.x Auto Pilot).
   assert.equal(canReadResponseText('chatgpt'), true);
 });
+
+
+test('only internally authorized prepared missions use the larger command envelope',()=>{
+  const opts={agent:{targetId:'mock'},command:'x'.repeat(5000),settings:DEFAULT_SETTINGS,now:0};
+  assert.equal(checkSubmissionPolicy(opts),'command-too-long');
+  assert.equal(checkSubmissionPolicy({...opts,preparedMission:true}),null);
+  assert.equal(checkSubmissionPolicy({...opts,preparedMission:true,command:'x'.repeat(120001)}),'command-too-long');
+  assert.equal(checkSubmissionPolicy({...opts,preparedMission:true,agent:{targetId:'chatgpt'},liveConfirmed:true}),'live-disabled');
+});

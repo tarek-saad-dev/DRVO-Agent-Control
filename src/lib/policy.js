@@ -1,6 +1,7 @@
 // Permission and Policy Guard — pure functions, no chrome.* access (unit-testable in Node).
 import { adapterForTarget, supports } from '../adapters/capabilities.js';
 import { CHANNEL } from '../build-info.js';
+import { MISSION_INSTRUCTION_MAX } from './mission-limits.js';
 
 export const APP = { name: 'DRVO Agent Control', version: '0.4.1' };
 
@@ -89,9 +90,9 @@ export function isLiveTarget(targetId) {
  * Policy decision for a single submission. Returns null when allowed,
  * otherwise an error code from ERRORS.
  */
-export function checkSubmissionPolicy({ agent, command, settings, liveConfirmed, now }) {
+export function checkSubmissionPolicy({ agent, command, settings, liveConfirmed, now, preparedMission = false }) {
   if (typeof command !== 'string' || !command.trim()) return 'empty-command';
-  if (command.length > LIMITS.maxCommandLength) return 'command-too-long';
+  if (command.length > (preparedMission === true ? MISSION_INSTRUCTION_MAX : LIMITS.maxCommandLength)) return 'command-too-long';
   if (agent.review) return 'needs-review';
   if (isLiveTarget(agent.targetId)) {
     if (!settings.liveEnabled) return 'live-disabled';
@@ -104,7 +105,7 @@ export function checkSubmissionPolicy({ agent, command, settings, liveConfirmed,
 // Every failure the controller can report, with an operator-facing message.
 export const ERRORS = {
   'empty-command': 'Command is empty.',
-  'command-too-long': `Command exceeds ${LIMITS.maxCommandLength} characters.`,
+  'command-too-long': 'Command exceeds the applicable length limit.',
   'needs-review': 'Previous submission outcome is unknown. Check the conversation and acknowledge before sending again.',
   'live-disabled': 'Live ChatGPT submissions are disabled. Enable them in Settings first.',
   'live-not-confirmed': 'Tick “Confirm this single live submission” before sending to a real ChatGPT conversation.',

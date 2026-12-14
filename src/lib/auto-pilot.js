@@ -26,10 +26,11 @@
 import { usesPlanPacket } from '../orchestrator/mission-plan.js';
 import { supervisionPacketUnitId } from '../orchestrator/supervision-packet.js';
 import { textHash } from '../orchestrator/work-model.js';
+import { MISSION_PACKET_MAX } from './mission-limits.js';
 
 export const AUTOPILOT_DEFAULTS = Object.freeze({ enabled: false, maxSteps: 30 });
 export const AUTOPILOT_LIMITS = Object.freeze({
-  replyMaxChars: 100_000,   // capture safety bound; larger replies are stored truncated=1 and logged
+  replyMaxChars: MISSION_PACKET_MAX,   // capture safety bound; larger replies are stored truncated=1 and logged
   stepsMin: 1,
   stepsMax: 200,
   sendsPerHour: 60,         // global cap across all agents
@@ -70,7 +71,7 @@ export function isPacketUnit(u, tasks) {
 export function createAutoPilot(deps) {
   const {
     getAgent, getAgents, getOrch, isAcActive = async () => false, isBusy = () => false,
-    resample, capture, sendUnit, packetResult, storeReply,
+    resample, capture, sendUnit, packetResult, storeReply, readStoredReplies = async () => [],
     log = async () => {}, store, settleMs = () => 2500,
     now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
   } = deps;
@@ -80,6 +81,7 @@ export function createAutoPilot(deps) {
   let sentLog = []; // timestamps of autopilot sends (hourly cap)
   const timers = new Map();
   const queues = new Map();
+  const recoveryTried = new Map();
   let loaded = null;
 
   const st = (id) => (agents[id] ||= {
@@ -149,7 +151,7 @@ export function createAutoPilot(deps) {
     await ready();
     await Promise.all(Object.keys(config)
       .filter((id) => config[id]?.enabled)
-      .map((id) => serial(id, () => attemptSend(id)).catch(() => {})));
+      .map((id) => serial(id, async () => { await recoverStoredReply(id); await attemptSend(id); }).catch(() => {})));
   }
 
   // ---------- readiness-driven capture ----------
@@ -207,8 +209,6 @@ export function createAutoPilot(deps) {
     if (!text) { s.lastError = 'capture-failed'; return persist(); }
     const turnKey = typeof reply?.turnKey === 'string' && reply.turnKey ? reply.turnKey : `text:${textHash(text)}`;
     if (turnKey === s.lastTurnKey) return persist(); // same turn already handled
-    s.lastTurnKey = turnKey;
-    s.lastReplyAt = now();
     s.lastError = null;
 
     // Link the reply to the packet unit it answers (by the unitId embedded in the packet,
@@ -220,7 +220,6 @@ export function createAutoPilot(deps) {
     const waiting = packetUnitsFor(tasks, agentId, 'awaiting-response');
     if (packetUnitId && tasks[packetUnitId] && waiting.some((u) => u.id === packetUnitId)) unit = tasks[packetUnitId];
     else if (waiting.length === 1) unit = waiting[0];
-    if (unit) s.probes[unit.id] = turnKey;
 
     const entry = {
       id: `${agentId}:${now()}`, at: now(), agentId,
@@ -232,7 +231,10 @@ export function createAutoPilot(deps) {
       truncated: !!reply?.truncated || text.length > AUTOPILOT_LIMITS.replyMaxChars,
       packetStatus: null,
     };
-    await storeReply(agentId, entry).catch(() => {});
+    try { await storeReply(agentId, entry); } catch { s.lastError='reply-storage-failed'; return persist(); }
+    s.lastTurnKey=turnKey;
+    s.lastReplyAt=entry.at;
+    if(unit) { s.probes[unit.id]=turnKey; recoveryTried.set(agentId, turnKey); }
     s.lastReplyPreview = entry.text.slice(0, AUTOPILOT_LIMITS.previewChars);
 
     if (!unit) {
@@ -242,10 +244,32 @@ export function createAutoPilot(deps) {
       return;
     }
 
-    // Route the reply into the orchestrator exactly like an operator-pasted packet.
+    return consumeStoredPacket(agentId, unit, entry);
+  }
+
+  // Revalidate a persisted last response, never resend its original instruction.
+  // This also recovers old length rejections after a version upgrade or worker restart.
+  async function recoverStoredReply(agentId) {
+    const s=st(agentId), agent=await getAgent(agentId), o=await orch();
+    if(!config[agentId]?.enabled || !agent?.conversationId || agent.connection!=='connected' || agent.review || isBusy(agentId) || await isAcActive(agentId) || ['paused','stopped'].includes(o.state.run)) return;
+    const waiting=packetUnitsFor(o.state.tasks||{},agentId,'awaiting-response');
+    if(waiting.length!==1 || o.missionHold?.(waiting[0].id)) return;
+    const u=waiting[0], hash=u.prepared ? textHash(u.prepared) : u.preparedHash;
+    if(!hash) return;
+    const records=await readStoredReplies(agentId);
+    const entry=[...records].reverse().find(r=>r.agentId===agentId && r.conversationId===agent.conversationId && r.projectId===u.projectId && r.rootId===u.rootId && r.unitId===u.id && r.instructionHash===hash);
+    if(!entry?.turnKey || entry.truncated || recoveryTried.get(agentId)===entry.turnKey) return;
+    recoveryTried.set(agentId,entry.turnKey);
+    s.lastTurnKey=entry.turnKey; s.probes[u.id]=entry.turnKey; s.lastReplyAt=entry.at; s.lastReplyPreview=entry.text.slice(0,AUTOPILOT_LIMITS.previewChars);
+    await consumeStoredPacket(agentId,u,entry);
+  }
+
+  async function consumeStoredPacket(agentId, unit, entry) {
+    const s=st(agentId), text=entry.text;
     try {
       if (entry.truncated) throw new Error('packet-capture-truncated');
       const status = await packetResult(unit.id, text);
+      s.lastError = null;
       s.lastPacket = { unitId: unit.id, status, at: now() };
       s.awaitingReply = null;
       await log('autopilot.packet-accepted', `Captured reply accepted as the result for ${unit.id} (${unit.kind})`, { agentId, data: { unitId: unit.id, kind: unit.kind, chars: text.length } });

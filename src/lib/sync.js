@@ -13,7 +13,7 @@ const RETRY_MS = 15_000;
 // Only explicitly disposable observations may be evicted. Unknown event types
 // keep the old bounded-failure behaviour, but are not evictable on capacity.
 const disposable = e => e.type === 'runtime.state' || (e.type === 'event.log' && !e.payload?.audit);
-const durable = e => ['agent.upsert','settings.upsert','orchestrator.snapshot','message.append','command.record','checkpoint.add','summary.add','execution.sent','run.upsert','cycle.upsert'].includes(e.type) || (e.type==='event.log' && !!e.payload?.audit);
+const durable = e => ['agent.upsert','settings.upsert','orchestrator.snapshot','message.append','command.record','checkpoint.add','summary.add','execution.sent','run.upsert','cycle.upsert','agent.reply'].includes(e.type) || (e.type==='event.log' && !!e.payload?.audit);
 const FAULT_KEY = 'syncQueueFault';
 async function recordQueueFault(type, key, reason) {
   const fault = { type, key, reason, at: Date.now() };

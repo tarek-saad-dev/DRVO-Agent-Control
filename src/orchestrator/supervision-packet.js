@@ -1,6 +1,7 @@
 // Versioned operator-pasted result/decision protocol. No browser or transport access.
 import { validateMissionPlan, usesPlanPacket } from './mission-plan.js';
-export const PACKET_MAX = 12000;
+import { MISSION_PACKET_MAX, REPORT_LIMITS as L } from '../lib/mission-limits.js';
+export const PACKET_MAX = MISSION_PACKET_MAX;
 export const SUPERVISOR_ACTIONS = Object.freeze(['CONTINUE','REDIRECT','REWORK','VERIFY','PRIORITIZE','STOP_LOOP','ESCALATE','COMPLETE']);
 export const HOLD_ACTIONS = Object.freeze(['STOP_LOOP','ESCALATE']);
 export function validateSupervisorAction(action, verdict) {
@@ -70,14 +71,14 @@ export function parseSupervisionPacket(raw, unit, root) {
   if (unit.kind === 'work') {
     exactKeys(r, ['summary','claimed','refs','tests','remaining','proposedNext']);
     exactKeys(r.refs, ['repos','files','branches','commits','prs']);
-    const refs = Object.fromEntries(Object.entries(r.refs).map(([key, values]) => [key, list(values, 8).map((v, i) => text(v, 250, true, `result.refs.${key}[${i}]`))]));
-    const tests = list(r.tests, 10).map((t, i) => {
+    const refs = Object.fromEntries(Object.entries(r.refs).map(([key, values]) => [key, list(values, L.refs).map((v, i) => text(v, L.refLength, true, `result.refs.${key}[${i}]`))]));
+    const tests = list(r.tests, L.tests).map((t, i) => {
       exactKeys(t, ['name','result','note']);
       requireThat(['PASS','FAIL'].includes(t.result), 'packet-invalid-test-result');
-      return { name: text(t.name,120,true,`result.tests[${i}].name`), result: t.result, note: text(t.note,200,false,`result.tests[${i}].note`) };
+      return { name: text(t.name,L.testName,true,`result.tests[${i}].name`), result: t.result, note: text(t.note,L.testNote,false,`result.tests[${i}].note`) };
     });
     requireThat(new Set(tests.map(t=>t.name.toLowerCase())).size===tests.length,'packet-duplicate-test');
-    return { ...identity, result: { summary: text(r.summary,600,true,'result.summary'), claimed: criteria(r.claimed), refs, tests, remaining: text(r.remaining,300,false,'result.remaining'), proposedNext: text(r.proposedNext,300,false,'result.proposedNext') } };
+    return { ...identity, result: { summary: text(r.summary,L.summary,true,'result.summary'), claimed: criteria(r.claimed), refs, tests, remaining: text(r.remaining,L.remaining,false,'result.remaining'), proposedNext: text(r.proposedNext,L.proposedNext,false,'result.proposedNext') } };
   }
   const hasAction = plain(r) && Object.prototype.hasOwnProperty.call(r,'action');
   exactKeys(r, ['verdict','notes','reworkCriteria','evidence', ...(hasAction ? ['action'] : [])]);
@@ -86,7 +87,7 @@ export function parseSupervisionPacket(raw, unit, root) {
   requireThat(!hasAction || action !== null, 'packet-invalid-action');
   const affected = criteria(r.reworkCriteria);
   requireThat(r.verdict !== 'approved' || affected.length === 0, 'packet-conflicting-verdict');
-  return { ...identity, result: { verdict: r.verdict, ...(action ? { action } : {}), notes: text(r.notes,600,true,'result.notes'), reworkCriteria: affected, evidence: text(r.evidence,500,true,'result.evidence') } };
+  return { ...identity, result: { verdict: r.verdict, ...(action ? { action } : {}), notes: text(r.notes,L.notes,true,'result.notes'), reworkCriteria: affected, evidence: text(r.evidence,L.evidence,true,'result.evidence') } };
 }
 
 /** Assess worker-reported evidence only. This is not external source verification. */
@@ -102,13 +103,13 @@ export function assessWorkerEvidence(report, history=[]) {
 
 export function packetPrompt(unit, root) {
   const identity = packetIdentity(unit,root);
-  if(usesPlanPacket(unit,root))return ['Return one JSON object for manual import into DRVO. Preserve exact identity fields; no surrounding prose. Plan only the owner scope.',JSON.stringify({...identity,result:{subtasks:[{key:'step1',title:'Concrete step',criteria:['Measurable acceptance criterion'],after:[],writes:[],needsContracts:[]}]}}),'JSON <=12000 chars; 1–12 steps, unique keys <=40, title <=120, 1–30 criteria <=200 each, after <=12 keys, writes/needsContracts <=12 items <=100 each. Acyclic dependencies. Do not claim execution.'].join('\n');
+  if(usesPlanPacket(unit,root))return ['Return one JSON object for manual import into DRVO. Preserve exact identity fields; no surrounding prose. Plan only the owner scope.',JSON.stringify({...identity,result:{subtasks:[{key:'step1',title:'Concrete step',criteria:['Measurable acceptance criterion'],after:[],writes:[],needsContracts:[]}]}}),'JSON <=100000 chars; 1–12 steps, unique keys <=40, title <=120, 1–30 criteria <=200 each, after <=12 keys, writes/needsContracts <=12 items <=100 each. Acyclic dependencies. Do not claim execution.'].join('\n');
   const result = unit.kind === 'work'
     ? { summary:'what actually happened', claimed:[], refs:{repos:[],files:[],branches:[],commits:[],prs:[]}, tests:[], remaining:'remaining work', proposedNext:'proposed next step' }
     : { action:'CONTINUE | REDIRECT | REWORK | VERIFY | PRIORITIZE | STOP_LOOP | ESCALATE | COMPLETE', verdict:'approved or rework', notes:'review against owner scope; correction if needed', reworkCriteria:[], evidence:'specific evidence checked, or explicitly state what is unverified' };
   const ids = eligibleCriteria(unit,root).map(c=>c.id).join(', ');
-  return ['Return ONE JSON object for DRVO; exact identity, no fences or invented evidence. Keep JSON <=12000 characters.',
+  return ['Return ONE JSON object for DRVO; exact identity, no fences or invented evidence. Keep JSON <=100000 characters total. Use concise reporting when sufficient; preserve actual evidence.',
     JSON.stringify({...identity,result}), 'Allowed criterion IDs: ' + (ids || '(none)'),
-    unit.kind === 'work' ? 'Limits (characters): summary 600 (required), remaining/proposedNext 300 each; refs 8 per list, 250 per item; tests 10, name 120 required/unique, note 200. claimed: only completed criterion IDs. tests: {name,result: PASS or FAIL,note}. Report partial work honestly.' : 'Limits: notes 600, evidence 500 (both required). Choose exactly one action. CONTINUE/COMPLETE use approved; all other actions use rework. COMPLETE requires all criteria verified. REDIRECT/REWORK/VERIFY/PRIORITIZE request targeted next work; STOP_LOOP/ESCALATE hold for the owner. Use independently accessible tools, when available, to check the exact commit, CI run, deployment or test result rather than repeating worker claims. State the actual source checked and what remains unverified. A reported failing test must be rerun with the same name and PASS before approval. Never claim evidence you did not check. reworkCriteria contains only affected IDs.'
+    unit.kind === 'work' ? 'Limits (characters): summary 20000 (required), remaining/proposedNext 10000 each; refs 100 per list, 250 per item; tests 100, name 120 required/unique, note 5000. claimed: only completed criterion IDs. tests: {name,result: PASS or FAIL,note}. Report partial work honestly.' : 'Limits: notes 20000, evidence 30000 (both required). Choose exactly one action. CONTINUE/COMPLETE use approved; all other actions use rework. COMPLETE requires all criteria verified. REDIRECT/REWORK/VERIFY/PRIORITIZE request targeted next work; STOP_LOOP/ESCALATE hold for the owner. Use independently accessible tools, when available, to check the exact commit, CI run, deployment or test result rather than repeating worker claims. State the actual source checked and what remains unverified. A reported failing test must be rerun with the same name and PASS before approval. Never claim evidence you did not check. reworkCriteria contains only affected IDs.'
   ].join('\n');
 }

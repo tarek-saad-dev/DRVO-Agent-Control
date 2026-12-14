@@ -666,3 +666,6 @@ CI 49049921974: Windows and unit checks passed; seven viewport layouts and navig
 
 ### 0.6.3 supervision packet candidate
 Added regression coverage for field-specific length rejection, unchanged pending state, corrected new-turn ingestion without resending the mission, and truncated capture refusal. Full CI, signed release, and installed verification pending; tests are not claimed as passed.
+
+### Expanded v0.6.3 candidate tests
+Added long structured report/decision, evidence transfer and restore, mission-only command budget, and stored reply recovery regressions. Full CI and actual installed Chrome/SQL verification pending. Existing 4,000-character helper and ordinary command limit remain covered. No test success claimed before CI.
