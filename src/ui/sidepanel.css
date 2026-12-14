@@ -285,3 +285,24 @@ body.workspace[data-workspace-screen="project"] #h-team {font-size:16px;color:va
 .workflow-message {white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto;padding:12px;background:var(--bg);border-radius:8px}
 
 body.workspace[data-workspace-screen]:not([data-workspace-screen="advanced"]) .legacy-task-shortcut {display:none}
+
+/* Focused project setup: presentation only; existing controls and handlers remain in place. */
+.project-quick-control{display:grid;gap:10px;padding:14px;margin:12px 0;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.project-quick-control[hidden],.onboarding-instructions[hidden]{display:none}
+.project-quick-top,.project-quick-objective{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.project-quick-objectives{display:grid;gap:8px}
+.project-quick-objective{border-top:1px solid var(--line);padding-top:8px;overflow-wrap:anywhere}
+.project-member-status{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.onboarding-optional{border:1px solid var(--line);border-radius:8px;padding:10px}
+.onboarding-optional[open]{display:grid;gap:8px}
+
+/* Project UI only: no changes to the execution or persistence layers. */
+.onboarding-form[hidden]{display:none}
+#focused-project-header{scroll-margin-top:84px}
+.objective-team-picker{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.project-auto-settings{border-top:1px solid var(--line);padding-top:10px}
+.project-auto-settings summary{cursor:pointer;font-weight:600;color:var(--text)}
+.project-auto-agent{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.project-auto-agent .ac{margin:0}
+.project-quick-top strong{font-size:16px}
+@media(max-width:560px){.objective-team-picker{grid-template-columns:minmax(0,1fr)}}

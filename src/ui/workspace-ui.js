@@ -20,7 +20,7 @@ const STATUS_LABEL = {
 };
 const CRIT_LABEL = { open: 'open', claimed: 'claimed (unverified)', 'under-review': 'under review', verified: 'verified', rework: 'rework' };
 
-export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction, importSupervisionPacket, openSupervisorInbox, createMissionDialog, navigateWorkspace }) {
+export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstruction, importSupervisionPacket, openSupervisorInbox, createMissionDialog, navigateWorkspace, renderProjectAutoPilot }) {
   const $ = (id) => document.getElementById(id);
   let selProject = null;
   let view = 'tasks';
@@ -81,7 +81,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     $('orch-resume').disabled = run !== 'paused';
     $('orch-stop').disabled = run === 'stopped';
     const on = !!state.settings.liveEnabled;
-    $('live-badge').textContent = on ? 'Live sends ON · manual sends require confirmation' : 'Live sends OFF';
+    $('live-badge').textContent = on ? (state.settings.liveAutoConfirm?'Live sends ON · auto-confirm enabled':'Live sends ON · confirmation required') : 'Live sends OFF';
     $('live-badge').className = `pill ${on ? 'warnp' : ''}`;
     const hasDemo = Object.keys(s?.projects || {}).some((id) => id.startsWith('demo-'));
     $('orch-load-demo').disabled = run === 'running' || hasDemo;
@@ -113,16 +113,22 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     return true;
   }
   function focusProjectPage(){if(document.body.dataset.workspaceScreen!=='advanced')navigateWorkspace('project');}
-  function openProject(id, target = 'h-orch') {
+  function openProject(id, target = null) {
     if(!snap()?.projects[id] || !selectProject(id))return false;
     focusProjectPage();
     $('advanced-workspace').open = true;
     if(view!=='tasks')document.querySelector('[data-view="tasks"]').click();
     else render();
-    $(target).scrollIntoView({block:'start'});
+    $(target||(document.body.dataset.workspaceScreen==='project'?'focused-project-header':'h-team')).scrollIntoView({block:'start'});
     return true;
   }
-  const onboarding=initProjectOnboarding({call,el,state,onProjectReady:id=>openProject(id,'h-team')});
+  const onboarding=initProjectOnboarding({call,el,state,onProjectReady:id=>openProject(id),
+    existingTeams:()=>discoverProjectTeams(state.agents,snap()).filter(g=>g.projectIds.length===1||(!g.projectIds.length&&g.chats.length>=2&&teamSetupOptions(g).supervisors.length&&teamSetupOptions(g).workers.length)).map(g=>({key:g.key,name:g.name==='Default'?'ChatGPT project · '+g.key.slice(-6):g.name,count:g.chats.length})),
+    onExistingTeam:key=>{
+      const g=discoverProjectTeams(state.agents,snap()).find(x=>x.key===key);
+      if(!g||g.projectIds.length>1)return false;
+      return g.projectIds.length===1?openProject(g.projectIds[0]):openSetup(key);
+    }});
   function newProject(){onboarding.open();}
   let workflowSaving=false;
   const workflowDialog=$('workflow-setup');
@@ -144,15 +150,18 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     const title=el('input',{required:true,maxlength:120,dir:'auto','data-testid':'workflow-title'});title.value=p.name;
     const goal=el('textarea',{required:true,maxlength:500,rows:4,dir:'auto',placeholder:'What should this team achieve?','data-testid':'workflow-goal'});
     const strategy=el('select',{'data-testid':'workflow-strategy'},el('option',{value:'fast'},'Fast — core first, essential checks'),el('option',{value:'balanced'},'Balanced'),el('option',{value:'thorough'},'Thorough'));
-    const submit=el('button',{type:'submit',class:'primary','data-testid':'workflow-prepare'},'Prepare workflow');
+    const submit=el('button',{type:'submit',class:'primary','data-testid':'workflow-prepare'},'Prepare objective');
+    const advanced=el('details',{class:'onboarding-optional'},el('summary',null,'Name, strategy & conversation links'),
+      el('label',null,'Workflow name',title),el('label',null,'Execution strategy',strategy),el('label',null,'Saved supervisor URL (optional)',linkS),el('label',null,'Saved worker URL (optional)',linkW));
+    title.addEventListener('invalid',()=>{advanced.open=true;});
     const form=el('form',{class:'onboarding-form'},
-      el('p',{class:'small muted'},'Saved conversations are listed even when their tabs are closed. Connect and assign chats first if the list is empty.'),
-      el('label',null,'Supervisor',sv),el('label',null,'Worker',wk),
-      el('details',null,el('summary',null,'Use registered conversation links instead'),linkS,linkW),
-      el('label',null,'Workflow name',title),el('label',null,'Objective',goal),el('label',null,'Execution strategy',strategy),
-      el('p',{class:'small muted'},'The supervisor receives the planning step first. This adapter still needs confirmed sends and imported responses; preparation alone never sends a message.'),
+      el('label',null,'Objective',goal),
+      el('div',{class:'objective-team-picker'},el('label',null,'Supervisor',sv),el('label',null,'Worker',wk)),
+      el('p',{class:'small muted'},'Your saved conversations are listed even when closed.'),advanced,
+      el('p',{class:'small muted'},'The supervisor receives the planning step first. Existing execution settings and safeguards determine how prepared instructions are handled.'),
       submit);
     submit.disabled=!supervisor.length||!worker.length;
+    if(submit.disabled)form.insertBefore(el('p',{class:'small warn-text'},'Connect a supervisor and a worker in Project team first.'),submit);
     form.addEventListener('submit',async e=>{
       e.preventDefault();if(workflowSaving)return;
       const input={projectId,supervisor:linkS.value.trim()||sv.value,worker:linkW.value.trim()||wk.value,title:title.value,goal:goal.value,strategy:strategy.value};
@@ -164,11 +173,11 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
         state.orch=await call('orchStatus');
         workflowDialog.close();
         openProject(projectId,'h-team');
-        setStatus('Workflow prepared. No message sent.','ok');
+        setStatus('Objective prepared. See its current execution status in the project.','ok');
       }catch(err){feedback.textContent=err.message;}
       finally{workflowSaving=false;form.inert=false;$('workflow-setup-close').disabled=false;}
     });
-    $('workflow-setup-body').replaceChildren(form);workflowDialog.showModal();
+    $('workflow-setup-body').replaceChildren(form);workflowDialog.showModal();goal.focus();
   }
   $('new-workflow').addEventListener('click',()=>{if(selProject)openWorkflow(selProject);});
   let directBusy=false;
@@ -402,16 +411,56 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     openProject(t.projectId);
     [...$('orch-projects').querySelectorAll('[data-task-id]')].find(n=>n.dataset.taskId===t.id)?.scrollIntoView({block:'center'});
   }
+  function renderProjectControl(s,p) {
+    const node=$('project-quick-control');
+    if(!p||p.mock){node.hidden=true;node.replaceChildren();return;}
+    node.hidden=false;
+    const team=Object.values(s.agents).filter(a=>a.projectId===p.id&&a.session!=='retired');
+    const registry=new Map(state.agents.map(a=>[a.id,a]));
+    const live=team.filter(a=>registry.get(a.id)?.targetId==='chatgpt');
+    const enabled=live.filter(a=>state.autopilot?.config?.[a.id]?.enabled).length;
+    const ready=live.filter(a=>registry.get(a.id)?.connection==='connected').length;
+    const tasks=Object.values(s.tasks).filter(t=>t.id===t.rootId&&!t.parentTaskId&&t.projectId===p.id&&['work','group'].includes(t.kind)&&!['accepted','cancelled'].includes(s.rootStatus[t.id]));
+    const pr=s.progress.projects[p.id]||{percent:0,verified:0,items:0};
+    const oldSettings=node.querySelector('[data-testid="project-auto-settings"]');
+    const settingsOpen=oldSettings?.dataset.projectId===p.id&&oldSettings.open;
+    const settings=live.length?el('details',{class:'project-auto-settings',open:!!settingsOpen,dataset:{projectId:p.id},'data-testid':'project-auto-settings'},
+      el('summary',null,'Auto Pilot settings · '+enabled+'/'+live.length+' enabled'),
+      el('p',{class:'small muted'},'These are the existing per-agent controls. Changing one can activate prepared work, subject to the existing execution safeguards.'),
+      ...live.map(a=>el('div',{class:'project-auto-agent','data-agent-id':a.id},
+        el('strong',null,a.name),el('span',{class:'small muted'},(a.role==='supervisor'?'Supervisor':'Worker')+' · '+(registry.get(a.id).environment||'Test')),
+        renderProjectAutoPilot(registry.get(a.id))))):null;
+    const knownGroups=discoverProjectTeams(state.agents,s).filter(g=>g.projectIds.length===1&&g.projectIds[0]===p.id&&g.chats.some(a=>!a.assigned||a.role==='executor'&&!a.defaultSupervisorId)&&teamSetupOptions(g).supervisors.length&&teamSetupOptions(g).workers.length);
+    const linkKnown=knownGroups.length===1?el('button',{class:'ghost','data-testid':'project-link-registered',onclick:()=>{if(!openSetup(knownGroups[0].key))setStatus('Team is no longer available. Refresh and try again.','warn');}},'Link registered chats'):null;
+    node.replaceChildren(
+      el('div',{class:'project-quick-top'},el('div',null,el('strong',null,p.paused?'Project paused':'Task engine: '+(s.run||'idle')),el('div',{class:'small muted'},ready+'/'+live.length+' chats connected · Auto Pilot '+enabled+'/'+live.length+' enabled'),el('div',{class:'small muted'},state.settings.liveEnabled?'Live sends enabled globally':'Live sends disabled globally')),
+        el('button',{class:'ghost','data-testid':'project-quick-pause',onclick:()=>act(call(p.paused?'orchResumeProject':'orchPauseProject',{projectId:p.id}))},p.paused?'Resume project':'Pause project')),
+      el('div',{class:'bar'},el('span',{style:'width:'+pr.percent+'%'})),
+      el('div',{class:'small muted'},pr.items?pr.verified+'/'+pr.items+' criteria verified · '+pr.percent+'%':'No verified criteria yet'),
+      el('div',{class:'project-quick-objectives'},...(tasks.length?tasks.map(root=>el('div',{class:'project-quick-objective'},
+        el('div',null,el('strong',null,root.title),el('div',{class:'small muted'},s.nextActions[root.id]?.text||STATUS_LABEL[s.rootStatus[root.id]]||'No next action')),
+        el('button',{class:'ghost',onclick:()=>openTask(root)},'View task'))):[el('p',{class:'small muted'},'No active objective. Create one using New objective above.')])),
+      settings,
+      el('div',{class:'row'},linkKnown,el('button',{class:'ghost',onclick:()=>{$('h-orch').scrollIntoView({block:'start'});}},'All tasks')));
+  }
   function renderTeamMap(s) {
     const map=projectTeamMap(s.agents,selProject);
     const registry=new Map(state.agents.map(a=>[a.id,a]));
+    const status=a=>{
+      const reg=registry.get(a.id),cfg=state.autopilot?.config?.[a.id],rt=state.autopilot?.runtime?.[a.id];
+      return el('div',{class:'project-member-status'},
+        el('span',{class:'small muted'},s.agentStates[a.id]||'Unknown'),
+        reg?el('span',{class:'small muted'},'Chat: '+(AGENT_CONN_LABEL[reg.connection]||'unknown')):null,
+        reg?.targetId==='chatgpt'?el('span',{class:'pill'},cfg?.enabled?'Auto Pilot on':'Auto Pilot off'):null,
+        rt?.lastError?el('span',{class:'small warn-text'},'Auto Pilot: '+rt.lastError):null);
+    };
     const worker=(a)=>el('div',{class:'cockpit-member','data-testid':'cockpit-team-worker','data-worker-id':a.id},
-      el('strong',null,a.name),el('div',{class:'small muted'},s.agentStates[a.id]||'Unknown'),
+      el('strong',null,a.name),status(a),
       el('div',{class:'row'},registry.has(a.id)?el('button',{class:'ghost',onclick:()=>act(call('focusAgentTab',{agentId:a.id}))},'Open chat'):null,
       registry.has(a.id)&&map.supervisors.some(g=>g.supervisor.id===a.defaultSupervisorId&&registry.has(g.supervisor.id))?el('button',{class:'primary','data-testid':'cockpit-new-mission',onclick:()=>createMissionDialog(a.id)},'New mission'):null));
     $('cockpit-team-add').disabled=!selProject;
     const groups=map.supervisors.map(({supervisor:a,workers})=>el('section',{class:'cockpit-supervisor','data-testid':'cockpit-team-supervisor','data-supervisor-id':a.id},
-      el('div',{class:'cockpit-supervisor-head'},el('div',{class:'small muted'},'SUPERVISOR · '+workers.length+' linked workers'),el('strong',null,a.name),
+      el('div',{class:'cockpit-supervisor-head'},el('div',{class:'small muted'},'SUPERVISOR · '+workers.length+' linked workers'),el('strong',null,a.name),status(a),
         el('div',{class:'row'},registry.has(a.id)?el('button',{class:'primary',onclick:()=>openSupervisorInbox(a.id)},'Inbox'):null,registry.has(a.id)?el('button',{class:'ghost',onclick:()=>act(call('focusAgentTab',{agentId:a.id}))},'Open chat'):null)),
       el('div',{class:'cockpit-branches'},...(workers.length?workers.map(worker):[el('p',{class:'small muted'},'No linked workers yet.')]))));
     if(map.unassigned.length)groups.push(el('section',{class:'cockpit-supervisor unassigned','data-testid':'cockpit-team-unassigned'},el('div',{class:'small muted'},'WORKERS WITHOUT A LINKED SUPERVISOR'),el('div',{class:'cockpit-branches'},...map.unassigned.map(worker))));
@@ -929,6 +978,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     $('onboarding-add-chat').disabled=!p||p.mock;
     $('new-workflow').disabled=!p||p.mock;
     renderWorkflowOverview(s);
+    renderProjectControl(s,p);
     const pr = p ? s.progress.projects[p.id] : null;
     $('project-summary').textContent = p ? `${pr ? `${pr.percent}% verified (${pr.verified}/${pr.items} acceptance criteria)` : 'No tasks'} · ${Object.values(s.agents).filter((a) => a.projectId === p.id && a.session !== 'retired').length} agent(s)${p.paused ? ' · PAUSED' : ''}` : '';
     renderTeam(s);
@@ -1050,7 +1100,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
 
   function renderFromState(){
     // Activity log writes and unrelated settings must not rebuild interactive project cards.
-    const next=[state.orch,state.agents,state.ac?.runs,state.settings.liveEnabled];
+    const next=[state.orch,state.agents,state.ac?.runs,state.settings.liveEnabled,state.settings.liveAutoConfirm,state.autopilot?.config,state.autopilot?.runtime];
     if(renderedInputs&&next.every((v,i)=>v===renderedInputs[i]))return;
     render();renderedInputs=next;
   }
