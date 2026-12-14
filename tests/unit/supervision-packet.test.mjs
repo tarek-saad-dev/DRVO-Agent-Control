@@ -704,3 +704,22 @@ test('supervisor inbox routes exact pending reports and rejects foreign assignme
   assert.equal(o.rootStatus('t'),'accepted');
   assert.equal(transport.sent.length,0);
 });
+
+
+test('packet length errors identify the exact field and preserve pending work',()=>{
+  const {o,transport}=setup();
+  assert.match(o.state.tasks.t.prepared,/summary 600/);
+  assert.match(o.state.tasks.t.prepared,/remaining\/proposedNext 300/);
+  markSent(o,'t');
+  const result=workerResult(['t:c1']);
+  assert.throws(()=>o.operatorPacket('t',packet(o,'t',{...result,summary:'x'.repeat(601)})),/packet-invalid-text-length:result.summary:601:600/);
+  assert.throws(()=>o.operatorPacket('t',packet(o,'t',{...result,remaining:'x'.repeat(301)})),/packet-invalid-text-length:result.remaining:301:300/);
+  assert.throws(()=>o.operatorPacket('t',packet(o,'t',{...result,summary:' '})),/packet-invalid-text-length:result.summary:0:600/);
+  assert.equal(o.state.tasks.t.status,'awaiting-response');
+  assert.equal(o.state.tasks.t.criteria[0].state,'open');
+  o.operatorPacket('t',packet(o,'t',result));
+  const review=pending(o,'review');
+  assert.ok(review);
+  assert.match(review.prepared,/notes 600, evidence 500/);
+  assert.equal(transport.sent.length,0);
+});

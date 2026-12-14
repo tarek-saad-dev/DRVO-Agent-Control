@@ -244,6 +244,7 @@ export function createAutoPilot(deps) {
 
     // Route the reply into the orchestrator exactly like an operator-pasted packet.
     try {
+      if (entry.truncated) throw new Error('packet-capture-truncated');
       const status = await packetResult(unit.id, text);
       s.lastPacket = { unitId: unit.id, status, at: now() };
       s.awaitingReply = null;
@@ -252,7 +253,7 @@ export function createAutoPilot(deps) {
       void kick();
     } catch (e) {
       const code = String(e?.message || e);
-      s.lastError = `packet-${code}`;
+      s.lastError = code.startsWith('packet-') ? code : `packet-${code}`;
       s.awaitingReply = unit.id;
       await log('autopilot.packet-rejected', `Captured reply for ${unit.id} is not a valid supervision packet (${code}) — left for the operator`, { agentId, level: 'warn', data: { unitId: unit.id, code } });
     }

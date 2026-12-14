@@ -243,3 +243,24 @@ test('orphan reply (no pending unit) is stored but not packeted', async () => {
   assert.equal(w.stored[0].unitId, null);
   assert.equal(w.packets.length, 0);
 });
+
+
+test('specific packet error is not prefixed twice; corrected new turn advances without resending work', async () => {
+  const w=world({replies:new Map([['w1',{text:packet('u1'),turnKey:'bad'}]])});
+  const original=w.orch.operatorPacket;
+  let rejected=true;
+  w.orch.operatorPacket=async (id,raw)=>{if(rejected)throw Error('packet-invalid-text-length:result.summary:601:600');return original.call(w.orch,id,raw);};
+  w.addUnit('u1');
+  await w.pilot.setConfig('w1',{enabled:true}); await w.pilot.kick(); await w.respond('w1');
+  assert.equal(w.state('w1').lastError,'packet-invalid-text-length:result.summary:601:600');
+  assert.equal(w.tasks.u1.status,'awaiting-response');
+  rejected=false; w.replies.set('w1',{text:packet('u1'),turnKey:'corrected'});
+  await w.respond('w1');
+  assert.equal(w.packets.length,1); assert.equal(w.sends.length,1); assert.equal(w.stored.length,2);
+});
+test('capture flagged truncated is retained but never accepted as a result', async()=>{
+  const w=world({replies:new Map([['w1',{text:packet('u1'),turnKey:'truncated',truncated:true}]])});
+  w.addUnit('u1'); await w.pilot.setConfig('w1',{enabled:true}); await w.pilot.kick(); await w.respond('w1');
+  assert.equal(w.stored.length,1); assert.equal(w.stored[0].truncated,true); assert.equal(w.packets.length,0);
+  assert.equal(w.state('w1').lastError,'packet-capture-truncated'); assert.equal(w.sends.length,1);
+});

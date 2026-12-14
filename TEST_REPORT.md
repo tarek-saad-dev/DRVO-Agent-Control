@@ -663,3 +663,6 @@ CI 49049338777: Windows passed, 220 unit tests passed, 1 skipped and 1 static gu
 CI 49049612790: Windows passed; 223 unit tests passed, 1 skipped, 1 failed due to expecting an unsupervised claimed criterion to be accepted. Corrected the independent project assertion to require actual completed execution and unverified claim. No acceptance criteria were weakened. Added new workflow plan identity, malformed dependency and duplicate packet regression. New CI pending.
 
 CI 49049921974: Windows and unit checks passed; seven viewport layouts and navigation passed. Packaged group regression did not execute because its new fixture declared worker twice in the same scope. Renamed the scratch worker binding and syntax-checked the entire test and edited runtime modules before pushing. Added child-specific resume regression. New packaged verification remains pending; no production or live send changes.
+
+### 0.6.3 supervision packet candidate
+Added regression coverage for field-specific length rejection, unchanged pending state, corrected new-turn ingestion without resending the mission, and truncated capture refusal. Full CI, signed release, and installed verification pending; tests are not claimed as passed.

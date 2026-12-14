@@ -1,5 +1,8 @@
 # DRVO implementation status
 
+## v0.6.3 — supervision packet diagnostic candidate
+Align packet instructions with existing field limits; identify length rejection precisely; reject truncated captures and retain the existing corrected-turn ingestion path. No new automatic submission authority, database changes, or dependencies. Automatic format correction and recovery of an already-rejected turn remain open. CI and signed release pending.
+
 ## v0.6.0 — workflow setup candidate
 Single saved supervisor/worker pair prepares an existing planning group from one form, with a compact evidence-based overview. Existing Chrome adapter remains operator-mediated; no automatic communication, new URL registration, global resume or live submission in this change. Unit and packaged UI verification pending.
 
