@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { textHash } from '../../src/orchestrator/work-model.js';
 import { createAutoPilot, AUTOPILOT_DEFAULTS, AUTOPILOT_LIMITS, normalizeConfig, isPacketUnit } from '../../src/lib/auto-pilot.js';
 
 const flush = async (n = 12) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
 const packet = (unitId, extra = {}) => JSON.stringify({ protocol: 'drvo-supervision/1', unitId, kind: 'worker-result', result: { summary: 'done', ...extra } });
 
 /** Deterministic world: fake clock/timers, in-memory stores, scripted page/capture/send/packet. */
-function world({ agents: agentList, captureImpl, sendImpl, orchImpl, acActive = () => false, session = {}, local = {}, replies: replySeed } = {}) {
+function world({ agents: agentList, captureImpl, sendImpl, orchImpl, acActive = () => false, session = {}, local = {}, replies: replySeed, storedSeed = [] } = {}) {
   let t = 1000;
   const timers = [];
   const agents = new Map((agentList || [{ id: 'w1' }, { id: 's1' }]).map((a) => [
@@ -16,7 +17,7 @@ function world({ agents: agentList, captureImpl, sendImpl, orchImpl, acActive = 
   const replies = new Map(replySeed || []);
   const sends = [];
   const packets = [];
-  const stored = [];
+  const stored = [...storedSeed];
   const logs = [];
   // Minimal orchestrator double: packet units awaiting send/response, operatorPacket validates.
   const tasks = {};
@@ -62,6 +63,7 @@ function world({ agents: agentList, captureImpl, sendImpl, orchImpl, acActive = 
     },
     packetResult: async (unitId, raw) => orch.operatorPacket(unitId, raw),
     storeReply: async (id, entry) => { stored.push({ id, ...entry }); },
+    readStoredReplies: async id => stored.filter(r=>r.agentId===id),
     store,
     log: async (event, msg, o = {}) => { logs.push({ event, msg, ...o }); },
     now: () => t,
@@ -242,4 +244,63 @@ test('orphan reply (no pending unit) is stored but not packeted', async () => {
   assert.equal(w.stored.length, 1);
   assert.equal(w.stored[0].unitId, null);
   assert.equal(w.packets.length, 0);
+});
+
+
+test('specific packet error is not prefixed twice; corrected new turn advances without resending work', async () => {
+  const w=world({replies:new Map([['w1',{text:packet('u1'),turnKey:'bad'}]])});
+  const original=w.orch.operatorPacket;
+  let rejected=true;
+  w.orch.operatorPacket=async (id,raw)=>{if(rejected)throw Error('packet-invalid-text-length:result.summary:601:600');return original.call(w.orch,id,raw);};
+  w.addUnit('u1');
+  await w.pilot.setConfig('w1',{enabled:true}); await w.pilot.kick(); await w.respond('w1');
+  assert.equal(w.state('w1').lastError,'packet-invalid-text-length:result.summary:601:600');
+  assert.equal(w.tasks.u1.status,'awaiting-response');
+  rejected=false; w.replies.set('w1',{text:packet('u1'),turnKey:'corrected'});
+  await w.respond('w1');
+  assert.equal(w.packets.length,1); assert.equal(w.sends.length,1); assert.equal(w.stored.length,2);
+});
+test('capture flagged truncated is retained but never accepted as a result', async()=>{
+  const w=world({replies:new Map([['w1',{text:packet('u1'),turnKey:'truncated',truncated:true}]])});
+  w.addUnit('u1'); await w.pilot.setConfig('w1',{enabled:true}); await w.pilot.kick(); await w.respond('w1');
+  assert.equal(w.stored.length,1); assert.equal(w.stored[0].truncated,true); assert.equal(w.packets.length,0);
+  assert.equal(w.state('w1').lastError,'packet-capture-truncated'); assert.equal(w.sends.length,1);
+});
+
+
+test('upgrade recovers persisted exact matching response without resubmission or recapture',async()=>{
+  const entry={agentId:'w1',conversationId:'c-w1',projectId:'p1',rootId:'r1',unitId:'u1',instructionHash:textHash('instr-u1'),turnKey:'old-rejected',at:1000,text:packet('u1',{summary:'x'.repeat(2000)}),truncated:false};
+  const w=world({storedSeed:[entry]});
+  w.addUnit('u1',{status:'awaiting-response'});
+  await w.pilot.setConfig('w1',{enabled:true}); await w.pilot.kick(); await w.pilot.kick();
+  assert.equal(w.packets.length,1); assert.equal(w.sends.length,0); assert.equal(w.stored.length,1);
+  assert.equal(w.tasks.u1.status,'completed'); assert.equal(w.state('w1').lastError,null);
+});
+test('stored reply recovery refuses wrong conversation, instruction and truncated capture',async()=>{
+  for(const patch of [{conversationId:'other'},{instructionHash:'wrong'},{truncated:true}]){
+    const entry={agentId:'w1',conversationId:'c-w1',projectId:'p1',rootId:'r1',unitId:'u1',instructionHash:textHash('instr-u1'),turnKey:'old',at:1000,text:packet('u1'),...patch};
+    const w=world({storedSeed:[entry]}); w.addUnit('u1',{status:'awaiting-response'});
+    await w.pilot.setConfig('w1',{enabled:true}); await w.pilot.kick();
+    assert.equal(w.packets.length,0); assert.equal(w.sends.length,0);
+  }
+});
+
+
+test('an invalid stored packet is revalidated once, then held without repeated sends',async()=>{
+  const entry={agentId:'w1',conversationId:'c-w1',projectId:'p1',rootId:'r1',unitId:'u1',instructionHash:textHash('instr-u1'),turnKey:'invalid',at:1000,text:packet('u1'),truncated:false};
+  const w=world({storedSeed:[entry]}); w.addUnit('u1',{status:'awaiting-response'});
+  let attempts=0; w.orch.operatorPacket=async()=>{attempts++;throw Error('packet-invalid-fields');};
+  await w.pilot.setConfig('w1',{enabled:true}); await w.pilot.kick(); await w.pilot.kick();
+  assert.equal(attempts,1); assert.equal(w.sends.length,0); assert.equal(w.tasks.u1.status,'awaiting-response');
+  assert.equal(w.state('w1').lastError,'packet-invalid-fields');
+});
+
+test('syntax-only recovery preserves raw reply, values and one verified mission send',async()=>{
+  const raw=packet('u1',{summary:'literal comma,} and comma,] in evidence'}).replace(/}}$/,'},}');
+  const w=world({replies:new Map([['w1',{text:raw,turnKey:'repair'}]])});
+  w.addUnit('u1');await w.pilot.setConfig('w1',{enabled:true});await w.pilot.kick();await w.respond('w1');
+  assert.equal(w.sends.length,1);assert.equal(w.packets.length,1);
+  assert.equal(w.stored[0].text,raw);
+  assert.equal(JSON.parse(w.packets[0].raw).result.summary,'literal comma,} and comma,] in evidence');
+  assert.ok(w.logs.some(l=>l.event==='autopilot.packet-syntax-repaired'));
 });

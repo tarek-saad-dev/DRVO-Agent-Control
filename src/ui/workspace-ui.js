@@ -1100,7 +1100,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
 
   function renderFromState(){
     // Activity log writes and unrelated settings must not rebuild interactive project cards.
-    const next=[state.orch,state.agents,state.ac?.runs,state.settings.liveEnabled];
+    const next=[state.orch,state.agents,state.ac?.runs,state.settings.liveEnabled,state.settings.liveAutoConfirm,state.autopilot?.config,state.autopilot?.runtime];
     if(renderedInputs&&next.every((v,i)=>v===renderedInputs[i]))return;
     render();renderedInputs=next;
   }

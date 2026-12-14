@@ -66,7 +66,7 @@ export async function submit(agentId, command, opts = {}, adapter) {
   return r;
 }
 
-async function submitOnce(agentId, command, { liveConfirmed = false } = {}, adapter) {
+async function submitOnce(agentId, command, { liveConfirmed = false, preparedMission = false } = {}, adapter) {
   await ready;
   const snapshot = await getAgent(agentId);
   if (!snapshot) return result('failed', 'agent-not-found');
@@ -88,7 +88,7 @@ async function submitOnce(agentId, command, { liveConfirmed = false } = {}, adap
     const agent = await getAgent(agentId);
     if (!agent) throw new Halt('agent-not-found');
     const settings = await getSettings();
-    const policyErr = checkSubmissionPolicy({ agent, command, settings, liveConfirmed, now: Date.now() });
+    const policyErr = checkSubmissionPolicy({ agent, command, settings, liveConfirmed, preparedMission, now: Date.now() });
     if (policyErr) throw new Halt(policyErr);
     await log('command.prepared', `Command prepared (${command.length} chars)`, { agentId });
 

@@ -23,7 +23,7 @@ import { resolveBinding, connectionFromCode } from '../lib/binding.js';
 import { createConversationRecovery } from '../lib/conversation-recovery.js';
 import { History, ChromeHistoryBackend, classifyRecord } from '../lib/history.js';
 import * as engine from '../lib/engine.js';
-import { startSync, recordEngineEvent, fetchContext, recordLog, fetchQueue, fetchHub, reportExecutionSent, bfetch, enqueue } from '../lib/sync.js';
+import { startSync, recordEngineEvent, fetchContext, recordLog, fetchQueue, fetchHub, reportExecutionSent, bfetch, enqueue, cacheCapturedReply } from '../lib/sync.js';
 import { chromeAdapter } from '../adapters/browser-adapter.js';
 import { isReadyForNextPrompt } from '../lib/readiness.js';
 import { HINT_TYPE, createReadinessMonitor, publishReadiness } from '../lib/readiness-monitor.js';
@@ -199,22 +199,21 @@ async function captureLastReply(agentId) {
     ? { text: out.text, turnKey: out.turnKey || null, truncated: !!out.truncated } : null;
 }
 
-async function storeReply(agentId, entry) {
-  const all = (await chrome.storage.local.get(REPLIES_KEY))[REPLIES_KEY] || {};
-  all[agentId] = [...(all[agentId] || []), entry].slice(-20);
-  await chrome.storage.local.set({ [REPLIES_KEY]: all });
-  // Central record: full reply text linked to agent/conversation/project/root/unit.
-  // Idempotent by (conversationId, turnKey); the backend stores NVARCHAR(MAX) — no truncation.
-  const agent = await getAgent(agentId).catch(() => null);
-  if (agent?.conversationId && entry.turnKey) {
-    await enqueue('agent.reply', {
-      agentId, conversationId: agent.conversationId, conversationUrl: agent.conversationUrl || null,
-      projectId: entry.projectId || agent.projectId || null, rootId: entry.rootId || null, unitId: entry.unitId || null,
-      turnKey: entry.turnKey, instructionHash: entry.instructionHash || null,
-      packetStatus: entry.packetStatus || null, fromAgentId: entry.fromAgentId || null,
-      content: entry.text, truncated: !!entry.truncated, at: entry.at || Date.now(),
-    }, `reply:${agent.conversationId}:${entry.turnKey}`).catch(() => {});
-  }
+async function queueCapturedReply(agentId,entry) {
+  if(entry.synced)return;
+  const agent=await getAgent(agentId);
+  if(!entry.conversationId || !entry.turnKey || !agent || agent.conversationId!==entry.conversationId)throw Error('reply-binding-changed');
+  const queued=await enqueue('agent.reply',{
+    agentId,conversationId:entry.conversationId,conversationUrl:agent.conversationUrl||null,
+    projectId:entry.projectId||agent.projectId||null,rootId:entry.rootId||null,unitId:entry.unitId||null,
+    turnKey:entry.turnKey,instructionHash:entry.instructionHash||null,packetStatus:entry.packetStatus||null,
+    fromAgentId:entry.fromAgentId||null,content:entry.text,truncated:!!entry.truncated,at:entry.at||Date.now()
+  },`reply:${entry.conversationId}:${entry.turnKey}`);
+  if(!queued)throw Error('reply-sync-queue-failed');
+}
+async function storeReply(agentId,entry){
+  await cacheCapturedReply(agentId,entry);
+  await queueCapturedReply(agentId,entry);
 }
 
 const autoPilot = createAutoPilot({
@@ -246,6 +245,8 @@ const autoPilot = createAutoPilot({
     await o.flush({ required: true }).catch(() => {});
     return status;
   },
+  ensureReplyQueued: queueCapturedReply,
+  readStoredReplies: async (agentId) => ((await chrome.storage.local.get(REPLIES_KEY))[REPLIES_KEY] || {})[agentId] || [],
   storeReply: async (agentId, entry) => {
     await storeReply(agentId, entry);
     await log('autopilot.reply-captured', `Reply stored (${entry.text.length} chars${entry.truncated ? ', TRUNCATED at capture bound' : ''}${entry.unitId ? `, unit ${entry.unitId}` : ''})`, { agentId });
@@ -935,7 +936,7 @@ async function dispatchUnitSend({ agentId, unitId, command, preparedText, liveCo
   try {
     r = o.missionHold(unitId)
       ? {status:'stopped',code:'mission-paused-or-cancelled-before-submit'}
-      : await engine.submit(agentId, command, { liveConfirmed }, chromeAdapter);
+      : await engine.submit(agentId, command, { liveConfirmed, preparedMission: !!structuredMission }, chromeAdapter);
   } catch (e) {
     r = { status: 'unknown', code: 'script-error', message: String(e?.message || e) };
   }
