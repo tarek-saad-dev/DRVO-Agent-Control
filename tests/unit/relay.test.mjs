@@ -142,3 +142,30 @@ test('multi-worker recovery isolates uncertain sends and retains queued messages
   assert.equal(state.workers[0].phase,'blocked');assert.equal(state.workers[0].queue[0].text,'uncertain');
   assert.equal(state.workers[1].phase,'waiting-response');await relay.stop();
 });
+
+test('staged reply survives restart and queued worker reports drain in order despite premature completion',async()=>{
+  const peers=['s','a','b','c'].map(id=>({id,conversationId:id,targetId:'mock',phase:'idle',queue:[],reason:null,generationSeen:false}));
+  const [s,a,b,c]=peers;
+  s.phase='waiting-send';s.queue=[{text:'Worker a:\nA result',fromAgentId:'a'}];
+  b.phase='storing';b.captured={text:'B result',turnKey:'b1',agentId:'b',conversationId:'b',fromAgentId:'s',at:1};
+  let state={status:'running',supervisor:s,workers:[a,b,c],sends:0,rounds:0};
+  const sent=[],stored=[],timers=new Map();let seq=0,supervisorReady=false,reply=null;
+  const relay=createRelay({load:async()=>state,save:async r=>{state=structuredClone(r);},agent:async id=>peers.find(p=>p.id===id),
+    check:async()=>null,gate:async()=>({}),sample:async id=>id==='s'&&!supervisorReady?{status:'NOT_READY',reason:'response-in-progress'}:{status:'READY'},
+    send:async(id,text)=>{sent.push([id,text]);return {status:'verified',detail:{submittedUserTurnId:'u'+sent.length,generatingIndicator:true}};},
+    capture:async(id,afterUserTurnId)=>({afterUserTurnId,...reply}),storeReply:async(id,r)=>stored.push([id,r.turnKey]),
+    seenReply:async(peer,turn)=>peer.id==='b'&&turn==='b1',cancelSend:()=>{},settleMs:1,schedule:fn=>{timers.set(++seq,fn);return seq;},unschedule:id=>timers.delete(id)});
+  const fire=async()=>{for(const [id,fn] of [...timers]){timers.delete(id);fn();}await relay.kick();};
+  await relay.ready();await relay.kick();
+  assert.equal(sent.length,0);
+  assert.deepEqual(state.supervisor.queue.map(x=>x.text),['Worker a:\nA result','Worker b:\nB result']);
+  assert.deepEqual(stored,[['b','b1']]);
+  supervisorReady=true;await relay.onSample('s',{status:'READY'});await relay.kick();
+  assert.deepEqual(sent,[['s','Worker a:\nA result']]);
+  reply={turnKey:'s1',text:'DRVO_DONE'};await fire();
+  assert.deepEqual(sent,[['s','Worker a:\nA result'],['s','Worker b:\nB result']]);
+  assert.equal(state.status,'running');
+  reply={turnKey:'s2',text:'DRVO_DONE'};await fire();
+  assert.equal(state.status,'completed');assert.equal(sent.length,2);
+  assert.deepEqual(stored,[['b','b1'],['s','s1'],['s','s2']]);
+});
