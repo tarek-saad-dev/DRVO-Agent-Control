@@ -521,7 +521,7 @@ async function getOrch() {
   })();
   return orchLoading;
 }
-getOrch().then(() => recordDeployHealth()).then(() => runUpdateCheck('startup')).catch(() => {});
+getOrch().then(() => recordDeployHealth()).then(() => runUpdateCheck('startup')).then(() => automaticUpdateTick()).catch(() => {});
 
 // ---------- self-update from the stable installation folder (see lib/updater.js) ----------
 async function isIdleForUpdate() {
@@ -638,7 +638,9 @@ async function automaticUpdateTick({ui = false} = {}) {
       if(job.state==='done'&&local.deployment?.state==='reload-required'&&local.idle){
         const notice=await getUpdateNotice();
         if(notice?.extension?.installed===local.deployment.deployed &&
-           autoUpdateTarget({latest:'v'+local.deployment.deployed,extension:{installed:runningVersion(),available:local.deployment.deployed,update:true}},runningVersion(),null)){
+           notice.latest==='v'+local.deployment.deployed &&
+           notice.extension.available===local.deployment.deployed &&
+           autoUpdateTarget({latest:notice.latest,extension:{installed:runningVersion(),available:notice.extension.available,update:true}},runningVersion(),null)){
           const views=await chrome.runtime.getContexts({contextTypes:['TAB','POPUP','SIDE_PANEL']});
           if(views.length<=(ui?1:0))await reloadInlineUpdate();
         }
@@ -646,6 +648,8 @@ async function automaticUpdateTick({ui = false} = {}) {
       return; // no retry after uncertain or failed job
     }
     if(Date.now()-lastAutomaticCheck<60_000)return;
+    const {backendToken}=await chrome.storage.local.get('backendToken');
+    if(typeof backendToken!=='string'||backendToken.length<32)return;
     lastAutomaticCheck=Date.now();
     const notice=await getUpdateNotice();
     const target=autoUpdateTarget(notice,runningVersion(),state[AUTO_ATTEMPT_KEY]);

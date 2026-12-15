@@ -701,3 +701,5 @@ Operator reports v0.6.10 stopped again with insert-mismatch, 33,817 original cha
 
 ### Automatic extension update — proposed v0.6.13
 Added focused version/duplicate-attempt checks and retained the explicit manual update fixture with automatic mode disabled. CI and live automatic install/reload evidence are pending. No new runtime dependency or permission.
+
+Automatic Chrome fixture now exercises the real browser-event installation path, one local job, automatic runtime reload, and preservation of extension storage. Test uses a disposable profile and mock backend only; new CI run and actual host evidence pending.

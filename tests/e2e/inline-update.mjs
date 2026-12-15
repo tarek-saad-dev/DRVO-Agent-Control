@@ -13,6 +13,7 @@ const built=path.resolve('release','DRVO-Agent-Control-'+version);
 const temp=await mkdtemp(path.join(tmpdir(),'drvo-inline-update-'));
 const root=path.join(temp,'extension'),profile=path.join(temp,'profile');
 let context,server;
+const automatic=process.env.DRVO_TEST_AUTOMATIC_UPDATE==='1';
 let paired=false, job={state:'idle'}, requests=0, staged=false;
 const token='fixture-token-'.padEnd(40,'x');
 async function diskRecord(target,previous){
@@ -72,6 +73,7 @@ try{
  const page=await context.newPage();
  await page.goto('chrome-extension://'+id+'/src/ui/sidepanel.html?view=workspace');
  const initial=context.pages().length;
+ if(!automatic){
  await page.locator('#approved-update-button').click();
  await page.locator('#inline-update-dialog[open]').waitFor();
  assert.equal(context.pages().length,initial,'no external page opened');
@@ -98,6 +100,30 @@ try{
  assert.equal(await page.locator('#inline-update-install').isDisabled(),true);
  // Explicit restart in the disposable profile. No live Chrome profile is touched.
  await page.locator('#inline-update-reload').click().catch(()=>{});
+ }else{
+  // No Install or Reload clicks. Reuse the same fixture and real browser event path.
+  paired=true;
+  await page.evaluate(async token=>{await chrome.storage.local.set({backendToken:token,fixturePreservation:'keep',automaticExtensionUpdate:true});},token);
+  await page.close();
+  // A tab navigation is an ordinary browser event, not an updater invocation.
+  // The production throttle is left intact; the fixture advances only via events.
+  for(let i=0;i<14&&!requests;i++){
+   await anchor.goto('about:blank#automatic-start-'+i);
+   await new Promise(r=>setTimeout(r,5500));
+  }
+  assert.equal(requests,1,'automatic install triggered without clicking Update');
+  assert.equal(job.state,'running');
+  const hold=await worker.evaluate(async()=> (await chrome.storage.local.get('inlineUpdateHold')).inlineUpdateHold);
+  assert.equal(hold?.automaticTarget,nextVersion);
+  await diskRecord(nextVersion,version);staged=true;job.state='done';
+  // Wake the existing event-driven worker to observe completed local installation.
+  // A new manifest must become active without calling reload from the test.
+  for(let i=0;i<6;i++){
+   await anchor.goto('about:blank#automatic-finish-'+i);
+   await new Promise(r=>setTimeout(r,5500));
+   try {const current=context.serviceWorkers()[0];if(current&&await current.evaluate(()=>chrome.runtime.getManifest().version)===nextVersion)break;}catch{}
+  }
+ }
  let verified=false,last=null;
  // Reload may close the old UI and leave the new service worker asleep. Reopen it
  // exactly as an operator would; do not call chrome.runtime.reload again.
@@ -117,5 +143,6 @@ try{
   await new Promise(r=>setTimeout(r,500));
  }
  assert.equal(verified,true,'reloaded fixture version and persisted storage health: '+JSON.stringify(last));
- console.log('PASS packaged in-window update: offline refusal, fixed job, maintenance hold, verified restart and storage preservation');
+ assert.equal(requests,1,'one install for this version');
+ console.log(automatic?'PASS automatic packaged update: no install/reload clicks, one verified job, new version and retained storage':'PASS packaged in-window update: offline refusal, fixed job, maintenance hold, verified restart and storage preservation');
 }finally{await context?.close();if(server)await new Promise(r=>server.close(r));await rm(temp,{recursive:true,force:true});}

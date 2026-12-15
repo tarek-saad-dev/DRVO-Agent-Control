@@ -478,3 +478,5 @@ Supersedes v0.6.10 relay draft detection for the send decision. Agent Loop check
 
 ### Automatic extension update
 The existing visible update refresh and throttled browser events may start a newer signed extension update when idle, using the existing local job, hold, deployment verification and runtime reload. No new Chrome permissions or service. Open dialogs/drafts and multiple extension views defer automatic updates; rollback disables automatic updates. An attempted release is not automatically retried. Manual recovery remains available. Windows backend restarts and VPS deployments remain separately managed. Existing live-send reset on version change is unchanged.
+
+Automatic checks also run on extension startup, with the same throttled event path; activation requires the installed package to match the signed release notice. This does not add a periodic background wakeup or change the existing Live Sends reset.

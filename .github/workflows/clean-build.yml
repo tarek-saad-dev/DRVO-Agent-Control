@@ -57,6 +57,11 @@ jobs:
         run: node tests/e2e/local-update-notice.mjs
       - name: Verify packaged in-window Update Center
         run: node tests/e2e/inline-update.mjs
+      - name: Verify unattended packaged extension update on release PR
+        if: github.event_name == 'pull_request'
+        env:
+          DRVO_TEST_AUTOMATIC_UPDATE: '1'
+        run: node tests/e2e/inline-update.mjs
 
       - name: Full regression for a version-changing pull request
         if: github.event_name == 'pull_request'
