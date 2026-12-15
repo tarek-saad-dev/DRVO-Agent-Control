@@ -720,3 +720,6 @@ Engine-only protocol extension. Deterministic integration covers parallel dispat
 
 ### Runtime integration candidate
 22 relay test bodies passed in an isolated JavaScript fixture using deterministic mock timers, including 6 new cases for manual turns, reconnection, offline completion, receipt lookup and explicit oversize errors. Full hosted CI and real browser restart/live verification remain required.
+
+### Agent Loop UI integration candidate
+PR #59 interface and local mock scenario integrated selectively into PR #60 without replacing its runtime. Coverage includes three workers, manual Supervisor dispatch, parallel reports, active-page reload, fourth worker, repeated exact-tab reconnect, completion and Stop. PR #59 run #752 failed the pre-existing browser reliability alert assertion; PR #60 run #753 passed Clean build. New combined CI and live Chrome evidence remain pending.
