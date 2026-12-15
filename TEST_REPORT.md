@@ -720,3 +720,5 @@ Engine-only protocol extension. Deterministic integration covers parallel dispat
 
 ### Work Order 06 candidate
 Runtime/UI changes are unverified until targeted and full CI pass. Live Chrome installation and signing are not claimed.
+
+Added isolated relay tests for observed manual Supervisor turns and tab closure recovery, and an actual Chromium/extension E2E fixture using four local mock chats, the Agent Loop UI, direct composer input, independent worker reports, worker request and re-registration. Results remain pending CI.

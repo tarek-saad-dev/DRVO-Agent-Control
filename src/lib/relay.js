@@ -173,7 +173,8 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     finally{reconnecting.delete(p.id);}
   }
   async function step(r,p){
-    if(!valid(r,p)||timers.has(p.id)||reconnecting.has(p.id))return;
+    if(!valid(r,p)||reconnecting.has(p.id))return;
+    if(timers.has(p.id))return;
     if(p.phase==='storing'){await deliver(r,p);return;}
     const a=await bound(r,p);if(!a)return;
     if(p.phase==='waiting-send'){
@@ -315,9 +316,14 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     const reply=p.captured;
     await storeReply(p.id,reply);if(!valid(r,p))return;
     if(reply.truncated){
-      if(r.workers.length>1&&p!==r.supervisor){enqueue(r.supervisor,'DRVO_WORKER_ERROR '+p.id+': reply exceeds capture limit; nothing forwarded. Ask for smaller parts.',p.id);}
-      await fail(r,p,'reply exceeds existing capture limit; nothing forwarded');
-      if(active())void wake(r.supervisor);return;
+      if(r.workers.length>1&&p!==r.supervisor){
+        // The original reply remains in its chat. Ask the Supervisor to reassign smaller reports.
+        enqueue(r.supervisor,'DRVO_WORKER_ERROR '+p.id+': reply exceeds capture limit; no partial report forwarded. Request smaller parts from this worker.',p.id);
+        p.lastTurn=reply.turnKey;p.captured=null;p.inFlight=null;p.submittedUserTurnId=null;p.generationSeen=false;p.phase=p.queue.length?'waiting-send':'idle';p.reason='reply-too-long';
+        await persist();await log('relay.reply-too-long',p.id+' reply retained in source chat');
+        if(valid(r,p)){void wake(r.supervisor);if(p.phase==='waiting-send')await step(r,p);}return;
+      }
+      await fail(r,p,'reply exceeds existing capture limit; nothing forwarded');return;
     }
     const supervisor=p===r.supervisor,text=reply.text,targets=new Set();
     let done=false,request=null;

@@ -263,3 +263,36 @@ test('interrupted sending resumes only from an exact verified receipt, never res
   assert.deepEqual(sent,[['s','Worker a:\nComplete result']]);
   await relay.stop();
 });
+
+test('direct Supervisor turn after waiting dispatches once and preserves other worker lanes',async()=>{
+  const f=protocolFixture();await f.relay.start(supervisor,f.workers.slice(0,3));await f.relay.kick();
+  await f.answer('s','DRVO_WAIT','s1');
+  assert.equal(f.relay.snapshot().supervisor.phase,'idle');
+  f.samples.s={status:'NOT_READY',reason:'response-in-progress',latestUserTurnId:'manual-user'};
+  await f.relay.onSample('s',f.samples.s);
+  assert.equal(f.relay.snapshot().supervisor.phase,'waiting-response');
+  f.samples.s={status:'READY',latestUserTurnId:'manual-user'};
+  f.replies.s={text:JSON.stringify([{workerId:'a',text:'manual task'}]),turnKey:'manual-reply'};
+  await f.relay.onSample('s',f.samples.s);await f.fire();
+  assert.deepEqual(f.sent.filter(([id])=>id==='a'),[['a','manual task']]);
+  assert.equal(f.phase('b'),'idle');assert.equal(f.phase('c'),'idle');
+  await f.relay.onSample('s',f.samples.s);await f.relay.kick();
+  assert.equal(f.sent.filter(([id])=>id==='a').length,1);
+  await f.relay.stop();
+});
+test('closing one worker tab restores its lane without replaying verified work',async()=>{
+  const peers=[supervisor,...['a','b','c'].map(id=>({id,conversationId:id,targetId:'mock',connection:'connected'}))];
+  let state=null;const sent=[],restored=[],timers=new Map();let seq=0;
+  const samples={},replies={};
+  const relay=createRelay({load:async()=>state,save:async r=>{state=structuredClone(r);},agent:async id=>peers.find(x=>x.id===id),
+    check:async()=>null,gate:async()=>({}),sample:async id=>samples[id]||{status:'READY'},send:async(id,text)=>{sent.push([id,text]);return {status:'verified',detail:{submittedUserTurnId:'u'+sent.length,generatingIndicator:true}};},
+    capture:async(id,afterUserTurnId)=>({afterUserTurnId,...replies[id]}),storeReply:async()=>{},seenReply:async()=>false,cancelSend:()=>{},
+    reconnect:async p=>{restored.push(p.id);peers.find(x=>x.id===p.id).connection='connected';},
+    settleMs:1,schedule:fn=>{timers.set(++seq,fn);return seq;},unschedule:id=>timers.delete(id)});
+  const fire=async()=>{for(const [id,fn] of [...timers]){timers.delete(id);fn();}await relay.kick();};
+  await relay.start(supervisor,peers.slice(1));await relay.kick();
+  replies.s={turnKey:'s1',text:JSON.stringify([{workerId:'a',text:'A'},{workerId:'b',text:'B'}])};await fire();
+  peers[1].connection='tab-closed';await relay.onAgentChanged('a');await relay.kick();
+  assert.deepEqual(restored,['a']);assert.equal(state.workers[0].phase,'waiting-response');assert.equal(state.workers[1].phase,'waiting-response');
+  assert.equal(sent.filter(([id])=>id==='a').length,1);await relay.stop();
+});
