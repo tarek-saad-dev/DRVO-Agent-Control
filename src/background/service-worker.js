@@ -190,17 +190,17 @@ const REPLIES_KEY = 'agentReplies';            // local: bounded per-agent reply
 
 async function captureLastReply(agentId, afterUserTurnId) {
   const agent = await getAgent(agentId);
-  if (!agent) return null;
+  if (!agent) return afterUserTurnId === undefined ? null : {code:'agent-not-found'};
   const bound = await resolveBinding(agent, chromeAdapter);
-  if (!bound.ok) return null;
+  if (!bound.ok) return afterUserTurnId === undefined ? null : {code:bound.code};
   const url = new URL(bound.canonicalUrl);
   const out = await chromeAdapter.runInTab(bound.tab.id, pageAgent, ['capture', {
     expectedPath: url.pathname, expectedOrigin: url.origin, selectors: SELECTORS,
     maxChars: AUTOPILOT_LIMITS.replyMaxChars,
-    ...(afterUserTurnId === undefined ? {} : { afterUserTurnId }),
+    ...(afterUserTurnId === undefined ? {} : { afterUserTurnId, waitForReplyMs:12000 }),
   }]);
   return out?.status === 'ok' && typeof out.text === 'string' && out.text.trim()
-    ? { text: out.text, turnKey: out.turnKey || null, truncated: !!out.truncated, ...(afterUserTurnId === undefined ? {} : { afterUserTurnId: out.afterUserTurnId }) } : null;
+    ? { text: out.text, turnKey: out.turnKey || null, truncated: !!out.truncated, ...(afterUserTurnId === undefined ? {} : { afterUserTurnId: out.afterUserTurnId }) } : afterUserTurnId === undefined ? null : {code:out?.code||'no-replies-found'};
 }
 
 async function queueCapturedReply(agentId,entry) {

@@ -120,6 +120,13 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       if(problem){await finish(r,problem);return;}
       r.phase='capturing';await persist();if(!valid(r))return;
       const reply=await capture(peer.id,r.submittedUserTurnId);if(!valid(r))return;
+      if(['no-replies-found','reply-user-turn-unavailable','reply-turn-identity-missing','response-in-progress','input-unavailable','tab-loading'].includes(reply?.code)){
+        const reason=reply.code, changed=r.reason!==reason;
+        r.phase='waiting-response';r.reason=reason;r.updatedAt=now();await persist();
+        if(valid(r)&&changed)await log('relay.reply-waiting',r.next+': '+reason);
+        return; // the existing readiness observer will wake us on a real UI change
+      }
+      if(reply?.code){await finish(r,reply.code);return;}
       if(!r.submittedUserTurnId||reply?.afterUserTurnId!==r.submittedUserTurnId||!reply?.turnKey||typeof reply.text!=='string'||!reply.text.trim()){
         await finish(r,'completed-reply-unavailable');return;
       }
@@ -131,6 +138,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       await storeReply(peer.id,{...captured,agentId:peer.id,conversationId:peer.conversationId,
         fromAgentId:r.next==='supervisor'?r.worker.id:r.supervisor.id,at:now()});
       if(!valid(r))return;
+      r.reason=null;
       r.lastTurns[peer.id]=reply.turnKey;
       if(r.next==='worker')r.rounds++;
       await log('relay.reply-stored',r.next+' reply saved ('+reply.text.length+' chars)');

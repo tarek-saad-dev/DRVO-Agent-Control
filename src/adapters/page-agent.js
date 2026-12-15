@@ -102,6 +102,8 @@ export async function pageAgent(mode, cfg) {
       el.closest('[data-turn-key]')?.getAttribute('data-turn-key');
   const userTurnIds = () => [...document.querySelectorAll(S.userTurn.join(','))]
     .map(userTurnId).filter(Boolean);
+  const turnKeyOf = el => el?.closest('[data-turn-key]')?.getAttribute('data-turn-key');
+  const userMarkers = () => [...document.querySelectorAll(S.userTurn.join(','))].filter(h => !h.closest(S.sidebar));
   // True if el sits inside the composer container: climb from the composer at most N levels,
   // never past a <form>/<fieldset>, and never into anything that holds main/body or chat messages.
   const nearComposer = (el, composer) => {
@@ -252,25 +254,42 @@ export async function pageAgent(mode, cfg) {
     // Agent Loop must capture only the reply to its verified user turn.
     // Do not inspect any reply text when that turn is missing, superseded, or unanswered.
     if (cfg.afterUserTurnId !== undefined) {
-      const users = [...document.querySelectorAll(S.userTurn.join(','))].filter(h => !h.closest(S.sidebar));
-      const lastUser = users.at(-1);
-      if (!cfg.afterUserTurnId || !lastUser || userTurnId(lastUser) !== cfg.afterUserTurnId) return fail('reply-user-turn-mismatch');
-      const last = turns.at(-1);
-      if (!last || !(lastUser.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING)) return fail('no-replies-found');
-      let el = /^H[1-6]$/.test(last.tagName) ? last.parentElement : last.querySelector('.markdown') || last;
-      if (!el || !visible(el)) return fail('no-replies-found');
-      let text = el.innerText || '';
-      // Remove only the actual heading, never strip matching lines inside code or prose.
-      if (/^H[1-6]$/.test(last.tagName)) {
-        const heading = last.innerText || '';
-        if (heading && text.startsWith(heading)) text = text.slice(heading.length).replace(/^\r?\n/, '');
+      const inspect = () => {
+        if (location.origin !== cfg.expectedOrigin || pathNow() !== cfg.expectedPath) return fail('wrong-page');
+        if (pick(S.stopButton)) return fail('response-in-progress');
+        const users = userMarkers();
+        // Match either the stable turn wrapper or the message ID. An optimistic
+        // message ID may change while the same turn is being rendered.
+        const anchor = users.filter(h => userTurnId(h) === cfg.afterUserTurnId || turnKeyOf(h) === cfg.afterUserTurnId).at(-1);
+        if (!anchor) return fail('reply-user-turn-unavailable');
+        const lastUser = users.at(-1);
+        if (lastUser !== anchor && userTurnId(lastUser) !== cfg.afterUserTurnId &&
+            turnKeyOf(lastUser) !== cfg.afterUserTurnId &&
+            !(turnKeyOf(anchor) && turnKeyOf(anchor) === turnKeyOf(lastUser))) return fail('reply-user-turn-mismatch');
+        const last = [...document.querySelectorAll(S.assistantTurn)].filter(h => !h.closest(S.sidebar)).at(-1);
+        if (!last || !(anchor.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING)) return fail('no-replies-found');
+        const el = /^H[1-6]$/.test(last.tagName) ? last.parentElement : last.querySelector('.markdown') || last;
+        if (!el || !visible(el)) return fail('no-replies-found');
+        let text = el.innerText || '';
+        // Remove only the actual heading, never matching lines inside code.
+        if (/^H[1-6]$/.test(last.tagName)) {
+          const heading = last.innerText || '';
+          if (heading && text.startsWith(heading)) text = text.slice(heading.length).replace(/^\r?\n/, '');
+        }
+        if (!text.trim()) return fail('no-replies-found');
+        const turnKey = turnKeyOf(last) || last.closest('[data-message-id]')?.getAttribute('data-message-id');
+        if (!turnKey) return fail('reply-turn-identity-missing');
+        const max = Math.max(1000, Math.min(200000, cfg.maxChars || 100000));
+        return { status:'ok', clicked:false, text:text.slice(0,max), truncated:text.length>max, turnKey, afterUserTurnId:cfg.afterUserTurnId };
+      };
+      let result = inspect();
+      const temporary = x => ['reply-user-turn-unavailable','no-replies-found','reply-turn-identity-missing'].includes(x.code);
+      // A single bounded DOM-mutation wait handles delayed rendering. No
+      // polling, and never inspect a reply while generation has resumed.
+      if (cfg.waitForReplyMs && temporary(result)) {
+        await waitFor(() => !temporary(result = inspect()), Math.min(12000,cfg.waitForReplyMs));
       }
-      if (!text.trim()) return fail('no-replies-found');
-      const turnKey = last.closest('[data-turn-key]')?.getAttribute('data-turn-key') ||
-        last.closest('[data-message-id]')?.getAttribute('data-message-id');
-      if (!turnKey) return fail('reply-turn-identity-missing');
-      const max = Math.max(1000, Math.min(200000, cfg.maxChars || 100000));
-      return { status:'ok', clicked:false, text:text.slice(0,max), truncated:text.length>max, turnKey, afterUserTurnId:cfg.afterUserTurnId };
+      return result;
     }
     for (let i = turns.length - 1; i >= 0; i--) {
       const text = replyText(turns[i]);
@@ -498,17 +517,19 @@ export async function pageAgent(mode, cfg) {
 
   const before = userTurns();
   const idsBefore = new Set(userTurnIds());
+  const turnKeysBefore = relayPaste ? new Set(userMarkers().map(turnKeyOf).filter(Boolean)) : null;
   send.click(); // exactly once
   const clickedAt = Date.now();
 
   const evidence = () => {
     const c = pickComposer();
     const lastId = userTurnIds().at(-1);
+    const stableKey = relayPaste ? turnKeyOf(userMarkers().at(-1)) : null;
     return {
       userTurnsBefore: before,
       userTurnsAfter: userTurns(),
       newUserTurnIdentity: idsBefore.size > 0 && !!lastId && !idsBefore.has(lastId),
-      submittedUserTurnId: lastId && !idsBefore.has(lastId) ? lastId : null,
+      submittedUserTurnId: lastId && !idsBefore.has(lastId) ? (stableKey && !turnKeysBefore?.has(stableKey) ? stableKey : lastId) : null,
       composerCleared: !!c && !hasDraftContent(c) && (!relayPaste || !relaySend(c)),
       generatingIndicator: !!(c && pickNear(S.stopButton, c)),
       pathUnchanged: pathNow() === cfg.expectedPath,

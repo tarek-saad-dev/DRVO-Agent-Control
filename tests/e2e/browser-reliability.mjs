@@ -410,6 +410,17 @@ try {
     assert.equal(reply.text,'Line one\n  indented code\n\nLine three');
     await page.evaluate(()=>document.querySelector('#thread').insertAdjacentHTML('beforeend','<article data-message-author-role="user" data-message-id="manual-user">Manual</article>'));
     assert.equal((await capture('current-user')).code,'reply-user-turn-mismatch');
+    // The optimistic user ID can change while its virtualized turn key stays stable.
+    await page.evaluate(()=>{
+      document.querySelector('#thread').innerHTML='<section data-turn-key="stable-user"><article data-message-author-role="user" data-message-id="final-user">New</article></section>';
+      setTimeout(()=>document.querySelector('#thread').insertAdjacentHTML('beforeend','<section data-turn-key="new-reply"><article data-message-author-role="assistant"><div class="markdown">Completed reply</div></article></section>'),150);
+    });
+    const delayed=await page.evaluate(({fn,cfg})=>new Function('return ('+fn+')')()('capture',cfg),{
+      fn:String(pageAgent),cfg:{expectedPath:projectPath,expectedOrigin:'http://localhost',selectors:SELECTORS,afterUserTurnId:'stable-user',waitForReplyMs:1200}
+    });
+    assert.equal(delayed.status,'ok',JSON.stringify(delayed));assert.equal(delayed.turnKey,'new-reply');
+    assert.equal(delayed.text,'Completed reply');assert.equal(delayed.afterUserTurnId,'stable-user');
+    assert.equal((await capture('not-mounted')).code,'reply-user-turn-unavailable');
   }
   const url = 'https://chatgpt.com' + projectPath;
   for (const [tabState, code] of [[{ discarded: true }, 'tab-discarded'], [{ status: 'loading' }, 'tab-loading']]) {
