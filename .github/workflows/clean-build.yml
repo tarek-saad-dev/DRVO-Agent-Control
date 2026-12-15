@@ -64,15 +64,15 @@ jobs:
           DRVO_TEST_AUTOMATIC_UPDATE: '1'
         run: node tests/e2e/inline-update.mjs
 
-      - name: Full regression for a version-changing pull request
+      - name: Full regression for a release or Agent Loop engine change
         if: github.event_name == 'pull_request'
         shell: bash
         run: |
           set -euo pipefail
           base_version=$(git show HEAD^1:manifest.json | node -p "JSON.parse(require('node:fs').readFileSync(0,'utf8')).version")
           current_version=$(node -p "require('./manifest.json').version")
-          if [ "$base_version" = "$current_version" ]; then
-            echo "No release version change; standard checks are sufficient for this run."
+          if [ "$base_version" = "$current_version" ] && git diff --quiet HEAD^1 HEAD -- src/lib/relay.js src/background/service-worker.js; then
+            echo "No release or Agent Loop engine change; standard checks are sufficient for this run."
             exit 0
           fi
           npx --no-install playwright install chromium
