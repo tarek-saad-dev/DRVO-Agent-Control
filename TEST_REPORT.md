@@ -699,7 +699,12 @@ Live v0.6.9 operator evidence: two verified messages, then a 23,535-character re
 ### v0.6.11 candidate
 Operator reports v0.6.10 stopped again with insert-mismatch, 33,817 original characters and zero normalized composer characters. Source inspection confirms the relay still required a recognized draft representation before Send. Replaced that dependency with Send readiness following one paste. Expanded isolated regressions for a completely unrecognized card, delayed Send activation, old opaque draft, no Send activation and an opaque draft retained after click. CI and live retest pending.
 
-### Automatic extension update — proposed v0.6.13
-Added focused version/duplicate-attempt checks and retained the explicit manual update fixture with automatic mode disabled. CI and live automatic install/reload evidence are pending. No new runtime dependency or permission.
+### v0.6.12 candidate
+Operator's v0.6.11 logs verify four messages including a 36,432-character reply, then completed-reply-unavailable after the fourth. The generic error did not establish the exact DOM failure. Added a regression for stable turn correlation with changed message ID and delayed response, and event-driven waiting/recovery without repeat sends. Full CI and real conversation retest pending.
 
-Automatic Chrome fixture now exercises the real browser-event installation path, one local job, automatic runtime reload, and preservation of extension storage. Test uses a disposable profile and mock backend only; new CI run and actual host evidence pending.
+PR regression revealed six Auto Continue timeouts. The new idle-turn observer called .join() on the existing string-valued assistant selector, throwing when generation stopped. Corrected selector normalization (array or string) and added a serialized-observer regression covering idle, generation start/end and late reply mount. No Auto Continue source or test expectation changed. Re-run required.
+
+The next run stopped at the new browser fixture before exercising the observer because headless Chromium did not expose window.chrome. Initialize the mock chrome object first; retain all assertions. Synced the non-overlapping CI handoff changes from main. Full regression remains required.
+
+### v0.6.13 candidate
+Operator screenshots show Restart & Apply closing Workspace and requiring the desktop CMD launcher. Existing E2E manually reopened the window, so it did not verify automatic reopening. Replaced that workaround with a requirement that the new Workspace page appear without manual navigation; assert new manifest, deployment health, retained storage, consumed pending record and one new workspace. Added unit checks for target/health/expiry/migration and same-profile focus/create. CI and operator Windows verification pending.

@@ -28,7 +28,7 @@ import { chromeAdapter } from '../adapters/browser-adapter.js';
 import { isReadyForNextPrompt } from '../lib/readiness.js';
 import { HINT_TYPE, createReadinessMonitor, publishReadiness } from '../lib/readiness-monitor.js';
 import { checkReloadReadiness, inspectDeployment, chromeDeps } from '../lib/updater.js';
-import { HOLD_KEY, extensionUpdateJob, holdForVersion, updateIsIdle, AUTO_UPDATE_KEY, AUTO_ATTEMPT_KEY, autoUpdateTarget } from '../lib/inline-update.js';
+import { HOLD_KEY, extensionUpdateJob, holdForVersion, updateIsIdle, shouldReopenWorkspace, openWorkspaceWindow, AUTO_UPDATE_KEY, AUTO_ATTEMPT_KEY, autoUpdateTarget } from '../lib/inline-update.js';
 import { getUpdateNotice } from '../lib/update-notice.js';
 import { createAutoContinue, rolloverText, ROLLOVER_REPLIES } from '../lib/auto-continue.js';
 import { createAutoPilot, AUTOPILOT_LIMITS } from '../lib/auto-pilot.js';
@@ -191,17 +191,17 @@ const REPLIES_KEY = 'agentReplies';            // local: bounded per-agent reply
 
 async function captureLastReply(agentId, afterUserTurnId) {
   const agent = await getAgent(agentId);
-  if (!agent) return null;
+  if (!agent) return afterUserTurnId === undefined ? null : {code:'agent-not-found'};
   const bound = await resolveBinding(agent, chromeAdapter);
-  if (!bound.ok) return null;
+  if (!bound.ok) return afterUserTurnId === undefined ? null : {code:bound.code};
   const url = new URL(bound.canonicalUrl);
   const out = await chromeAdapter.runInTab(bound.tab.id, pageAgent, ['capture', {
     expectedPath: url.pathname, expectedOrigin: url.origin, selectors: SELECTORS,
     maxChars: AUTOPILOT_LIMITS.replyMaxChars,
-    ...(afterUserTurnId === undefined ? {} : { afterUserTurnId }),
+    ...(afterUserTurnId === undefined ? {} : { afterUserTurnId, waitForReplyMs:12000 }),
   }]);
   return out?.status === 'ok' && typeof out.text === 'string' && out.text.trim()
-    ? { text: out.text, turnKey: out.turnKey || null, truncated: !!out.truncated, ...(afterUserTurnId === undefined ? {} : { afterUserTurnId: out.afterUserTurnId }) } : null;
+    ? { text: out.text, turnKey: out.turnKey || null, truncated: !!out.truncated, ...(afterUserTurnId === undefined ? {} : { afterUserTurnId: out.afterUserTurnId }) } : afterUserTurnId === undefined ? null : {code:out?.code||'no-replies-found'};
 }
 
 async function queueCapturedReply(agentId,entry) {
@@ -611,8 +611,12 @@ async function reloadInlineUpdate() {
     }
     const result = await runUpdateCheck('inline-reload');
     if (result.state !== 'reload-required' || !await isIdleForUpdate() || pendingMutations) throw Error('No verified idle update ready to reload.');
-    if (!hold) await chrome.storage.local.set({ [HOLD_KEY]: { id: 'external-staged', version: runningVersion() } });
-    // Reload is explicit; Chrome may close the extension window. Storage and fixed ID are retained.
+    // Record the explicit Apply intent before the old worker/window disappears.
+    // The new worker consumes it only after deployment health succeeds.
+    await chrome.storage.local.set({
+      ...(!hold ? { [HOLD_KEY]: { id: 'external-staged', version: runningVersion() } } : {}),
+      deployPending: { from: result.running, to: result.deployed, at: Date.now(), reopenWorkspace:true, reopenAt:Date.now() },
+    });
     chrome.runtime.reload();
     return { requested: true };
   } finally { inlineUpdateAction = false; }
@@ -637,7 +641,8 @@ async function automaticUpdateTick({ui = false} = {}) {
       const local=await inlineUpdateStatus();
       if(job.state==='done'&&local.deployment?.state==='reload-required'&&local.idle){
         const notice=await getUpdateNotice();
-        if(notice?.extension?.installed===local.deployment.deployed &&
+        if(local.deployment.deployed===hold.automaticTarget &&
+           notice?.extension?.installed===local.deployment.deployed &&
            notice.latest==='v'+local.deployment.deployed &&
            notice.extension.available===local.deployment.deployed &&
            autoUpdateTarget({latest:notice.latest,extension:{installed:runningVersion(),available:notice.extension.available,update:true}},runningVersion(),null)){
@@ -660,6 +665,7 @@ async function automaticUpdateTick({ui = false} = {}) {
   })().catch(()=>{}).finally(()=>{automaticUpdate=null;});
   return automaticUpdate;
 }
+
 let updateCheck = null;
 let lastEventCheck = 0;
 /** Cheap (reads two local files); throttled; event-driven — no timers or polling. */
@@ -695,7 +701,7 @@ function runUpdateCheck(trigger) {
 
 /** After an operator reload: confirm the new version runs with its data (health record, audit). */
 async function recordDeployHealth() {
-  const { deployPending } = await chrome.storage.local.get('deployPending');
+  const { deployPending, [HOLD_KEY]: hold } = await chrome.storage.local.get(['deployPending', HOLD_KEY]);
   const running = chrome.runtime.getManifest().version;
   const deps = chromeDeps();
   const insp = await inspectDeployment({ ...deps, verifyCurrent: !!deployPending });
@@ -713,6 +719,12 @@ async function recordDeployHealth() {
   await chrome.storage.local.set({ deployHealth: { version: running, from: deployPending.from, at: Date.now(), ok, checks } });
   await chrome.storage.local.remove('deployPending');
   await log(ok ? 'update.applied' : 'update.failed', `DRVO ${deployPending.from} → ${running}: ${ok ? 'health OK' : 'health check FAILED'} ${JSON.stringify(checks)}`, { audit: true, level: ok ? 'info' : 'warn' });
+  // deployPending was consumed before opening. A future worker start cannot
+  // repeat this side effect, and an unverified update never opens a new window.
+  if (shouldReopenWorkspace({pending:deployPending,hold,running,healthy:ok})) {
+    try { await openWorkspaceWindow(); }
+    catch { await log('update.workspace-reopen-failed','Update applied; open Workspace from the DRVO toolbar.',{level:'warn'}); }
+  }
 }
 
 /** Refuse sends when local storage is nearly full: safety flags (unknown outcome) must always be writable. */
@@ -1319,7 +1331,7 @@ const handlers = {
   },
   async clearLog() { await clearLog(); },
   async openWorkspace() {
-    await chrome.windows.create({ url: chrome.runtime.getURL('src/ui/sidepanel.html?view=workspace'), type: 'popup', width: 1440, height: 900 });
+    await openWorkspaceWindow();
   },
   ...orchHandlers,
 };

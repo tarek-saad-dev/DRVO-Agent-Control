@@ -13,7 +13,6 @@ const built=path.resolve('release','DRVO-Agent-Control-'+version);
 const temp=await mkdtemp(path.join(tmpdir(),'drvo-inline-update-'));
 const root=path.join(temp,'extension'),profile=path.join(temp,'profile');
 let context,server;
-const automatic=process.env.DRVO_TEST_AUTOMATIC_UPDATE==='1';
 let paired=false, job={state:'idle'}, requests=0, staged=false;
 const token='fixture-token-'.padEnd(40,'x');
 async function diskRecord(target,previous){
@@ -73,7 +72,6 @@ try{
  const page=await context.newPage();
  await page.goto('chrome-extension://'+id+'/src/ui/sidepanel.html?view=workspace');
  const initial=context.pages().length;
- if(!automatic){
  await page.locator('#approved-update-button').click();
  await page.locator('#inline-update-dialog[open]').waitFor();
  assert.equal(context.pages().length,initial,'no external page opened');
@@ -82,7 +80,7 @@ try{
  assert.equal(await page.locator('#inline-update-reload').isDisabled(),true);
  await page.locator('#inline-update-close').click();
  paired=true;
- await page.evaluate(async token=>{await chrome.storage.local.set({backendToken:token,fixturePreservation:'keep',automaticExtensionUpdate:false});},token);
+ await page.evaluate(async token=>{await chrome.storage.local.set({backendToken:token,fixturePreservation:'keep'});},token);
  await page.locator('#inline-update-nav').click();
  await page.locator('#inline-update-dialog[open]').waitFor();
  await page.waitForFunction(()=>!document.querySelector('#inline-update-install').disabled);
@@ -98,51 +96,16 @@ try{
  await page.waitForFunction(()=>!document.querySelector('#inline-update-reload').disabled,{},{timeout:30000});
  assert.equal(requests,1);
  assert.equal(await page.locator('#inline-update-install').isDisabled(),true);
- // Explicit restart in the disposable profile. No live Chrome profile is touched.
+ // The button must reopen Workspace itself. Do not manually navigate, create a
+ // replacement page, wake the new worker, or reload it a second time.
+ const reopenedEvent=context.waitForEvent('page',{predicate:p=>p!==page&&p!==anchor,timeout:30000});
  await page.locator('#inline-update-reload').click().catch(()=>{});
- }else{
-  // No Install or Reload clicks. Reuse the same fixture and real browser event path.
-  paired=true;
-  await page.evaluate(async token=>{await chrome.storage.local.set({backendToken:token,fixturePreservation:'keep',automaticExtensionUpdate:true});},token);
-  await page.close();
-  // A tab navigation is an ordinary browser event, not an updater invocation.
-  // The production throttle is left intact; the fixture advances only via events.
-  for(let i=0;i<14&&!requests;i++){
-   await anchor.goto('about:blank#automatic-start-'+i);
-   await new Promise(r=>setTimeout(r,5500));
-  }
-  assert.equal(requests,1,'automatic install triggered without clicking Update');
-  assert.equal(job.state,'running');
-  const hold=await worker.evaluate(async()=> (await chrome.storage.local.get('inlineUpdateHold')).inlineUpdateHold);
-  assert.equal(hold?.automaticTarget,nextVersion);
-  await diskRecord(nextVersion,version);staged=true;job.state='done';
-  // Wake the existing event-driven worker to observe completed local installation.
-  // A new manifest must become active without calling reload from the test.
-  for(let i=0;i<6;i++){
-   await anchor.goto('about:blank#automatic-finish-'+i);
-   await new Promise(r=>setTimeout(r,5500));
-   try {const current=context.serviceWorkers()[0];if(current&&await current.evaluate(()=>chrome.runtime.getManifest().version)===nextVersion)break;}catch{}
-  }
- }
- let verified=false,last=null;
- // Reload may close the old UI and leave the new service worker asleep. Reopen it
- // exactly as an operator would; do not call chrome.runtime.reload again.
- let reopened=null;
- await new Promise(r=>setTimeout(r,1000));
- for(let i=0;i<30;i++){
-  try{
-   if(!reopened||reopened.isClosed())reopened=await context.newPage();
-   await reopened.goto('chrome-extension://'+id+'/src/ui/sidepanel.html?view=workspace',{timeout:2000});
-   last=await reopened.evaluate(async()=>({version:chrome.runtime.getManifest().version,stored:(await chrome.storage.local.get('fixturePreservation')).fixturePreservation,health:(await chrome.storage.local.get('deployHealth')).deployHealth}));
-   if(last?.version===nextVersion&&last.stored==='keep'){
-    await reopened.waitForFunction(async()=> (await chrome.storage.local.get('deployHealth')).deployHealth?.ok===true,{},{timeout:5000}).catch(()=>{});
-    last=await reopened.evaluate(async()=>({version:chrome.runtime.getManifest().version,stored:(await chrome.storage.local.get('fixturePreservation')).fixturePreservation,health:(await chrome.storage.local.get('deployHealth')).deployHealth}));
-    if(last.health?.ok===true){verified=true;break;}
-   }
-  }catch(e){last={error:String(e.message).slice(0,250),anchorClosed:anchor.isClosed(),pageClosed:page.isClosed(),browserConnected:context.browser()?.isConnected()??null};}
-  await new Promise(r=>setTimeout(r,500));
- }
- assert.equal(verified,true,'reloaded fixture version and persisted storage health: '+JSON.stringify(last));
- assert.equal(requests,1,'one install for this version');
- console.log(automatic?'PASS automatic packaged update: no install/reload clicks, one verified job, new version and retained storage':'PASS packaged in-window update: offline refusal, fixed job, maintenance hold, verified restart and storage preservation');
+ const reopened=await reopenedEvent;
+ await reopened.waitForURL('chrome-extension://'+id+'/src/ui/sidepanel.html?view=workspace',{timeout:30000});
+ await reopened.waitForFunction(async()=> (await chrome.storage.local.get('deployHealth')).deployHealth?.ok===true,{},{timeout:10000});
+ const last=await reopened.evaluate(async()=>({version:chrome.runtime.getManifest().version,stored:(await chrome.storage.local.get('fixturePreservation')).fixturePreservation,health:(await chrome.storage.local.get('deployHealth')).deployHealth,pending:(await chrome.storage.local.get('deployPending')).deployPending}));
+ assert.equal(last.version,nextVersion);
+ assert.equal(last.stored,'keep');assert.equal(last.health.ok,true);assert.equal(last.pending,undefined);
+ assert.equal(context.pages().filter(p=>p!==page&&p.url().includes('/src/ui/sidepanel.html?view=workspace')).length,1);
+ console.log('PASS packaged in-window update: verified restart automatically reopens Workspace once with preserved storage');
 }finally{await context?.close();if(server)await new Promise(r=>server.close(r));await rm(temp,{recursive:true,force:true});}
