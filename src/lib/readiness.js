@@ -32,7 +32,7 @@ export async function sampleReadiness(agentId, { adapter, getAgent, isBusy }) {
     if (currentTab.discarded || currentTab.frozen || currentTab.status === 'loading') return r('NOT_READY', 'tab-loading');
     const status = typeof result === 'string' ? result : result?.status;
     const reason = typeof result === 'string' ? null : result?.reason ?? null;
-    return STATES.includes(status) ? { ...r(status, reason), ...(reason === 'draft-present' && result.draft ? { draft: result.draft } : {}) } : r('UNKNOWN', 'unrecognized');
+    return STATES.includes(status) ? { ...r(status, reason), ...(reason === 'draft-present' && result.draft ? { draft: result.draft } : {}), ...(typeof result?.latestUserTurnId === 'string' ? { latestUserTurnId: result.latestUserTurnId } : {}) } : r('UNKNOWN', 'unrecognized');
   } catch {
     return r('UNKNOWN', 'inspection-failed');
   }

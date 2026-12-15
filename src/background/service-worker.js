@@ -323,6 +323,12 @@ const relay = createRelay({
     // Same engine, same verification and long-message bound; never flatten a reply.
     return engine.submit(id,command,{liveConfirmed:true,preparedMission:true,relayPaste:true,relayAttemptId:attemptId},chromeAdapter);
   },
+  reconnect:async peer=>{
+    if(!relay.owns(peer.id))return;
+    const a=await getAgent(peer.id);
+    if(!a||a.review||a.conversationId!==peer.conversationId||a.targetId!==peer.targetId||!sameConversation(a.conversationUrl,peer.url))throw Error('binding-changed');
+    await restoreAgentTab(peer.id);
+  },
   sample:id=>readinessMonitor.sampleNow(id),
   capture:(id,afterUserTurnId)=>captureLastReply(id,afterUserTurnId),
   seenReply:async(peer,turnKey)=>(((await chrome.storage.local.get(REPLIES_KEY))[REPLIES_KEY]||{})[peer.id]||[])
@@ -333,6 +339,14 @@ const relay = createRelay({
   settleMs:4000,
 });
 relay.ready().then(()=>readinessMonitor.sync()).then(()=>relay.kick()).catch(console.error);
+chrome.runtime.onStartup.addListener(async()=>{
+  await relay.ready();if(!relay.active())return;
+  const current=relay.snapshot();
+  for(const peer of [current.supervisor,...current.workers]){
+    try{const a=await getAgent(peer.id);if(a&&!a.review&&!(await resolveBinding(a,chromeAdapter)).ok){await restoreAgentTab(peer.id);}}catch(e){await log('relay.reconnect-failed',peer.id+': '+String(e?.message||e));}
+  }
+  await readinessMonitor.sync();await relay.kick();
+});
 
 async function assertRelayFree(id){
   await relay.ready();

@@ -1,9 +1,9 @@
 // Agent Loop: independent conversation lanes, one durable queue per peer.
 // Existing readiness, guarded engine, capture and reply store own all I/O.
 export function createRelay({load,save,agent,check,send,capture,storeReply,seenReply,sample,gate,
-  cancelSend,log=async()=>{},recoverVerified=async()=>null,newAttemptId=()=>null,settleMs,now=Date.now,schedule=setTimeout,unschedule=clearTimeout}) {
+  cancelSend,log=async()=>{},recoverVerified=async()=>null,reconnect=null,newAttemptId=()=>null,settleMs,now=Date.now,schedule=setTimeout,unschedule=clearTimeout}) {
   let run=null, writeTail=Promise.resolve(), starting=false;
-  const jobs=new Map(),timers=new Map(),sampling=new Set();
+  const jobs=new Map(),timers=new Map(),sampling=new Set(),reconnecting=new Set();
   const active=()=>run?.status==='running';
   const peers=()=>run?[run.supervisor,...run.workers]:[];
   const find=id=>peers().find(p=>p.id===id);
@@ -107,7 +107,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     return a;
   }
   function wake(p,fn){
-    if(!p||!active()||p.phase==='blocked'||p.phase==='idle')return Promise.resolve();
+    if(!p||!active()||p.phase==='blocked'||(p.phase==='idle'&&!fn))return Promise.resolve();
     if(jobs.has(p.id))return jobs.get(p.id);
     const r=run;
     const job=Promise.resolve().then(()=>valid(r,p)?(fn?fn():step(r,p)):undefined)
@@ -144,18 +144,45 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   const captureWait=new Set(['no-replies-found','reply-user-turn-unavailable','reply-turn-identity-missing','response-in-progress','input-unavailable','tab-loading']);
   function acceptVerified(r,p,detail){
     p.inFlight=p.queue.shift();r.sends++;
-    p.submittedUserTurnId=detail.submittedUserTurnId;p.phase='waiting-response';
+    p.submittedUserTurnId=detail.submittedUserTurnId;p.lastUserTurnId=detail.submittedUserTurnId;p.phase='waiting-response';
     p.generationSeen=!!detail.generatingIndicator;p.reason=null;p.attemptId=null;
   }
+  // Only opaque turn identities and observed generation are used for direct Supervisor input.
+  // No user message text or historical assistant replies are read.
+  async function observeManual(r,p,s){
+    if(p!==r.supervisor||!valid(r,p)||!['idle','waiting-send','waiting-response'].includes(p.phase))return false;
+    const id=s?.latestUserTurnId;
+    if(!id)return false;
+    if(!p.lastUserTurnId){p.lastUserTurnId=id;await persist();return false;}
+    if(id===p.lastUserTurnId||s.reason!=='response-in-progress')return false;
+    clear(p.id);
+    p.lastUserTurnId=id;p.submittedUserTurnId=id;p.inFlight=null;
+    p.phase='waiting-response';p.generationSeen=true;p.reason=null;r.protocolMode=true;
+    await persist();await log('relay.manual-supervisor-turn','Observed new Supervisor generation');
+    return true;
+  }
+  async function restore(r,p){
+    if(!reconnect||!valid(r,p)||reconnecting.has(p.id))return;
+    if(['sending','capturing','storing'].includes(p.phase))return;
+    reconnecting.add(p.id);clear(p.id);p.reason='reconnecting';
+    try{
+      await persist();if(!valid(r,p))return;
+      await reconnect(p);
+      if(valid(r,p)){p.reason=null;await persist();}
+    }catch(e){if(valid(r,p)){p.reason='reconnect-failed: '+String(e?.message||e);await persist();}}
+    finally{reconnecting.delete(p.id);}
+  }
   async function step(r,p){
-    if(!valid(r,p)||timers.has(p.id))return;
+    if(!valid(r,p)||timers.has(p.id)||reconnecting.has(p.id))return;
     if(p.phase==='storing'){await deliver(r,p);return;}
     const a=await bound(r,p);if(!a)return;
     if(p.phase==='waiting-send'){
       const problem=await check(r,p,a);if(!valid(r,p))return;
-      if(problem){await fail(r,p,problem);return;}
+      if(problem){if(problem==='tab-closed'&&reconnect){await restore(r,p);return;}await fail(r,p,problem);return;}
       const s=await freshSample(p.id);if(!valid(r,p))return;
+      if(await observeManual(r,p,s))return;
       if(s?.status!=='READY'){
+        if(s?.reason==='tab-closed'&&reconnect){await restore(r,p);return;}
         if(!transient.has(s?.reason)&&!(p===r.supervisor&&s?.reason==='draft-present'))await fail(r,p,s?.reason||'not-ready');
         return;
       }
@@ -181,6 +208,8 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   }
   async function observe(r,p,s){
     if(!valid(r,p)||p.phase!=='waiting-response')return;
+    if(await observeManual(r,p,s))return;
+    if(s?.reason==='tab-closed'&&reconnect){await restore(r,p);return;}
     if(s?.status==='NOT_READY'&&s.reason==='response-in-progress'){
       clear(p.id);
       if(!p.generationSeen){p.generationSeen=true;await persist();}
@@ -285,7 +314,11 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   async function deliver(r,p){
     const reply=p.captured;
     await storeReply(p.id,reply);if(!valid(r,p))return;
-    if(reply.truncated){await fail(r,p,'reply exceeds existing capture limit; nothing forwarded');return;}
+    if(reply.truncated){
+      if(r.workers.length>1&&p!==r.supervisor){enqueue(r.supervisor,'DRVO_WORKER_ERROR '+p.id+': reply exceeds capture limit; nothing forwarded. Ask for smaller parts.',p.id);}
+      await fail(r,p,'reply exceeds existing capture limit; nothing forwarded');
+      if(active())void wake(r.supervisor);return;
+    }
     const supervisor=p===r.supervisor,text=reply.text,targets=new Set();
     let done=false,request=null;
     if(supervisor){
@@ -328,7 +361,8 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     if(sampling.has(id))return;
     await ready;
     const p=find(id);
-    if(!owns(id)||p.phase==='blocked'||jobs.has(id))return;
+    if(!owns(id)||p.phase==='blocked'||jobs.has(id)||reconnecting.has(id))return;
+    if(p===run.supervisor&&['idle','waiting-send'].includes(p.phase)&&s?.latestUserTurnId&&s.reason==='response-in-progress')return wake(p,()=>observeManual(run,p,s));
     if(p.phase==='waiting-response')return wake(p,()=>observe(run,p,s));
     if(p.phase==='waiting-send'&&s?.status==='READY'&&!timers.has(id))return wake(p);
     if(p.phase==='storing')return wake(p);
@@ -343,7 +377,8 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   async function onAgentChanged(id){
     await ready;if(!owns(id))return;
     const r=run,p=find(id),a=await bound(r,p);
-    if(a&&['tab-closed','url-changed','ambiguous'].includes(a.connection))await fail(r,p,a.connection);
+    if(a&&a.connection==='tab-closed'&&reconnect){await restore(r,p);if(valid(r,p))void wake(p);}
+    else if(a&&['tab-closed','url-changed','ambiguous'].includes(a.connection))await fail(r,p,a.connection);
   }
   return {ready:()=>ready,start,addWorkers,supervisorMessage,stop,kick,onSample,onAgentChanged,owns,canSend,active,snapshot};
 }
