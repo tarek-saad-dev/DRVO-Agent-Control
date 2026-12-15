@@ -1025,7 +1025,7 @@ async function performInlineUpdate(command) {
   if (inlineBusy || updateDraftPresent()) return;
   if (command === 'rollback' && !confirm('Return to the previous verified extension package?')) return;
   inlineBusy = true; disableInlineActions();
-  updateText(command === 'reload' ? 'Restart requested…' : 'Starting verified local update…');
+  updateText(command === 'reload' ? 'Restarting DRVO and reopening Workspace…' : 'Starting verified local update…');
   try {
     await call(command === 'reload' ? 'inlineUpdateReload' : 'inlineUpdateStart', { command });
   } catch(e) { updateText(e.message); }

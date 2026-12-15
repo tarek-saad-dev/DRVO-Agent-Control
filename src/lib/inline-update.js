@@ -15,3 +15,28 @@ export async function extensionUpdateJob(body, { storage = chrome.storage.local,
   return res.json();
 }
 export function holdForVersion(hold, version) { return hold?.version === version ? hold : null; }
+
+export const WORKSPACE_PATH = 'src/ui/sidepanel.html?view=workspace';
+
+// Legacy v0.6.12 already records the target and the local maintenance hold before
+// reload. Use that evidence once for migration; new releases mark explicit Apply.
+export function shouldReopenWorkspace({pending,hold,running,healthy,now=Date.now()}) {
+  if(!healthy || !pending || pending.to!==running || pending.from===running) return false;
+  if(pending.reopenWorkspace===true && Number.isFinite(pending.reopenAt)) {
+    const age=now-pending.reopenAt;
+    return age>=0 && age<=10*60_000;
+  }
+  return pending.from==='0.6.12' && running==='0.6.13' && hold?.version===pending.from;
+}
+
+export async function openWorkspaceWindow({runtime=chrome.runtime,windows=chrome.windows}={}) {
+  const url=runtime.getURL(WORKSPACE_PATH);
+  // MV3 Chrome 116+ exposes our own extension contexts without tabs permission.
+  const contexts=await runtime.getContexts({contextTypes:['TAB'],documentUrls:[url]});
+  const existing=contexts.find(c=>c.windowId>=0);
+  if(existing) {
+    await windows.update(existing.windowId,{focused:true});
+    return;
+  }
+  await windows.create({url,type:'popup',width:1440,height:900});
+}
