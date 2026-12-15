@@ -1,8 +1,14 @@
 name: Clean build
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+
+# One run per PR revision; keep independent main evidence for the pinned signer.
+concurrency:
+  group: clean-build-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -18,6 +24,23 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
+      - name: Release tracking links
+        shell: bash
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          version=$(node -p "require('./manifest.json').version")
+          repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          {
+            echo "## Release tracking — v$version"
+            if [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+              echo "[Pull request and checks]($repo/pull/$PR_NUMBER/checks)"
+            fi
+            echo "[Main release pipeline]($repo/actions/workflows/build-runtime-artifacts.yml?query=branch%3Amain)"
+            echo "[Checks for this tested commit]($repo/commit/$GITHUB_SHA/checks)"
+            echo "[Published versions]($repo/releases)"
+            echo "PR checks do not publish an update. Main checks, exact artifacts and independent owner approval are required."
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Verify clean checkout and normalized CMD blobs
         run: node --test tests/updates/checkout-normalization.test.mjs
       - run: npm ci
