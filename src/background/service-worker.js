@@ -344,7 +344,8 @@ const relay = createRelay({
 relay.ready().then(async()=>{
   if(relay.active())for(const peer of [relay.snapshot().supervisor,...relay.snapshot().workers]){
     const a=await getAgent(peer.id);
-    if(a&&!(await chromeAdapter.getTab(a.tabId)))await updateAgent(a.id,{connection:'tab-closed'});
+    const tab=a&&await chromeAdapter.getTab(a.tabId);
+    if(a&&(!tab||!sameConversation(tab.pendingUrl||tab.url||'',peer.url)))await updateAgent(a.id,{connection:'tab-closed'});
   }
   await readinessMonitor.sync();await relay.kick();
 }).catch(console.error);

@@ -177,17 +177,23 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     connections.set(p.id,job);
     try{return await job;}finally{connections.delete(p.id);}
   }
+  async function resumePeer(r,p){
+    if(await reconnectPeer(r,p)&&valid(r,p)){
+      const a=await agent(p.id);
+      if(a?.connection==='connected')await step(r,p);
+    }
+  }
   async function step(r,p){
     if(!valid(r,p)||timers.has(p.id)||connections.has(p.id))return;
     if(p.phase==='storing'){await deliver(r,p);return;}
     const a=await bound(r,p);if(!a)return;
-    if(a.connection==='tab-closed'){await reconnectPeer(r,p);return;}
+    if(a.connection==='tab-closed'){await resumePeer(r,p);return;}
     if(p.phase==='waiting-send'){
       const problem=await check(r,p,a);if(!valid(r,p))return;
-      if(problem){if(problem==='tab-closed')await reconnectPeer(r,p);else await fail(r,p,problem);return;}
+      if(problem){if(problem==='tab-closed')await resumePeer(r,p);else await fail(r,p,problem);return;}
       const s=await freshSample(p.id);if(!valid(r,p))return;
       if(await manualTurn(r,p,s)){await observe(r,p,s);return;}
-      if(s?.reason==='tab-closed'){await reconnectPeer(r,p);return;}
+      if(s?.reason==='tab-closed'){await resumePeer(r,p);return;}
       if(s?.status!=='READY'){
         if(!transient.has(s?.reason)&&!(p===r.supervisor&&s?.reason==='draft-present'))await fail(r,p,s?.reason||'not-ready');
         return;
@@ -220,7 +226,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   async function observe(r,p,s){
     if(!valid(r,p)||p.phase!=='waiting-response')return;
     await manualTurn(r,p,s);
-    if(s?.reason==='tab-closed'){await reconnectPeer(r,p);return;}
+    if(s?.reason==='tab-closed'){await resumePeer(r,p);return;}
     if(s?.status==='NOT_READY'&&s.reason==='response-in-progress'){
       clear(p.id);
       if(!p.generationSeen){p.generationSeen=true;await persist();}
@@ -240,15 +246,15 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     if(await manualTurn(r,p,s)){await observe(r,p,s);return;}
     if(s?.status!=='READY'){await observe(r,p,s);return;}
     const problem=await check(r,p,a);if(!valid(r,p))return;
-    if(problem){if(problem==='tab-closed')await reconnectPeer(r,p);else await fail(r,p,problem);return;}
+    if(problem){if(problem==='tab-closed')await resumePeer(r,p);else await fail(r,p,problem);return;}
     p.phase='capturing';await persist();if(!valid(r,p))return;
     let reply;
     try{reply=await capture(p.id,p.submittedUserTurnId);}catch(error){
       if(error?.code!=='tab-closed')throw error;
-      p.phase='waiting-response';await persist();await reconnectPeer(r,p);return;
+      p.phase='waiting-response';await persist();await resumePeer(r,p);return;
     }
     if(!valid(r,p))return;
-    if(reply?.code==='tab-closed'){p.phase='waiting-response';await persist();await reconnectPeer(r,p);return;}
+    if(reply?.code==='tab-closed'){p.phase='waiting-response';await persist();await resumePeer(r,p);return;}
     if(captureWait.has(reply?.code)){
       const changed=p.reason!==reply.code;
       p.phase='waiting-response';p.reason=reply.code;await persist();
@@ -405,8 +411,12 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   async function onAgentChanged(id){
     await ready;if(!owns(id))return;
     const r=run,p=find(id),a=await bound(r,p);
-    if(a?.connection==='tab-closed'){if(p.phase!=='sending'&&await reconnectPeer(r,p))void wake(p);return;}
+    if(a?.connection==='tab-closed'){
+      if(p.phase!=='sending'&&await reconnectPeer(r,p)){await jobs.get(id);if(valid(r,p))void wake(p);}
+      return;
+    }
     if(a&&['url-changed','ambiguous'].includes(a.connection))await fail(r,p,a.connection);
+    else if(a?.connection==='connected'&&!connections.has(id)){await jobs.get(id);if(valid(r,p))void wake(p);}
   }
   return {ready:()=>ready,start,addWorkers,supervisorMessage,stop,kick,onSample,onAgentChanged,owns,canSend,active,snapshot};
 }

@@ -263,3 +263,94 @@ test('interrupted sending resumes only from an exact verified receipt, never res
   assert.deepEqual(sent,[['s','Worker a:\nComplete result']]);
   await relay.stop();
 });
+
+function runtimeFixture(saved=null,opts={}){
+  const workers=['a','b','c','d'].map(id=>({id,conversationId:id,targetId:'mock',url:'mock:'+id,connection:'connected'}));
+  const sup={...supervisor,connection:'connected'},peers=[sup,...workers],sent=[],stored=[],replies={},timers=new Map(),samples={},reconnected=[],captured=[];
+  let state=saved,seq=0;
+  const relay=createRelay({load:async()=>state,save:async r=>{state=structuredClone(r);},
+    agent:async id=>peers.find(p=>p.id===id),check:async()=>null,gate:async()=>({}),
+    sample:async id=>samples[id]||{status:'READY'},
+    send:async(id,text)=>{sent.push([id,text]);return {status:'verified',detail:{submittedUserTurnId:'u'+sent.length,generatingIndicator:true}};},
+    capture:async(id,afterUserTurnId)=>{captured.push([id,afterUserTurnId]);return {afterUserTurnId,...replies[id]};},
+    storeReply:async(id,r)=>stored.push([id,r]),seenReply:async()=>false,cancelSend:()=>{},
+    reconnect:async(p,active)=>{if(!active())return false;reconnected.push(p.id);peers.find(a=>a.id===p.id).connection='connected';return true;},
+    settleMs:1,schedule:fn=>{timers.set(++seq,fn);return seq;},unschedule:id=>timers.delete(id),...opts});
+  const fire=async()=>{for(const [id,fn] of [...timers]){timers.delete(id);fn();}await relay.kick();};
+  const answer=async(id,text,turnKey)=>{replies[id]={text,turnKey};await relay.onSample(id,samples[id]||{status:'READY'});await fire();};
+  return {relay,workers,sup,sent,stored,replies,samples,timers,reconnected,captured,fire,answer,state:()=>state};
+}
+test('manual Supervisor turn while idle is anchored and dispatched only once',async()=>{
+  const f=runtimeFixture();await f.relay.start(f.sup,f.workers.slice(0,3));await f.relay.kick();
+  f.samples.s={status:'READY',latestUserTurnId:'u1'};
+  await f.answer('s','DRVO_WAIT','s1');
+  assert.equal(f.relay.snapshot().supervisor.phase,'idle');
+  f.samples.s={status:'NOT_READY',reason:'response-in-progress',latestUserTurnId:'manual-2'};
+  await f.relay.onSample('s',f.samples.s);
+  assert.equal(f.relay.snapshot().supervisor.phase,'waiting-response');
+  f.samples.s={status:'READY',latestUserTurnId:'manual-2'};
+  await f.answer('s',JSON.stringify({action:'dispatch',tasks:[{workerId:'a',text:'Owner task'}]}),'s2');
+  assert.deepEqual(f.sent.slice(1),[['a','Owner task']]);
+  assert.deepEqual(f.captured.filter(([id])=>id==='s'),[['s','u1'],['s','manual-2']]);
+  await f.relay.onSample('s',f.samples.s);await f.relay.kick();
+  assert.equal(f.sent.length,2);assert.equal(f.stored.filter(([id,r])=>id==='s'&&r.turnKey==='s2').length,1);
+  await f.relay.stop();
+});
+test('manual turn supersedes a verified Supervisor anchor without discarding a queued report',async()=>{
+  const f=runtimeFixture();await f.relay.start(f.sup,f.workers.slice(0,3));await f.relay.kick();
+  await f.relay.supervisorMessage('queued report');await f.relay.kick();
+  f.samples.s={status:'READY',latestUserTurnId:'manual-fast'};
+  await f.answer('s','DRVO_WAIT','manual-reply');
+  assert.deepEqual(f.captured[0],['s','manual-fast']);
+  assert.deepEqual(f.sent[1],['s','queued report']);
+  assert.equal(f.sent.filter(([id,text])=>id==='s'&&text==='queued report').length,1);
+  await f.relay.stop();
+});
+test('closed worker tab reconnects without replay and other workers keep their lanes',async()=>{
+  const f=runtimeFixture();await f.relay.start(f.sup,f.workers.slice(0,3));await f.relay.kick();
+  await f.answer('s',JSON.stringify([{workerId:'a',text:'A1'},{workerId:'b',text:'B1'}]),'s1');
+  f.workers[0].connection='tab-closed';await f.relay.onAgentChanged('a');await f.relay.kick();
+  assert.deepEqual(f.reconnected,['a']);
+  assert.equal(f.relay.snapshot().workers.find(w=>w.id==='b').phase,'waiting-response');
+  assert.equal(f.sent.filter(([id])=>id==='a').length,1);
+  f.replies.a={text:'A recovered',turnKey:'a1'};f.replies.b={text:'B complete',turnKey:'b1'};
+  await f.fire();
+  assert.equal(f.stored.filter(([id])=>id==='a').length,1);
+  assert.equal(f.stored.filter(([id])=>id==='b').length,1);
+  await f.relay.stop();
+});
+test('restart resumes verified reply completed offline without requiring a fresh generation indicator',async()=>{
+  const lane=p=>({...p,phase:'idle',queue:[],reason:null,generationSeen:false});
+  const a={id:'a',conversationId:'a',targetId:'mock',url:'mock:a'};
+  const f=runtimeFixture({status:'running',supervisor:lane(supervisor),workers:[{...lane(a),phase:'waiting-response',submittedUserTurnId:'old-a',inFlight:{fromAgentId:'s'}}],sends:1,rounds:0,protocolMode:true});
+  f.replies.a={text:'Completed while offline',turnKey:'a1'};f.workers[0].connection='tab-closed';
+  await f.relay.ready();await f.relay.kick();await f.fire();
+  assert.deepEqual(f.reconnected,['a']);assert.deepEqual(f.sent,[['s','Worker a:\nCompleted while offline']]);
+  await f.relay.stop();
+});
+test('an uncertain live send uses only an exact verified receipt and never retries',async()=>{
+  const sends=[],lookups=[];
+  const f=runtimeFixture(null,{newAttemptId:()=> 'attempt-x',send:async(id,text)=>{sends.push([id,text]);return {status:'unknown',code:'unknown-outcome'};},
+    recoverVerified:async(p,attempt)=>{lookups.push([p.id,attempt]);return {submittedUserTurnId:'verified-1',generatingIndicator:true};}});
+  await f.relay.start(f.sup,f.workers.slice(0,3));await f.relay.kick();
+  assert.deepEqual(lookups,[['s','attempt-x']]);assert.equal(sends.length,1);
+  assert.equal(f.relay.snapshot().supervisor.phase,'waiting-response');
+  await f.relay.stop();
+});
+test('oversize worker reply is explicitly reported without forwarding a partial result or blocking other workers',async()=>{
+  const f=runtimeFixture();await f.relay.start(f.sup,f.workers.slice(0,3));await f.relay.kick();
+  await f.answer('s',JSON.stringify([{workerId:'a',text:'A1'},{workerId:'b',text:'B1'}]),'s1');
+  f.replies.a={text:'partial',truncated:true,originalChars:150001,turnKey:'a1'};
+  f.replies.b={text:'B complete',turnKey:'b1'};
+  await f.fire();
+  assert.equal(f.relay.snapshot().status,'running');
+  assert.equal(f.relay.snapshot().workers.find(w=>w.id==='a').phase,'blocked');
+  await f.answer('s','DRVO_WAIT','s2');
+  const reports=f.sent.filter(([id])=>id==='s').slice(1);
+  assert.equal(reports.length,2);
+  assert.ok(reports.some(([id,text])=>text.startsWith('DRVO_WORKER_ERROR a:')&&text.includes('150001')));
+  assert.ok(reports.some(([id,text])=>text==='Worker b:\nB complete'));
+  assert.ok(!reports.some(([id,text])=>text.includes('partial')));
+  assert.equal(f.stored.filter(([id])=>id==='b').length,1);
+  await f.relay.stop();
+});

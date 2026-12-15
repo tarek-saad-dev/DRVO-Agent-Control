@@ -717,3 +717,6 @@ Added deterministic mock tests for three-worker routing, parallel dispatch while
 
 ### Supervisor Communication Protocol candidate
 Engine-only protocol extension. Deterministic integration covers parallel dispatch/reassignment, idle worker, complete raw results, status, invalid command recovery, worker requests and additions, queued owner input, completion and interrupted verified capture. All 15 relay test bodies passed in isolated JavaScript with mock timers before the receipt recovery change; hosted CI and live installation are not claimed.
+
+### Runtime integration candidate
+22 relay test bodies passed in an isolated JavaScript fixture using deterministic mock timers, including 6 new cases for manual turns, reconnection, offline completion, receipt lookup and explicit oversize errors. Full hosted CI and real browser restart/live verification remain required.
