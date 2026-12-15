@@ -104,7 +104,7 @@ test('static scan: engine.submit has exactly five call sites, all guarded', () =
   // Auto Pilot packet routing stays separate; Agent Loop cannot enter the task engine.
   assert.match(sw, /packetResult: async \(unitId, raw\) => \{\s*const o = await getOrch\(\);\s*const status = o\.operatorPacket\(unitId, raw\);/);
   // 5) Agent Loop: only the internal relay callback calls the same engine, after explicit
-  // extension-page Start, exact pair binding, capabilities, live toggle and ownership.
+  // extension-page Start, exact team binding, capabilities, live toggle and ownership.
   const relayStart=sw.indexOf('const relay = createRelay({');
   const relayEnd=sw.indexOf('relay.ready().then',relayStart);
   assert.ok(relayStart>=0&&relayEnd>relayStart);
@@ -120,9 +120,9 @@ test('static scan: engine.submit has exactly five call sites, all guarded', () =
   assert.match(relay,/a\.targetId==='chatgpt'&&!\(await getSettings\(\)\)\.liveEnabled/);
   assert.match(relay,/if\(!relay\.owns\(id\)\)return \{status:'stopped',code:'operator'\};\s*\/\/[^\n]*\n\s*return engine\.submit\(id,command,\{liveConfirmed:true,preparedMission:true,relayPaste:true\},chromeAdapter\);/);
   assert.doesNotMatch(relay,/singleLineMission|operatorPacket|dispatchUnitSend/);
-  assert.match(sw,/async relayStart\(\{supervisorUrl,workerUrl\}\)\{\s*await relay\.ready\(\);if\(relay\.active\(\)\)throw Error/);
-  assert.match(sw,/const \[supervisor,worker\]=await prepareRelayPair\(supervisorUrl,workerUrl\);\s*return await relay\.start\(supervisor,worker\);/);
-  assert.match(sw,/assertChatProjectPair\(urls\[0\]\.canonicalUrl,urls\[1\]\.canonicalUrl\)/);
+  assert.match(sw,/async relayStart\(\{supervisorUrl,workerUrl,workerUrls\}\)\{\s*await relay\.ready\(\);if\(relay\.active\(\)\)throw Error/);
+  assert.match(sw,/const \[supervisor,\.\.\.workers\]=await prepareRelayTeam\(supervisorUrl,workerUrls\?\?\[workerUrl\]\);\s*return await relay\.start\(supervisor,workers\);/);
+  assert.match(sw,/for\(const u of urls\.slice\(1\)\)assertChatProjectPair\(urls\[0\]\.canonicalUrl,u\.canonicalUrl\)/);
   assert.match(sw,/await chromeAdapter\.hasPermission\(u\.canonicalUrl\)/);
   assert.match(sw,/async function dispatchUnitSend\([^\n]*\{\s*await assertRelayFree\(agentId\)/);
   assert.doesNotMatch(sw,/const missionModeCommands = new Set\(\[[^\n]*'send'/);
@@ -131,9 +131,9 @@ test('static scan: engine.submit has exactly five call sites, all guarded', () =
   assert.match(sw,/finally\{relayPreparing\.clear\(\);\}/);
   assert.match(sw,/async function requireNoMission\(agentId\) \{\s*await assertRelayFree\(agentId\)/);
   const impl=readFileSync(path.join(root,'src/lib/relay.js'),'utf8');
-  assert.match(impl,/if\(result\?\.status!=='verified'\)\{await finish/);
-  assert.match(impl,/capture\(peer\.id,r\.submittedUserTurnId\)/);
-  assert.match(impl,/reply\?\.afterUserTurnId!==r\.submittedUserTurnId/);
+  assert.match(impl,/if\(result\?\.status!=='verified'\)\{await fail\(r,p,/);
+  assert.match(impl,/capture\(p\.id,p\.submittedUserTurnId\)/);
+  assert.match(impl,/reply\?\.afterUserTurnId!==p\.submittedUserTurnId/);
   assert.doesNotMatch(impl,/engine\.submit|operatorPacket|dispatchUnitSend|chrome\.scripting/);
 });
 
