@@ -8,7 +8,7 @@ const STATES = ['READY', 'NOT_READY', 'UNKNOWN'];
  * authorizes sending. Reasons are fixed codes (e.g. response-in-progress, draft-present,
  * usage-limit); no conversation text is read.
  */
-export async function sampleReadiness(agentId, { adapter, getAgent, isBusy }) {
+export async function sampleReadiness(agentId, { adapter, getAgent, isBusy, turnIdentity = false }) {
   const r = (status, reason = null) => ({ status, reason });
   try {
     const agent = await getAgent(agentId);
@@ -22,7 +22,7 @@ export async function sampleReadiness(agentId, { adapter, getAgent, isBusy }) {
     if (!(await adapter.hasPermission(tab.url))) return r('UNKNOWN', 'permission-denied');
     const url = new URL(canonicalUrl);
     const result = await adapter.runInTab(tab.id, pageAgent, ['readiness', {
-      expectedPath: url.pathname, expectedOrigin: url.origin, selectors: SELECTORS, detail: true,
+      expectedPath: url.pathname, expectedOrigin: url.origin, selectors: SELECTORS, detail: true, ...(turnIdentity?{turnIdentity:true}:{}),
     }]);
     if (isBusy(agentId)) return r('NOT_READY', 'submission-in-progress');
     const current = await getAgent(agentId);
@@ -32,7 +32,7 @@ export async function sampleReadiness(agentId, { adapter, getAgent, isBusy }) {
     if (currentTab.discarded || currentTab.frozen || currentTab.status === 'loading') return r('NOT_READY', 'tab-loading');
     const status = typeof result === 'string' ? result : result?.status;
     const reason = typeof result === 'string' ? null : result?.reason ?? null;
-    return STATES.includes(status) ? { ...r(status, reason), ...(reason === 'draft-present' && result.draft ? { draft: result.draft } : {}) } : r('UNKNOWN', 'unrecognized');
+    return STATES.includes(status) ? { ...r(status, reason), ...(reason === 'draft-present' && result.draft ? { draft: result.draft } : {}), ...(turnIdentity&&typeof result?.latestUserTurnId==='string'?{latestUserTurnId:result.latestUserTurnId}:{}) } : r('UNKNOWN', 'unrecognized');
   } catch {
     return r('UNKNOWN', 'inspection-failed');
   }

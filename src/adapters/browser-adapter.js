@@ -53,17 +53,17 @@ export const chromeAdapter = {
     }
   },
 
-  async openConversation(url) {
+  async openConversation(url,{activate=true}={}) {
     const target = classifyUrl(url);
     if (!target.ok) throw new AdapterError('invalid-url');
     const windows = await chrome.windows.getAll({ windowTypes: ['normal'] });
     const w = windows.find(x => x.focused) || windows[0];
     if (w) {
-      const tab = await chrome.tabs.create({ windowId: w.id, url: target.canonicalUrl, active: true });
-      await chrome.windows.update(w.id, { focused: true });
+      const tab = await chrome.tabs.create({ windowId: w.id, url: target.canonicalUrl, active: activate });
+      if(activate)await chrome.windows.update(w.id, { focused: true });
       return tab;
     }
-    const created = await chrome.windows.create({ url: target.canonicalUrl, type: 'normal', focused: true });
+    const created = await chrome.windows.create({ url: target.canonicalUrl, type: 'normal', focused: activate });
     return created.tabs?.[0];
   },
 

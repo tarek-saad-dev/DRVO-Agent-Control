@@ -26,6 +26,7 @@ export function createReadinessMonitor({
   isBusy,
   publish,
   sample = sampleReadiness,
+  turnIdentity = () => false,
   onSample = null,   // (agentId, { status, reason, at }) after every sample (Auto Continue); not awaited
   onOrphanHint = null, // a hint whose token has no session (e.g. after a service-worker restart)
 } = {}) {
@@ -58,7 +59,7 @@ export function createReadinessMonitor({
     const status = typeof raw === 'string' ? raw : raw?.status;
     const reason = typeof raw === 'string' ? null : raw?.reason ?? null;
     return ['READY', 'NOT_READY', 'UNKNOWN'].includes(status)
-      ? { status, reason, ...(reason === 'draft-present' && raw?.draft ? { draft: raw.draft } : {}) }
+      ? { status, reason, ...(reason === 'draft-present' && raw?.draft ? { draft: raw.draft } : {}), ...(typeof raw?.latestUserTurnId==='string'?{latestUserTurnId:raw.latestUserTurnId}:{}) }
       : { status: 'UNKNOWN', reason: 'unrecognized' };
   };
   const notify = (agentId, result) => {
@@ -78,7 +79,7 @@ export function createReadinessMonitor({
           entry.dirty = false;
           const s = sessions.get(agentId);
           if (!s) return entry.last;
-          const result = normalize(await sample(agentId, { adapter, getAgent, isBusy }));
+          const result = normalize(await sample(agentId, { adapter, getAgent, isBusy, turnIdentity:turnIdentity(agentId) }));
           if (sessions.get(agentId)?.token !== s.token) return entry.last;
           s.reason = result.reason;
           await setStatus(agentId, result.status);

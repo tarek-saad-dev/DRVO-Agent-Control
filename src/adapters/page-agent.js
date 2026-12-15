@@ -214,7 +214,7 @@ export async function pageAgent(mode, cfg) {
 
   if (mode === 'readiness') {
     // cfg.detail: also return the reason (a fixed code, never page text) for Auto Continue stop rules.
-    const out = (status, reason = null, draft) => (cfg.detail ? { status, reason, ...(draft ? { draft } : {}) } : status);
+    const out = (status, reason = null, draft) => (cfg.detail ? { status, reason, ...(draft ? { draft } : {}), ...(cfg.turnIdentity && location.origin === cfg.expectedOrigin && pathNow() === cfg.expectedPath ? { latestUserTurnId: turnKeyOf(userMarkers().at(-1)) || (userMarkers().length ? userTurnId(userMarkers().at(-1)) : null) } : {}) } : status);
     if (location.origin !== cfg.expectedOrigin || pathNow() !== cfg.expectedPath) return out('UNKNOWN', 'wrong-page');
     if (document.readyState === 'loading') return out('NOT_READY', 'loading');
     if (pick(S.stopButton.filter((selector) => selector !== 'button[aria-label="Stop"]'))) return out('NOT_READY', 'response-in-progress');
@@ -280,7 +280,7 @@ export async function pageAgent(mode, cfg) {
         const turnKey = turnKeyOf(last) || last.closest('[data-message-id]')?.getAttribute('data-message-id');
         if (!turnKey) return fail('reply-turn-identity-missing');
         const max = Math.max(1000, Math.min(200000, cfg.maxChars || 100000));
-        return { status:'ok', clicked:false, text:text.slice(0,max), truncated:text.length>max, turnKey, afterUserTurnId:cfg.afterUserTurnId };
+        return { status:'ok', clicked:false, text:text.slice(0,max), truncated:text.length>max, ...(text.length>max?{originalChars:text.length}:{}), turnKey, afterUserTurnId:cfg.afterUserTurnId };
       };
       let result = inspect();
       const temporary = x => ['reply-user-turn-unavailable','no-replies-found','reply-turn-identity-missing'].includes(x.code);

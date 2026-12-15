@@ -4,7 +4,7 @@ const matches = (tab, target) => !!tab &&
   sameConversation(tab.pendingUrl || tab.url || '', target);
 export function createConversationRecovery(adapter) {
   const pending = new Map();
-  return async function recover(agent, onBinding) {
+  return async function recover(agent, onBinding, {activate=true,stillActive=()=>true}={}) {
     const target = classifyUrl(agent.conversationUrl);
     if (!target.ok || target.targetId !== agent.targetId || target.conversationId !== agent.conversationId) throw Error('invalid-url');
     const key = target.targetId + ':' + target.conversationId;
@@ -19,11 +19,12 @@ export function createConversationRecovery(adapter) {
         tab = found[0] || null;
       }
       const opened = !tab;
-      if (!tab) tab = await adapter.openConversation(target.canonicalUrl);
+      if(!stillActive())throw Error('relay-stopped');
+      if (!tab) tab = await adapter.openConversation(target.canonicalUrl,{activate});
       if (!Number.isInteger(tab?.id)) throw Error('tab-closed');
       // Activating an existing discarded tab lets Chrome wake it normally.
       // Never reload or navigate a different tab, even if it was previously bound.
-      if (!opened) await adapter.focusTab(tab.id);
+      if (!opened && activate) await adapter.focusTab(tab.id);
       const latest = await adapter.getTab(tab.id);
       if (!latest) throw Error('tab-closed');
       if (!matches(latest, target)) throw Error('url-changed');

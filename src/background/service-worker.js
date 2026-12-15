@@ -117,6 +117,7 @@ const readinessMonitor = createReadinessMonitor({
   getAgent,
   isBusy: engine.isBusy,
   publish: publishReadiness,
+  turnIdentity: id=>relay.owns(id)&&relay.snapshot()?.supervisor?.id===id,
   onSample: (agentId, sample) => { autoContinue.onSample(agentId, sample); autoPilot.onSample(agentId, sample); void relay.onSample(agentId, sample).catch(console.error); },
   onOrphanHint: () => resyncReadinessSoon(),
 });
@@ -200,7 +201,7 @@ async function captureLastReply(agentId, afterUserTurnId) {
     ...(afterUserTurnId === undefined ? {} : { afterUserTurnId, waitForReplyMs:12000 }),
   }]);
   return out?.status === 'ok' && typeof out.text === 'string' && out.text.trim()
-    ? { text: out.text, turnKey: out.turnKey || null, truncated: !!out.truncated, ...(afterUserTurnId === undefined ? {} : { afterUserTurnId: out.afterUserTurnId }) } : afterUserTurnId === undefined ? null : {code:out?.code||'no-replies-found'};
+    ? { text: out.text, turnKey: out.turnKey || null, truncated: !!out.truncated, ...(out.originalChars?{originalChars:out.originalChars}:{}), ...(afterUserTurnId === undefined ? {} : { afterUserTurnId: out.afterUserTurnId }) } : afterUserTurnId === undefined ? null : {code:out?.code||'no-replies-found'};
 }
 
 async function queueCapturedReply(agentId,entry) {
@@ -323,6 +324,14 @@ const relay = createRelay({
     // Same engine, same verification and long-message bound; never flatten a reply.
     return engine.submit(id,command,{liveConfirmed:true,preparedMission:true,relayPaste:true,relayAttemptId:attemptId},chromeAdapter);
   },
+  reconnect:async(peer,stillActive)=>{
+    if(!stillActive()||engine.isBusy(peer.id))return false;
+    const a=await getAgent(peer.id);
+    if(!a||a.review||a.conversationId!==peer.conversationId||a.targetId!==peer.targetId||!sameConversation(a.conversationUrl,peer.url))return false;
+    if(a.targetId==='chatgpt'&&!(await getSettings()).liveEnabled)return false;
+    if(!stillActive())return false;
+    await restoreAgentTab(peer.id,{activate:false,stillActive});return stillActive();
+  },
   sample:id=>readinessMonitor.sampleNow(id),
   capture:(id,afterUserTurnId)=>captureLastReply(id,afterUserTurnId),
   seenReply:async(peer,turnKey)=>(((await chrome.storage.local.get(REPLIES_KEY))[REPLIES_KEY]||{})[peer.id]||[])
@@ -332,7 +341,13 @@ const relay = createRelay({
   log:(event,msg)=>log(event,msg),
   settleMs:4000,
 });
-relay.ready().then(()=>readinessMonitor.sync()).then(()=>relay.kick()).catch(console.error);
+relay.ready().then(async()=>{
+  if(relay.active())for(const peer of [relay.snapshot().supervisor,...relay.snapshot().workers]){
+    const a=await getAgent(peer.id);
+    if(a&&!(await chromeAdapter.getTab(a.tabId)))await updateAgent(a.id,{connection:'tab-closed'});
+  }
+  await readinessMonitor.sync();await relay.kick();
+}).catch(console.error);
 
 async function assertRelayFree(id){
   await relay.ready();
@@ -1069,11 +1084,12 @@ const orchHandlers = {
 
 // Operator-only recovery. The existing command policy and Auto Continue engine remain unchanged.
 const recoverConversation = createConversationRecovery(chromeAdapter);
-async function restoreAgentTab(agentId) {
+async function restoreAgentTab(agentId,{activate=true,stillActive=()=>true}={}) {
   const a = await getAgent(agentId);
   if (!a) throw Error('agent-not-found');
   if (engine.isBusy(agentId)) throw Error('agent-busy');
   const result = await recoverConversation(a, async b => {
+    if(!stillActive())throw Error('relay-stopped');
     const updated = await updateAgent(agentId, current => {
       if (current.conversationId !== a.conversationId || current.targetId !== a.targetId) throw Error('binding-changed');
       return { tabId: b.tabId, connection: b.connection, conversationUrl: b.conversationUrl };
@@ -1082,7 +1098,7 @@ async function restoreAgentTab(agentId) {
     syncAvailability(updated);
     await syncReadiness(updated);
     await log('binding.restored', b.opened ? 'Saved conversation reopened' : 'Saved conversation focused', { agentId });
-  });
+  },{activate,stillActive});
   // The completion event can occur during the registry write. Recheck once, without polling.
   const latest = await getAgent(agentId);
   if (latest?.tabId === result.tabId && latest.connection === 'tab-loading') await finishRecoveredTab(latest);
