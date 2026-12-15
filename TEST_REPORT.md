@@ -708,3 +708,6 @@ The next run stopped at the new browser fixture before exercising the observer b
 
 ### v0.6.13 candidate
 Operator screenshots show Restart & Apply closing Workspace and requiring the desktop CMD launcher. Existing E2E manually reopened the window, so it did not verify automatic reopening. Replaced that workaround with a requirement that the new Workspace page appear without manual navigation; assert new manifest, deployment health, retained storage, consumed pending record and one new workspace. Added unit checks for target/health/expiry/migration and same-profile focus/create. CI and operator Windows verification pending.
+
+### v0.6.14 candidate — integrated automatic extension update
+Reconciled automatic extension installation with the merged Workspace reopening path. Both manual and unattended packaged fixtures now require an actual automatically reopened Workspace, retained storage, consumed deployment intent, and exactly one install. The unattended fixture never clicks Install or Reload. CI and real-host release/install evidence are pending. No production or signer change.

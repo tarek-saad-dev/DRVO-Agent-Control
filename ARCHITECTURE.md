@@ -481,3 +481,6 @@ The existing send decision remains unchanged. Relay verification prefers the new
 
 ### v0.6.13 — Restart & Apply restores Workspace
 The existing explicit, idle, verified reload writes a one-shot reopen intent into deployPending before chrome.runtime.reload. The new worker's existing deployment-health path consumes deployPending, verifies the target files and restored storage/engine, then opens the same-profile Workspace with the existing Chrome windows API (focus existing own context, otherwise one popup). No new permission, process, service, timer or backend change. Explicit intents expire after ten minutes; the one-time 0.6.12 to 0.6.13 migration uses the matching old maintenance hold. No open on failed health; fallback remains the normal toolbar. Browser launch and user-data directory are unchanged.
+
+### Automatic extension update (v0.6.14 candidate)
+Reuses the existing signed update notice, local fixed update job, maintenance hold, disk verification, and Workspace reopening from v0.6.13. Idle-only startup/browser-event and visible UI checks can install newer packages and reload after the same target is verified. No new permission, dependency, signer or service. Duplicate/uncertain jobs are not replayed; manual rollback disables automatic updates. Existing live-send policy is unchanged. Local Windows backend and VPS updates remain separate.
