@@ -91,3 +91,7 @@ These rules apply to every human or AI agent (Cursor, Claude, Codex, …) workin
 
 ## Owner-receipt release path (operator selected)
 For the unprotected-main configuration, do not enable the legacy --auto signer. After a release PR is merged and exact main Clean build and unified artifacts succeed, publish a separate owner-authenticated PR comment containing the exact approval receipt defined by tools/owner-release-publisher.mjs. Never approve a failed run, unexpected changes, an unreviewed candidate or a different SHA. The local pinned signer validates GitHub owner identity, PR merge, artifact IDs/digests and checks; the GitHub workflow cannot approve itself. No manual SHA entry per release once enrolled. If owner identity cannot be verified, use the manual fallback. Do not claim enrollment or actual publication without evidence.
+
+## Release PR handoff
+- For an explicitly requested, reviewed release PR, enable GitHub native Auto Merge using the merge-commit method after verifying scope and expected head. Do not auto-enable it for unrelated or draft PRs. Required checks and up-to-date branch protection remain enforced; do not bypass them. If the head changes, review again before merge.
+- Use the read-only Release readiness workflow summary after both successful main push runs to obtain the exact owner receipt. This is not approval; only the independently authenticated owner comment authorizes the pinned signer. Never auto-approve from a workflow or replace the pinned signer.

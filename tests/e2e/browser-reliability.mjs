@@ -428,6 +428,7 @@ try {
   await page.goto('http://localhost'+projectPath);
   await page.evaluate(()=>{
     window.readinessHints=[];
+    window.chrome=window.chrome||{};
     window.chrome.runtime={sendMessage:(m,cb)=>{window.readinessHints.push(m);cb?.();}};
   });
   const observerCall = (fn,cfg)=>page.evaluate(({src,cfg})=>new Function('return ('+src+')')()(cfg),{src:String(fn),cfg});

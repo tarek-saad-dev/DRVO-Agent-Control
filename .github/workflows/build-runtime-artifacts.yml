@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+# Never overlap release artifact runs; preserve exact main push run identity.
+concurrency:
+  group: runtime-artifacts-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   platform-neutral:
     runs-on: ubuntu-latest
@@ -17,6 +22,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
+      - name: Release tracking links
+        shell: bash
+        run: |
+          version=$(node -p "require('./manifest.json').version")
+          repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          {
+            echo "## Release pipeline — v$version"
+            echo "[All checks for the exact commit]($repo/commit/$GITHUB_SHA/checks)"
+            echo "[Main Clean build runs]($repo/actions/workflows/clean-build.yml?query=branch%3Amain)"
+            echo "[Published versions]($repo/releases)"
+            echo "Artifact success is not publication. The pinned local signer checks the main Clean build and requires an independent owner receipt before signing."
+          } >> "$GITHUB_STEP_SUMMARY"
       - run: node --test tests/central/*.test.mjs tests/updates/*.test.mjs
       - run: npm run build:release
       - run: npm ci
