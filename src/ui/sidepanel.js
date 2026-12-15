@@ -9,6 +9,7 @@ import { supports, adapterForTarget } from '../adapters/capabilities.js';
 import { assessWorkerEvidence } from '../orchestrator/supervision-packet.js';
 import { initWorkspaceUI } from './workspace-ui.js';
 import { getUpdateNotice, updateNoticeLabel } from '../lib/update-notice.js';
+import { AUTO_UPDATE_KEY } from '../lib/inline-update.js';
 import { workspaceAgentGroups, workspaceGroupOptions, workspaceGroupLabel } from '../lib/workspace-groups.js';
 
 const $ = (id) => document.getElementById(id);
@@ -959,6 +960,9 @@ async function refreshApprovedUpdateNotice() {
   try {
     const notice = await getUpdateNotice();
     if (generation === updateNoticeGeneration) renderApprovedUpdateNotice(notice);
+    if (!document.hidden && !document.querySelector('dialog[open]') && !automaticDraftPresent()) {
+      void call('automaticUpdateTick').catch(()=>{});
+    }
   } finally { updateNoticeChecking = false; }
 }
 const updateDialog = $('inline-update-dialog');
@@ -970,6 +974,17 @@ function disableInlineActions() {
 function updateDraftPresent() {
   return !!$('cmd').value.trim();
 }
+function automaticDraftPresent(){
+  if(updateDraftPresent()||document.activeElement?.matches('input,textarea,select,[contenteditable=true]'))return true;
+  return [...document.querySelectorAll('textarea,input[type=text],input[type=url],input[type=number],input:not([type])')]
+    .some(el=>el.value!==el.defaultValue && !!el.value.trim());
+}
+const automaticCheckbox=$('inline-update-automatic');
+chrome.storage.local.get(AUTO_UPDATE_KEY).then(s=>{automaticCheckbox.checked=s[AUTO_UPDATE_KEY]!==false;});
+chrome.storage.onChanged.addListener((changes,area)=>{
+  if(area==='local'&&changes[AUTO_UPDATE_KEY])automaticCheckbox.checked=changes[AUTO_UPDATE_KEY].newValue!==false;
+});
+automaticCheckbox.addEventListener('change',()=>chrome.storage.local.set({[AUTO_UPDATE_KEY]:automaticCheckbox.checked}).catch(()=>{}));
 async function renderInlineUpdate(force = false) {
   if (!updateDialog.open || inlineBusy || inlineRefresh) return;
   inlineRefresh = true;
@@ -1056,7 +1071,7 @@ async function renderDeploy() {
     $('update-banner').hidden = !show;
     $('update-banner').style.cursor = show ? 'pointer' : '';
     if (show) $('update-banner').textContent = u.state === 'reload-required'
-      ? `DRVO ${u.deployed} is verified and ready. Click here to restart inside Update Center — no reinstall needed.`
+      ? `DRVO ${u.deployed} is verified and ready. Automatic updates apply when idle; manual updates use Update Center.`
       : u.state === 'deferred'
       ? `DRVO ${u.deployed} is staged. Click here — it applies automatically once no send is in progress.`
       : `Deployed files (v${u.deployed}) were not applied: ${u.reason}. The running version v${u.running} stays active.`;

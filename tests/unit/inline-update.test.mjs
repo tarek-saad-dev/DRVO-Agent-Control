@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {updateIsIdle,extensionUpdateJob,holdForVersion,shouldReopenWorkspace,openWorkspaceWindow} from '../../src/lib/inline-update.js';
+import {updateIsIdle,extensionUpdateJob,holdForVersion,shouldReopenWorkspace,openWorkspaceWindow,autoUpdateTarget} from '../../src/lib/inline-update.js';
 test('maintenance rejects running and paused cycles, active sends, running orchestration, unknown state',()=>{
  const idle={engineBusy:false,orch:{run:'idle',tasks:{}},runs:{},inflight:{}};
  assert.equal(updateIsIdle(idle),true);
@@ -35,4 +35,14 @@ test('Workspace opener focuses existing context or creates exactly one same-prof
  assert.deepEqual(calls,[['create',{url,type:'popup',width:1440,height:900}]]);
  contexts=[{windowId:42}];await openWorkspaceWindow({runtime,windows});
  assert.deepEqual(calls[1],['focus',42,{focused:true}]);assert.equal(calls.length,2);
+});
+
+test('automatic updates only select a newer signed release and never repeat a candidate',()=>{
+ const notice={latest:'v0.6.14',extension:{installed:'0.6.13',available:'0.6.14',update:true}};
+ assert.equal(autoUpdateTarget(notice,'0.6.13',null),'0.6.14');
+ assert.equal(autoUpdateTarget(notice,'0.6.13',{target:'0.6.14'}),null);
+ assert.equal(autoUpdateTarget(notice,'0.6.14',null),null);
+ assert.equal(autoUpdateTarget({...notice,latest:'v0.6.12'},'0.6.13',null),null);
+ assert.equal(autoUpdateTarget({...notice,extension:{...notice.extension,update:false}},'0.6.13',null),null);
+ assert.equal(autoUpdateTarget({...notice,extension:{...notice.extension,installed:'0.6.12'}},'0.6.13',null),null);
 });

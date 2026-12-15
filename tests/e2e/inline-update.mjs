@@ -13,6 +13,7 @@ const built=path.resolve('release','DRVO-Agent-Control-'+version);
 const temp=await mkdtemp(path.join(tmpdir(),'drvo-inline-update-'));
 const root=path.join(temp,'extension'),profile=path.join(temp,'profile');
 let context,server;
+const automatic=process.env.DRVO_TEST_AUTOMATIC_UPDATE==='1';
 let paired=false, job={state:'idle'}, requests=0, staged=false;
 const token='fixture-token-'.padEnd(40,'x');
 async function diskRecord(target,previous){
@@ -72,6 +73,9 @@ try{
  const page=await context.newPage();
  await page.goto('chrome-extension://'+id+'/src/ui/sidepanel.html?view=workspace');
  const initial=context.pages().length;
+ // Observe the actual reopened Workspace in both modes; never create a replacement.
+ let reopenedEvent;
+ if(!automatic){
  await page.locator('#approved-update-button').click();
  await page.locator('#inline-update-dialog[open]').waitFor();
  assert.equal(context.pages().length,initial,'no external page opened');
@@ -80,7 +84,7 @@ try{
  assert.equal(await page.locator('#inline-update-reload').isDisabled(),true);
  await page.locator('#inline-update-close').click();
  paired=true;
- await page.evaluate(async token=>{await chrome.storage.local.set({backendToken:token,fixturePreservation:'keep'});},token);
+ await page.evaluate(async token=>{await chrome.storage.local.set({backendToken:token,fixturePreservation:'keep',automaticExtensionUpdate:false});},token);
  await page.locator('#inline-update-nav').click();
  await page.locator('#inline-update-dialog[open]').waitFor();
  await page.waitForFunction(()=>!document.querySelector('#inline-update-install').disabled);
@@ -98,8 +102,29 @@ try{
  assert.equal(await page.locator('#inline-update-install').isDisabled(),true);
  // The button must reopen Workspace itself. Do not manually navigate, create a
  // replacement page, wake the new worker, or reload it a second time.
- const reopenedEvent=context.waitForEvent('page',{predicate:p=>p!==page&&p!==anchor,timeout:30000});
+ reopenedEvent=context.waitForEvent('page',{predicate:p=>p!==page&&p!==anchor,timeout:30000});
  await page.locator('#inline-update-reload').click().catch(()=>{});
+ }else{
+  // No Install or Reload clicks. The existing browser event path must do both.
+  paired=true;
+  await page.evaluate(async token=>{await chrome.storage.local.set({backendToken:token,fixturePreservation:'keep',automaticExtensionUpdate:true});},token);
+  await page.close();
+  for(let i=0;i<14&&!requests;i++){
+   await anchor.goto('about:blank#automatic-start-'+i);
+   await new Promise(r=>setTimeout(r,5500));
+  }
+  assert.equal(requests,1,'automatic install triggered without clicking Update');
+  assert.equal(job.state,'running');
+  const hold=await worker.evaluate(async()=> (await chrome.storage.local.get('inlineUpdateHold')).inlineUpdateHold);
+  assert.equal(hold?.automaticTarget,nextVersion);
+  reopenedEvent=context.waitForEvent('page',{predicate:p=>p!==page&&p!==anchor,timeout:60000});
+  await diskRecord(nextVersion,version);staged=true;job.state='done';
+  for(let i=0;i<6;i++){
+   await anchor.goto('about:blank#automatic-finish-'+i);
+   await new Promise(r=>setTimeout(r,5500));
+   if(context.pages().some(p=>p!==page&&p!==anchor&&p.url().includes('/src/ui/sidepanel.html?view=workspace')))break;
+  }
+ }
  const reopened=await reopenedEvent;
  await reopened.waitForURL('chrome-extension://'+id+'/src/ui/sidepanel.html?view=workspace',{timeout:30000});
  await reopened.waitForFunction(async()=> (await chrome.storage.local.get('deployHealth')).deployHealth?.ok===true,{},{timeout:10000});
@@ -107,5 +132,6 @@ try{
  assert.equal(last.version,nextVersion);
  assert.equal(last.stored,'keep');assert.equal(last.health.ok,true);assert.equal(last.pending,undefined);
  assert.equal(context.pages().filter(p=>p!==page&&p.url().includes('/src/ui/sidepanel.html?view=workspace')).length,1);
- console.log('PASS packaged in-window update: verified restart automatically reopens Workspace once with preserved storage');
+ assert.equal(requests,1,'one install for this version');
+ console.log(automatic?'PASS automatic packaged update: no install/reload clicks, one verified job, automatic Workspace reopen and retained storage':'PASS packaged in-window update: verified restart automatically reopens Workspace once with preserved storage');
 }finally{await context?.close();if(server)await new Promise(r=>server.close(r));await rm(temp,{recursive:true,force:true});}

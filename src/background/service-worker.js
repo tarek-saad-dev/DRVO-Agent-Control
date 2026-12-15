@@ -28,7 +28,8 @@ import { chromeAdapter } from '../adapters/browser-adapter.js';
 import { isReadyForNextPrompt } from '../lib/readiness.js';
 import { HINT_TYPE, createReadinessMonitor, publishReadiness } from '../lib/readiness-monitor.js';
 import { checkReloadReadiness, inspectDeployment, chromeDeps } from '../lib/updater.js';
-import { HOLD_KEY, extensionUpdateJob, holdForVersion, updateIsIdle, shouldReopenWorkspace, openWorkspaceWindow } from '../lib/inline-update.js';
+import { HOLD_KEY, extensionUpdateJob, holdForVersion, updateIsIdle, shouldReopenWorkspace, openWorkspaceWindow, AUTO_UPDATE_KEY, AUTO_ATTEMPT_KEY, autoUpdateTarget } from '../lib/inline-update.js';
+import { getUpdateNotice } from '../lib/update-notice.js';
 import { createAutoContinue, rolloverText, ROLLOVER_REPLIES } from '../lib/auto-continue.js';
 import { createAutoPilot, AUTOPILOT_LIMITS } from '../lib/auto-pilot.js';
 import { createRelay } from '../lib/relay.js';
@@ -520,7 +521,7 @@ async function getOrch() {
   })();
   return orchLoading;
 }
-getOrch().then(() => recordDeployHealth()).then(() => runUpdateCheck('startup')).catch(() => {});
+getOrch().then(() => recordDeployHealth()).then(() => runUpdateCheck('startup')).then(() => automaticUpdateTick()).catch(() => {});
 
 // ---------- self-update from the stable installation folder (see lib/updater.js) ----------
 async function isIdleForUpdate() {
@@ -555,7 +556,7 @@ async function requireNoMission(agentId) {
   if(hasActiveMission(await getOrch(),agentId)) throw new Error('This agent has an active supervised mission. Complete or cancel it before starting Auto Continue.');
 }
 let inlineUpdateAction = false, pendingMutations = 0;
-const updateReads = new Set(['relayStatus','inlineUpdateStatus','inlineUpdateStart','inlineUpdateReload','deployStatus','checkUpdate','orchStatus','acStatus','autoPilotStatus','autoPilotReplies','isReadyForNextPrompt','refreshReadiness','executionQueue','agentHub','storageStats','historyStats','historyQuery']);
+const updateReads = new Set(['relayStatus','inlineUpdateStatus','inlineUpdateStart','inlineUpdateReload','automaticUpdateTick','deployStatus','checkUpdate','orchStatus','acStatus','autoPilotStatus','autoPilotReplies','isReadyForNextPrompt','refreshReadiness','executionQueue','agentHub','storageStats','historyStats','historyQuery']);
 const runningVersion = () => chrome.runtime.getManifest().version;
 async function currentUpdateHold() {
   return holdForVersion((await chrome.storage.local.get(HOLD_KEY))[HOLD_KEY], runningVersion());
@@ -581,7 +582,7 @@ async function inlineUpdateStatus() {
   }
   return { hold: !!hold, job, deployment, idle: !inlineUpdateAction && pendingMutations === 0 && await isIdleForUpdate() };
 }
-async function startInlineUpdate(command) {
+async function startInlineUpdate(command, automaticTarget = null) {
   if (!['install','rollback'].includes(command) || inlineUpdateAction || pendingMutations) throw Error('Update or another action is busy.');
   inlineUpdateAction = true;
   try {
@@ -590,7 +591,10 @@ async function startInlineUpdate(command) {
     const disk = await inspectDeployment(chromeDeps());
     if (disk.state !== 'current') throw Error('Finish or repair the staged update first.');
     const id = crypto.randomUUID();
-    await chrome.storage.local.set({ [HOLD_KEY]: { id, version: runningVersion() } });
+    const change = { [HOLD_KEY]: { id, version: runningVersion(), ...(automaticTarget ? { automaticTarget } : {}) } };
+    if (automaticTarget) change[AUTO_ATTEMPT_KEY] = { target: automaticTarget, at: Date.now() };
+    if (command === 'rollback') change[AUTO_UPDATE_KEY] = false;
+    await chrome.storage.local.set(change);
     // The hold is persisted before the request. It survives worker suspension and lost replies.
     // A lost receipt is checked via GET, never replayed.
     return await extensionUpdateJob({ id, command, chromeIdle: true });
@@ -618,6 +622,50 @@ async function reloadInlineUpdate() {
   } finally { inlineUpdateAction = false; }
 }
 
+let automaticUpdate = null, lastAutomaticCheck = 0;
+async function automaticUpdateTick({ui = false} = {}) {
+  if(automaticUpdate || inlineUpdateAction || pendingMutations) return;
+  // A visible UI checks drafts before requesting maintenance. Background events
+  // may only update when no extension document is open. Multiple windows defer.
+  automaticUpdate=(async()=>{
+    const state=await chrome.storage.local.get([AUTO_UPDATE_KEY,AUTO_ATTEMPT_KEY]);
+    if(state[AUTO_UPDATE_KEY]===false)return;
+    const contexts=await chrome.runtime.getContexts({contextTypes:['TAB','POPUP','SIDE_PANEL']});
+    if(contexts.length>(ui?1:0))return;
+    if(!await isIdleForUpdate())return;
+    const hold=await currentUpdateHold();
+    if(hold){
+      if(!hold.automaticTarget)return;
+      const job=await extensionUpdateJob();
+      if(job.id!==hold.id||!['done','failed'].includes(job.state))return;
+      const local=await inlineUpdateStatus();
+      if(job.state==='done'&&local.deployment?.state==='reload-required'&&local.idle){
+        const notice=await getUpdateNotice();
+        if(local.deployment.deployed===hold.automaticTarget &&
+           notice?.extension?.installed===local.deployment.deployed &&
+           notice.latest==='v'+local.deployment.deployed &&
+           notice.extension.available===local.deployment.deployed &&
+           autoUpdateTarget({latest:notice.latest,extension:{installed:runningVersion(),available:notice.extension.available,update:true}},runningVersion(),null)){
+          const views=await chrome.runtime.getContexts({contextTypes:['TAB','POPUP','SIDE_PANEL']});
+          if(views.length<=(ui?1:0))await reloadInlineUpdate();
+        }
+      }
+      return; // no retry after uncertain or failed job
+    }
+    if(Date.now()-lastAutomaticCheck<60_000)return;
+    const {backendToken}=await chrome.storage.local.get('backendToken');
+    if(typeof backendToken!=='string'||backendToken.length<32)return;
+    lastAutomaticCheck=Date.now();
+    const notice=await getUpdateNotice();
+    const target=autoUpdateTarget(notice,runningVersion(),state[AUTO_ATTEMPT_KEY]);
+    if(!target)return;
+    const views=await chrome.runtime.getContexts({contextTypes:['TAB','POPUP','SIDE_PANEL']});
+    if(views.length>(ui?1:0))return;
+    await startInlineUpdate('install',target);
+  })().catch(()=>{}).finally(()=>{automaticUpdate=null;});
+  return automaticUpdate;
+}
+
 let updateCheck = null;
 let lastEventCheck = 0;
 /** Cheap (reads two local files); throttled; event-driven — no timers or polling. */
@@ -625,6 +673,7 @@ function maybeCheckUpdate(trigger) {
   if (Date.now() - lastEventCheck < 5_000) return;
   lastEventCheck = Date.now();
   currentUpdateHold().then(hold => { if (!hold && !inlineUpdateAction) return runUpdateCheck(trigger); }).catch(() => {});
+  void automaticUpdateTick();
 }
 function runUpdateCheck(trigger) {
   updateCheck ||= (async () => {
@@ -980,6 +1029,7 @@ const orchHandlers = {
   async inlineUpdateStatus() { return inlineUpdateStatus(); },
   async inlineUpdateStart({ command }) { return startInlineUpdate(command); },
   async inlineUpdateReload() { return reloadInlineUpdate(); },
+  async automaticUpdateTick() { return automaticUpdateTick({ui:true}); },
   async checkUpdate() { return runUpdateCheck('ui'); },
   async deployStatus() {
     const { deployHealth = null } = await chrome.storage.local.get('deployHealth');
