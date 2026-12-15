@@ -28,7 +28,7 @@ import { chromeAdapter } from '../adapters/browser-adapter.js';
 import { isReadyForNextPrompt } from '../lib/readiness.js';
 import { HINT_TYPE, createReadinessMonitor, publishReadiness } from '../lib/readiness-monitor.js';
 import { checkReloadReadiness, inspectDeployment, chromeDeps } from '../lib/updater.js';
-import { HOLD_KEY, extensionUpdateJob, holdForVersion, updateIsIdle } from '../lib/inline-update.js';
+import { HOLD_KEY, extensionUpdateJob, holdForVersion, updateIsIdle, shouldReopenWorkspace, openWorkspaceWindow } from '../lib/inline-update.js';
 import { createAutoContinue, rolloverText, ROLLOVER_REPLIES } from '../lib/auto-continue.js';
 import { createAutoPilot, AUTOPILOT_LIMITS } from '../lib/auto-pilot.js';
 import { createRelay } from '../lib/relay.js';
@@ -607,8 +607,12 @@ async function reloadInlineUpdate() {
     }
     const result = await runUpdateCheck('inline-reload');
     if (result.state !== 'reload-required' || !await isIdleForUpdate() || pendingMutations) throw Error('No verified idle update ready to reload.');
-    if (!hold) await chrome.storage.local.set({ [HOLD_KEY]: { id: 'external-staged', version: runningVersion() } });
-    // Reload is explicit; Chrome may close the extension window. Storage and fixed ID are retained.
+    // Record the explicit Apply intent before the old worker/window disappears.
+    // The new worker consumes it only after deployment health succeeds.
+    await chrome.storage.local.set({
+      ...(!hold ? { [HOLD_KEY]: { id: 'external-staged', version: runningVersion() } } : {}),
+      deployPending: { from: result.running, to: result.deployed, at: Date.now(), reopenWorkspace:true, reopenAt:Date.now() },
+    });
     chrome.runtime.reload();
     return { requested: true };
   } finally { inlineUpdateAction = false; }
@@ -648,7 +652,7 @@ function runUpdateCheck(trigger) {
 
 /** After an operator reload: confirm the new version runs with its data (health record, audit). */
 async function recordDeployHealth() {
-  const { deployPending } = await chrome.storage.local.get('deployPending');
+  const { deployPending, [HOLD_KEY]: hold } = await chrome.storage.local.get(['deployPending', HOLD_KEY]);
   const running = chrome.runtime.getManifest().version;
   const deps = chromeDeps();
   const insp = await inspectDeployment({ ...deps, verifyCurrent: !!deployPending });
@@ -666,6 +670,12 @@ async function recordDeployHealth() {
   await chrome.storage.local.set({ deployHealth: { version: running, from: deployPending.from, at: Date.now(), ok, checks } });
   await chrome.storage.local.remove('deployPending');
   await log(ok ? 'update.applied' : 'update.failed', `DRVO ${deployPending.from} → ${running}: ${ok ? 'health OK' : 'health check FAILED'} ${JSON.stringify(checks)}`, { audit: true, level: ok ? 'info' : 'warn' });
+  // deployPending was consumed before opening. A future worker start cannot
+  // repeat this side effect, and an unverified update never opens a new window.
+  if (shouldReopenWorkspace({pending:deployPending,hold,running,healthy:ok})) {
+    try { await openWorkspaceWindow(); }
+    catch { await log('update.workspace-reopen-failed','Update applied; open Workspace from the DRVO toolbar.',{level:'warn'}); }
+  }
 }
 
 /** Refuse sends when local storage is nearly full: safety flags (unknown outcome) must always be writable. */
@@ -1271,7 +1281,7 @@ const handlers = {
   },
   async clearLog() { await clearLog(); },
   async openWorkspace() {
-    await chrome.windows.create({ url: chrome.runtime.getURL('src/ui/sidepanel.html?view=workspace'), type: 'popup', width: 1440, height: 900 });
+    await openWorkspaceWindow();
   },
   ...orchHandlers,
 };

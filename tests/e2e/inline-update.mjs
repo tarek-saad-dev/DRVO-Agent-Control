@@ -96,26 +96,16 @@ try{
  await page.waitForFunction(()=>!document.querySelector('#inline-update-reload').disabled,{},{timeout:30000});
  assert.equal(requests,1);
  assert.equal(await page.locator('#inline-update-install').isDisabled(),true);
- // Explicit restart in the disposable profile. No live Chrome profile is touched.
+ // The button must reopen Workspace itself. Do not manually navigate, create a
+ // replacement page, wake the new worker, or reload it a second time.
+ const reopenedEvent=context.waitForEvent('page',{predicate:p=>p!==page&&p!==anchor,timeout:30000});
  await page.locator('#inline-update-reload').click().catch(()=>{});
- let verified=false,last=null;
- // Reload may close the old UI and leave the new service worker asleep. Reopen it
- // exactly as an operator would; do not call chrome.runtime.reload again.
- let reopened=null;
- await new Promise(r=>setTimeout(r,1000));
- for(let i=0;i<30;i++){
-  try{
-   if(!reopened||reopened.isClosed())reopened=await context.newPage();
-   await reopened.goto('chrome-extension://'+id+'/src/ui/sidepanel.html?view=workspace',{timeout:2000});
-   last=await reopened.evaluate(async()=>({version:chrome.runtime.getManifest().version,stored:(await chrome.storage.local.get('fixturePreservation')).fixturePreservation,health:(await chrome.storage.local.get('deployHealth')).deployHealth}));
-   if(last?.version===nextVersion&&last.stored==='keep'){
-    await reopened.waitForFunction(async()=> (await chrome.storage.local.get('deployHealth')).deployHealth?.ok===true,{},{timeout:5000}).catch(()=>{});
-    last=await reopened.evaluate(async()=>({version:chrome.runtime.getManifest().version,stored:(await chrome.storage.local.get('fixturePreservation')).fixturePreservation,health:(await chrome.storage.local.get('deployHealth')).deployHealth}));
-    if(last.health?.ok===true){verified=true;break;}
-   }
-  }catch(e){last={error:String(e.message).slice(0,250),anchorClosed:anchor.isClosed(),pageClosed:page.isClosed(),browserConnected:context.browser()?.isConnected()??null};}
-  await new Promise(r=>setTimeout(r,500));
- }
- assert.equal(verified,true,'reloaded fixture version and persisted storage health: '+JSON.stringify(last));
- console.log('PASS packaged in-window update: offline refusal, fixed job, maintenance hold, verified restart and storage preservation');
+ const reopened=await reopenedEvent;
+ await reopened.waitForURL('chrome-extension://'+id+'/src/ui/sidepanel.html?view=workspace',{timeout:30000});
+ await reopened.waitForFunction(async()=> (await chrome.storage.local.get('deployHealth')).deployHealth?.ok===true,{},{timeout:10000});
+ const last=await reopened.evaluate(async()=>({version:chrome.runtime.getManifest().version,stored:(await chrome.storage.local.get('fixturePreservation')).fixturePreservation,health:(await chrome.storage.local.get('deployHealth')).deployHealth,pending:(await chrome.storage.local.get('deployPending')).deployPending}));
+ assert.equal(last.version,nextVersion);
+ assert.equal(last.stored,'keep');assert.equal(last.health.ok,true);assert.equal(last.pending,undefined);
+ assert.equal(context.pages().filter(p=>p!==page&&p.url().includes('/src/ui/sidepanel.html?view=workspace')).length,1);
+ console.log('PASS packaged in-window update: verified restart automatically reopens Workspace once with preserved storage');
 }finally{await context?.close();if(server)await new Promise(r=>server.close(r));await rm(temp,{recursive:true,force:true});}

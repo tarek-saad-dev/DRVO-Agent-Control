@@ -705,3 +705,6 @@ Operator's v0.6.11 logs verify four messages including a 36,432-character reply,
 PR regression revealed six Auto Continue timeouts. The new idle-turn observer called .join() on the existing string-valued assistant selector, throwing when generation stopped. Corrected selector normalization (array or string) and added a serialized-observer regression covering idle, generation start/end and late reply mount. No Auto Continue source or test expectation changed. Re-run required.
 
 The next run stopped at the new browser fixture before exercising the observer because headless Chromium did not expose window.chrome. Initialize the mock chrome object first; retain all assertions. Synced the non-overlapping CI handoff changes from main. Full regression remains required.
+
+### v0.6.13 candidate
+Operator screenshots show Restart & Apply closing Workspace and requiring the desktop CMD launcher. Existing E2E manually reopened the window, so it did not verify automatic reopening. Replaced that workaround with a requirement that the new Workspace page appear without manual navigation; assert new manifest, deployment health, retained storage, consumed pending record and one new workspace. Added unit checks for target/health/expiry/migration and same-profile focus/create. CI and operator Windows verification pending.
