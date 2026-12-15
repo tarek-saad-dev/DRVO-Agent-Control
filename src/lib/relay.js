@@ -8,6 +8,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   const peers=()=>run?[run.supervisor,...run.workers]:[];
   const find=id=>peers().find(p=>p.id===id);
   const owns=id=>active()&&!!find(id);
+  const canSend=id=>owns(id)&&find(id).phase==='sending';
   const valid=(r,p)=>run===r&&active()&&p.phase!=='blocked';
   const lane=peer=>({...peer,queue:[],phase:'idle',reason:null,generationSeen:false,submittedUserTurnId:null,inFlight:null,lastTurn:null,captured:null});
   const busy=p=>p.phase!=='idle'||p.queue.length>0;
@@ -271,5 +272,5 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     const r=run,p=find(id),a=await bound(r,p);
     if(a&&['tab-closed','url-changed','ambiguous'].includes(a.connection))await fail(r,p,a.connection);
   }
-  return {ready:()=>ready,start,stop,kick,onSample,onAgentChanged,owns,active,snapshot};
+  return {ready:()=>ready,start,stop,kick,onSample,onAgentChanged,owns,canSend,active,snapshot};
 }

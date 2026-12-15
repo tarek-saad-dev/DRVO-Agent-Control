@@ -114,11 +114,11 @@ test('static scan: engine.submit has exactly five call sites, all guarded', () =
   assert.match(relay,/resolveBinding\(a,chromeAdapter\)/);
   assert.match(relay,/sameConversation\(b\.canonicalUrl,peer\.url\)/);
   assert.match(relay,/LIMITS\.liveMinIntervalMs/);
-  assert.match(relay,/send:async\(id,command\)=>\{\s*await storageGuard\(\);\s*if\(!relay\.owns\(id\)\)/);
+  assert.match(relay,/send:async\(id,command\)=>\{\s*await storageGuard\(\);\s*if\(!relay\.owns\(id\)\|\|!relay\.canSend\(id\)\)/);
   assert.match(relay,/await relayConflict\(id\)/);
   assert.match(relay,/supports\(adapter\?\.id,c\)/);
   assert.match(relay,/a\.targetId==='chatgpt'&&!\(await getSettings\(\)\)\.liveEnabled/);
-  assert.match(relay,/if\(!relay\.owns\(id\)\)return \{status:'stopped',code:'operator'\};\s*\/\/[^\n]*\n\s*return engine\.submit\(id,command,\{liveConfirmed:true,preparedMission:true,relayPaste:true\},chromeAdapter\);/);
+  assert.match(relay,/if\(!relay\.owns\(id\)\|\|!relay\.canSend\(id\)\)return \{status:'stopped',code:'operator'\};\s*\/\/[^\n]*\n\s*return engine\.submit\(id,command,\{liveConfirmed:true,preparedMission:true,relayPaste:true\},chromeAdapter\);/);
   assert.doesNotMatch(relay,/singleLineMission|operatorPacket|dispatchUnitSend/);
   assert.match(sw,/async relayStart\(\{supervisorUrl,workerUrl,workerUrls\}\)\{\s*await relay\.ready\(\);if\(relay\.active\(\)\)throw Error/);
   assert.match(sw,/const \[supervisor,\.\.\.workers\]=await prepareRelayTeam\(supervisorUrl,workerUrls\?\?\[workerUrl\]\);\s*return await relay\.start\(supervisor,workers\);/);
@@ -132,6 +132,8 @@ test('static scan: engine.submit has exactly five call sites, all guarded', () =
   assert.match(sw,/async function requireNoMission\(agentId\) \{\s*await assertRelayFree\(agentId\)/);
   const impl=readFileSync(path.join(root,'src/lib/relay.js'),'utf8');
   assert.match(impl,/if\(result\?\.status!=='verified'\)\{await fail\(r,p,/);
+  assert.match(impl,/const canSend=id=>owns\(id\)&&find\(id\)\.phase==='sending'/);
+  assert.match(impl,/p\.phase='sending';await persist\(\);if\(!valid\(r,p\)\)return;/);
   assert.match(impl,/capture\(p\.id,p\.submittedUserTurnId\)/);
   assert.match(impl,/reply\?\.afterUserTurnId!==p\.submittedUserTurnId/);
   assert.doesNotMatch(impl,/engine\.submit|operatorPacket|dispatchUnitSend|chrome\.scripting/);

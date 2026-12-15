@@ -303,14 +303,14 @@ const relay = createRelay({
   },
   send:async(id,command)=>{
     await storageGuard();
-    if(!relay.owns(id))return {status:'stopped',code:'operator'};
+    if(!relay.owns(id)||!relay.canSend(id))return {status:'stopped',code:'operator'};
     const a=await getAgent(id);
     if(!a||a.review||await relayConflict(id))return {status:'rejected',code:'agent-used-by-another-workflow'};
     const adapter=adapterForTarget(a.targetId);
     if(!['unattendedSubmission','readResponse','agentCommunication'].every(c=>supports(adapter?.id,c)))return {status:'rejected',code:'capability-changed'};
     if(a.targetId==='chatgpt'&&!(await getSettings()).liveEnabled)return {status:'rejected',code:'live-disabled'};
     if(await currentUpdateHold()||inlineUpdateAction)return {status:'rejected',code:'update-pending'};
-    if(!relay.owns(id))return {status:'stopped',code:'operator'};
+    if(!relay.owns(id)||!relay.canSend(id))return {status:'stopped',code:'operator'};
     // Same engine, same verification and long-message bound; never flatten a reply.
     return engine.submit(id,command,{liveConfirmed:true,preparedMission:true,relayPaste:true},chromeAdapter);
   },
