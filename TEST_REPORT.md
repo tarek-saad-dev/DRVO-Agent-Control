@@ -701,3 +701,5 @@ Operator reports v0.6.10 stopped again with insert-mismatch, 33,817 original cha
 
 ### v0.6.12 candidate
 Operator's v0.6.11 logs verify four messages including a 36,432-character reply, then completed-reply-unavailable after the fourth. The generic error did not establish the exact DOM failure. Added a regression for stable turn correlation with changed message ID and delayed response, and event-driven waiting/recovery without repeat sends. Full CI and real conversation retest pending.
+
+PR regression revealed six Auto Continue timeouts. The new idle-turn observer called .join() on the existing string-valued assistant selector, throwing when generation stopped. Corrected selector normalization (array or string) and added a serialized-observer regression covering idle, generation start/end and late reply mount. No Auto Continue source or test expectation changed. Re-run required.

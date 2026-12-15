@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { chromium } from 'playwright';
 import { pageAgent, SELECTORS } from '../../src/adapters/page-agent.js';
 import { resolveBinding } from '../../src/lib/binding.js';
+import { attachReadinessObserver, detachReadinessObserver } from '../../src/adapters/readiness-observer.js';
 
 const browser = await chromium.launch({ executablePath: process.env.DRVO_TEST_CHROMIUM });
 const context = await browser.newContext();
@@ -422,6 +423,24 @@ try {
     assert.equal(delayed.text,'Completed reply');assert.equal(delayed.afterUserTurnId,'stable-user');
     assert.equal((await capture('not-mounted')).code,'reply-user-turn-unavailable');
   }
+  // Actual serialized observer must work with both array and string selectors.
+  // A stopped generation and a late assistant mount must both wake the monitor.
+  await page.goto('http://localhost'+projectPath);
+  await page.evaluate(()=>{
+    window.readinessHints=[];
+    window.chrome.runtime={sendMessage:(m,cb)=>{window.readinessHints.push(m);cb?.();}};
+  });
+  const observerCall = (fn,cfg)=>page.evaluate(({src,cfg})=>new Function('return ('+src+')')()(cfg),{src:String(fn),cfg});
+  const cfg={token:'test-observer',expectedPath:projectPath,expectedOrigin:'http://localhost',selectors:SELECTORS};
+  assert.equal((await observerCall(attachReadinessObserver,cfg)).attached,true);
+  assert.equal(await page.evaluate(()=>window.readinessHints.length),1);
+  await page.evaluate(()=>document.querySelector('form').insertAdjacentHTML('beforeend','<button data-testid="stop-button">Stop</button>'));
+  await page.waitForFunction(()=>window.readinessHints.length===2);
+  await page.evaluate(()=>document.querySelector('[data-testid="stop-button"]').remove());
+  await page.waitForFunction(()=>window.readinessHints.length===3);
+  await page.evaluate(()=>document.querySelector('form').insertAdjacentHTML('beforebegin','<article data-message-author-role="assistant" data-message-id="late-answer">Answer</article>'));
+  await page.waitForFunction(()=>window.readinessHints.length===4);
+  assert.equal((await observerCall(detachReadinessObserver,cfg)).detached,true);
   const url = 'https://chatgpt.com' + projectPath;
   for (const [tabState, code] of [[{ discarded: true }, 'tab-discarded'], [{ status: 'loading' }, 'tab-loading']]) {
     const binding = await resolveBinding({ tabId: 99, conversationUrl: url }, {

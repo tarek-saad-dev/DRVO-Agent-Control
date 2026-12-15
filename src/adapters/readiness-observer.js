@@ -29,7 +29,7 @@ export function attachReadinessObserver(cfg) {
     const alerts = document.querySelectorAll(S.banners).length;
     const attachments = document.querySelectorAll(S.draftAttachment.join(',')).length;
     const files = [...document.querySelectorAll('input[type="file"]')].reduce((n, input) => n + (input.files?.length || 0), 0);
-    const latest = list => [...document.querySelectorAll(list.join(','))].filter(el=>!el.closest(S.sidebar)).at(-1);
+    const latest = list => [...document.querySelectorAll(Array.isArray(list) ? list.join(',') : list)].filter(el=>!el.closest(S.sidebar)).at(-1);
     const identity = el => el ? [el.closest('[data-turn-key]')?.getAttribute('data-turn-key'),el.closest('[data-message-id]')?.getAttribute('data-message-id'),el.childElementCount,visible(el)].join(':') : '';
     const turns = stop ? '' : [identity(latest(S.userTurn)),identity(latest(S.assistantTurn))].join('|');
     return [pathNow(), document.readyState, !!composer, text.length, /[^\s\p{Default_Ignorable_Code_Point}]/u.test(text),
