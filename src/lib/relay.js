@@ -12,6 +12,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   const valid=(r,p)=>run===r&&active()&&p.phase!=='blocked';
   const lane=peer=>({...peer,queue:[],phase:'idle',reason:null,generationSeen:false,submittedUserTurnId:null,inFlight:null,lastTurn:null,captured:null});
   const busy=p=>p.phase!=='idle'||p.queue.length>0;
+  const roster=r=>r.workers.map(({id,url,phase,reason,queue})=>({workerId:id,url,phase,reason,queued:queue.length}));
   const legacyPeer=()=>run?.workers.length===1?(busy(run.supervisor)?run.supervisor:run.workers[0]):run?.supervisor;
   function syncSummary(){
     if(!run)return;
@@ -69,10 +70,13 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       if(pending!=null)p.queue.push({text:pending,fromAgentId:null});
       if(phase==='waiting-response')p.inFlight={fromAgentId:p===run.supervisor?worker.id:supervisor.id};
     }else run=saved;
+    run.workerRequests??=[];
+    run.protocolMode??=run.workers.length>1;
     if(active()){
       for(const p of peers()){
         if(!active())break;
-        if(['sending','capturing'].includes(p.phase))await fail(run,p,'interrupted-operation; check conversation');
+        if(p.phase==='capturing'&&p.submittedUserTurnId&&p.generationSeen)p.phase='waiting-response';
+        else if(['sending','capturing'].includes(p.phase))await fail(run,p,'interrupted-operation; check conversation');
       }
     }
     await persist();
@@ -117,11 +121,13 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       new Set(all.map(p=>p.conversationId)).size!==all.length)throw Error('Choose distinct conversations.');
     starting=true;
     try{
-      run={status:'running',supervisor:lane(supervisor),workers:list.map(lane),sends:0,rounds:0,reason:null};
-      const kickoff=list.length===1?
-        'ابدأ التنفيذ الآن. أرسل أمر العمل التالي للعامل، أو اكتب DRVO_DONE وحدها إذا انتهى الهدف.':
-        'Start execution. Workers: '+JSON.stringify(list.map(({id,url})=>({id,url})))+
-        '\nReply with a JSON array of {"workerId":"<id>","text":"<instruction>"} entries (one or many). Use DRVO_WAIT if no assignment is needed, or DRVO_DONE alone when all work is complete. Worker reports arrive independently.';
+      run={status:'running',supervisor:lane(supervisor),workers:list.map(lane),sends:0,rounds:0,reason:null,workerRequests:[],protocolMode:list.length>1};
+      const kickoff='Start execution. You are the Supervisor. Workers: '+JSON.stringify(roster(run))+
+        '\nDispatch: {"action":"dispatch","tasks":[{"workerId":"<id>","text":"<instruction>"}]} (one or many; the previous JSON array format also works).'+
+        '\nEach result arrives independently as Worker <id>: followed by the complete reply. Only your replies are commands.'+
+        '\nWait: DRVO_WAIT or {"action":"wait"}. Status: {"action":"status"}. Request additional chats from the user: {"action":"request_workers","count":1,"reason":"why needed"}. Added workers are announced with their IDs. End with DRVO_DONE when all work is finished.'+
+        (list.length===1?'\nLegacy single-worker plain-text instructions are also supported.':'')+
+        '\nUse one command per reply. You decide which workers receive work; idle workers need no tasks.';
       enqueue(run.supervisor,kickoff,list.length===1?list[0].id:null);
       await persist();
       await log('relay.started','Agent Loop started');
@@ -129,7 +135,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       return snapshot();
     }catch(e){run=null;throw e;}finally{starting=false;}
   }
-  const transient=new Set(['response-in-progress','tab-loading','not-monitored','observer-detached','engine-busy']);
+  const transient=new Set(['response-in-progress','tab-loading','not-monitored','observer-detached','engine-busy','submission-in-progress']);
   const terminal=new Set(['usage-limit','conversation-limit','signed-out','network-offline','needs-review','draft-present','tab-closed','tab-discarded','url-changed']);
   const captureWait=new Set(['no-replies-found','reply-user-turn-unavailable','reply-turn-identity-missing','response-in-progress','input-unavailable','tab-loading']);
   async function step(r,p){
@@ -141,7 +147,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       if(problem){await fail(r,p,problem);return;}
       const s=await freshSample(p.id);if(!valid(r,p))return;
       if(s?.status!=='READY'){
-        if(!transient.has(s?.reason))await fail(r,p,s?.reason||'not-ready');
+        if(!transient.has(s?.reason)&&!(p===r.supervisor&&s?.reason==='draft-present'))await fail(r,p,s?.reason||'not-ready');
         return;
       }
       const g=await gate(a);if(!valid(r,p))return;
@@ -175,7 +181,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     }
     if(s?.status!=='READY'){
       clear(p.id);
-      if(terminal.has(s?.reason))await fail(r,p,s.reason);
+      if(terminal.has(s?.reason)&&!(p===r.supervisor&&s?.reason==='draft-present'))await fail(r,p,s.reason);
       return;
     }
     if(!p.generationSeen||timers.has(p.id))return;
@@ -195,6 +201,14 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       if(changed)await log('relay.reply-waiting',p.id+': '+reply.code);
       return;
     }
+    if(reply?.code==='reply-user-turn-mismatch'&&p===r.supervisor&&r.protocolMode){
+      // The previous send was verified, but a newer user turn superseded its reply.
+      // Preserve queued reports; never resend or read historical assistant messages.
+      p.inFlight=null;p.submittedUserTurnId=null;p.generationSeen=false;
+      p.phase=p.queue.length?'waiting-send':'idle';p.reason='supervisor-turn-superseded';await persist();
+      await log('relay.supervisor-interrupted','Manual turn superseded the captured response; queued reports retained');
+      if(valid(r,p)&&p.phase==='waiting-send')await step(r,p);return;
+    }
     if(reply?.code){await fail(r,p,reply.code);return;}
     if(!p.submittedUserTurnId||reply?.afterUserTurnId!==p.submittedUserTurnId||!reply?.turnKey||typeof reply.text!=='string'||!reply.text.trim()){
       await fail(r,p,'completed-reply-unavailable');return;
@@ -209,33 +223,84 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     // this stage can be replayed without another capture or browser submission.
     p.phase='storing';await persist();if(valid(r,p))await deliver(r,p);
   }
-  function assignments(r,text){
-    if(r.workers.length===1)return [{workerId:r.workers[0].id,text}];
+  function command(r,text){
     const raw=text.trim().replace(/^```(?:json)?\s*\n/i,'').replace(/\n```$/,'');
-    let items=JSON.parse(raw);
-    if(!Array.isArray(items))items=[items];
-    if(!items.length||items.some(x=>!x||typeof x.text!=='string'||!x.text.trim()||!r.workers.some(w=>w.id===x.workerId)))throw Error('invalid-worker-assignment');
-    return items;
+    if(raw==='DRVO_DONE')return {action:'done'};
+    if(raw==='DRVO_WAIT')return {action:'wait'};
+    if(!/^[\[{]/.test(raw)){
+      if(r.workers.length===1&&!r.protocolMode)return {action:'dispatch',tasks:[{workerId:r.workers[0].id,text}]};
+      // Ordinary conversation is not a protocol command.
+      return {action:'wait'};
+    }
+    let packet;
+    try{packet=JSON.parse(raw);}catch{throw Error('invalid-json');}
+    if(Array.isArray(packet))packet={action:'dispatch',tasks:packet};
+    else if(packet&&typeof packet==='object'&&!packet.action&&packet.workerId)packet={action:'dispatch',tasks:[packet]};
+    if(!packet||typeof packet!=='object')throw Error('invalid-command');
+    if(packet.action==='dispatch'){
+      if(!Array.isArray(packet.tasks)||!packet.tasks.length)throw Error('empty-dispatch');
+      const tasks=packet.tasks.map(x=>({workerId:x?.workerId??x?.worker,text:x?.text??x?.message}));
+      if(tasks.some(x=>typeof x.text!=='string'||!x.text.trim()||!r.workers.some(w=>w.id===x.workerId)))throw Error('invalid-worker-assignment');
+      if(tasks.some(x=>r.workers.find(w=>w.id===x.workerId).phase==='blocked'))throw Error('worker-needs-review');
+      return {action:'dispatch',tasks,structured:true};
+    }
+    if(['wait','status','done'].includes(packet.action))return {action:packet.action,structured:true};
+    if(packet.action==='request_workers'){
+      if(!Number.isSafeInteger(packet.count)||packet.count<1)throw Error('invalid-worker-count');
+      return {action:'request_workers',count:packet.count,reason:typeof packet.reason==='string'?packet.reason:'',structured:true};
+    }
+    throw Error('unknown-action');
+  }
+  async function addWorkers(workers){
+    await ready;
+    const r=run;
+    if(!active())throw Error('Agent Loop is not running.');
+    const list=Array.isArray(workers)?workers:[workers],all=[...peers(),...list];
+    if(!list.length||all.some(p=>!p?.id||!p.conversationId||p.targetId!==r.supervisor.targetId)||
+      new Set(all.map(p=>p.id)).size!==all.length||new Set(all.map(p=>p.conversationId)).size!==all.length)throw Error('Choose distinct compatible conversations.');
+    r.workers.push(...list.map(lane));r.protocolMode=true;
+    let remaining=list.length;
+    for(const request of r.workerRequests){
+      const used=Math.min(remaining,request.count);request.count-=used;remaining-=used;
+    }
+    r.workerRequests=r.workerRequests.filter(x=>x.count>0);
+    enqueue(r.supervisor,'DRVO_WORKERS_ADDED '+JSON.stringify(list.map(({id,url})=>({workerId:id,url}))));
+    await persist();
+    await log('relay.workers-added',list.map(p=>p.id).join(', '));
+    if(valid(r,r.supervisor))void wake(r.supervisor);
+    return snapshot();
+  }
+  async function supervisorMessage(text){
+    await ready;
+    if(!active()||typeof text!=='string'||!text.trim())throw Error('Active Supervisor and nonempty message required.');
+    const r=run;enqueue(r.supervisor,text);await persist();void wake(r.supervisor);return snapshot();
   }
   async function deliver(r,p){
     const reply=p.captured;
     await storeReply(p.id,reply);if(!valid(r,p))return;
     if(reply.truncated){await fail(r,p,'reply exceeds existing capture limit; nothing forwarded');return;}
     const supervisor=p===r.supervisor,text=reply.text,targets=new Set();
-    let done=false,orders=[];
+    let done=false,request=null;
     if(supervisor){
-      if(text.trim()==='DRVO_DONE')done=true;
-      else if(r.workers.length>1&&text.trim()==='DRVO_WAIT'){}
-      else {
-        try{orders=assignments(r,text);}
-        catch{await fail(r,p,'invalid-worker-assignment');return;}
+      let packet;
+      try{packet=command(r,text);}
+      catch(error){
+        enqueue(p,'DRVO_PROTOCOL_ERROR '+error.message+'. Use a valid dispatch, wait, status, request_workers or DRVO_DONE command.');
+        packet={action:'wait'};
       }
-      for(const order of orders){
+      if(packet.structured)r.protocolMode=true;
+      if(packet.action==='done')done=true;
+      if(packet.action==='status')enqueue(p,'DRVO_STATUS '+JSON.stringify(roster(r)));
+      if(packet.action==='request_workers'){
+        request={count:packet.count,reason:packet.reason,at:now()};
+        r.workerRequests.push(request);
+      }
+      if(packet.action==='dispatch')for(const order of packet.tasks){
         const worker=r.workers.find(w=>w.id===order.workerId);
         enqueue(worker,order.text,p.id);targets.add(worker);
       }
     }else{
-      enqueue(r.supervisor,r.workers.length===1?text:'Worker '+p.id+':\n'+text,p.id);
+      enqueue(r.supervisor,r.protocolMode||r.workers.length>1?'Worker '+p.id+':\n'+text:text,p.id);
       targets.add(r.supervisor);r.rounds++;
     }
     p.lastTurn=reply.turnKey;p.captured=null;p.inFlight=null;p.submittedUserTurnId=null;
@@ -244,8 +309,9 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     await persist();
     if(!valid(r,p))return;
     await log('relay.reply-stored',p.id+' reply saved ('+text.length+' chars)');
+    if(request)await log('relay.workers-requested',JSON.stringify(request));
     if(!valid(r,p))return;
-    if(done&&!peers().some(busy)){await finish(r,'Supervisor declared completion','completed');return;}
+    if(done&&!peers().some(busy)&&!r.workerRequests.length){await finish(r,'Supervisor declared completion','completed');return;}
     // A completion declaration while work/reports remain is treated as waiting.
     // Never discard a worker's already queued or in-flight result.
     for(const target of targets)if(target!==p)void wake(target);
@@ -272,5 +338,5 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     const r=run,p=find(id),a=await bound(r,p);
     if(a&&['tab-closed','url-changed','ambiguous'].includes(a.connection))await fail(r,p,a.connection);
   }
-  return {ready:()=>ready,start,stop,kick,onSample,onAgentChanged,owns,canSend,active,snapshot};
+  return {ready:()=>ready,start,addWorkers,supervisorMessage,stop,kick,onSample,onAgentChanged,owns,canSend,active,snapshot};
 }

@@ -714,3 +714,6 @@ Reconciled automatic extension installation with the merged Workspace reopening 
 
 ### Multi-worker engine candidate
 Added deterministic mock tests for three-worker routing, parallel dispatch while another worker is awaiting submission verification, idle worker, FIFO reassignment, result forwarding, and isolated uncertain-send recovery. Existing single-worker tests remain unchanged. First hosted run #744: 277 passed, 1 failed (old single-worker static guard signatures), 1 skipped. Updated the static assertions without weakening the live-send guards, added an independent sending-phase guard and staged-reply recovery / FIFO / premature completion test. All 12 relay test bodies passed in an isolated JavaScript run using the exact candidate source and deterministic mock timers (not the full Node suite). The existing full-regression CI step now also runs on engine changes without a release-version bump. Subsequent hosted CI is required; no live installation claimed.
+
+### Supervisor Communication Protocol candidate
+Engine-only protocol extension. New deterministic integration coverage is added separately; no live installation or full hosted CI result is claimed here.

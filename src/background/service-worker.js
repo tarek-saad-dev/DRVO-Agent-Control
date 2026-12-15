@@ -329,7 +329,7 @@ async function assertRelayFree(id){
   await relay.ready();
   if(relayPreparing.has(id)||relay.owns(id))throw Error('Stop Agent Loop before using this conversation in another workflow.');
 }
-async function prepareRelayTeam(supervisorUrl,workerUrls){
+async function prepareRelayTeam(supervisorUrl,workerUrls,existingSupervisor=null){
   if(!Array.isArray(workerUrls)||!workerUrls.length)throw Error('Enter at least one worker conversation link.');
   const urls=[supervisorUrl,...workerUrls].map(classifyUrl);
   if(urls.some(u=>!u.ok))throw Error('Enter valid conversation links.');
@@ -339,18 +339,19 @@ async function prepareRelayTeam(supervisorUrl,workerUrls){
   if(urls[0].targetId==='chatgpt'&&!(await getSettings()).liveEnabled)throw Error('Enable Live sends in Settings first.');
   const registry=await getAgents(), peers=[];
   // Validate the team and existing ownership before registering anything.
-  for(const u of urls){
+  for(const u of existingSupervisor?urls.slice(1):urls){
     const adapter=adapterForTarget(u.targetId);
     if(!['unattendedSubmission','readResponse','agentCommunication'].every(c=>supports(adapter?.id,c)))throw Error('Unsupported conversation adapter.');
     if(!(await chromeAdapter.hasPermission(u.canonicalUrl)))throw Error('Grant site access in Settings first.');
     const reg=registry.find(a=>sameConversation(a.conversationUrl,u));
+    if(reg&&relay.owns(reg.id))throw Error('Conversation already belongs to Agent Loop.');
     if(reg)relayPreparing.add(reg.id);
     if(reg&&(reg.review||await relayConflict(reg.id)))throw Error('A selected chat has an active task, Auto Continue run or needs review.');
     const tabs=await chromeAdapter.findTabsByCanonicalUrl(u.canonicalUrl);
     if(tabs.length>1)throw Error('Close duplicate tabs for the selected conversation.');
     peers.push({u,reg,tab:tabs[0]||null});
   }
-  const result=[];
+  const result=existingSupervisor?[existingSupervisor]:[];
   for(let i=0;i<peers.length;i++){
     const {u,reg}=peers[i];
     const tab=peers[i].tab||await chromeAdapter.openConversation(u.canonicalUrl);
@@ -358,7 +359,7 @@ async function prepareRelayTeam(supervisorUrl,workerUrls){
     if(tab.discarded||tab.frozen)throw Error('Open the discarded or frozen conversation first.');
     const actual=classifyUrl(tab.url||tab.pendingUrl||'');
     const loading=tab.status!=='complete'||!sameConversation(tab.url||'',u);
-    let a=reg||await addAgent({name:i===0?'Loop Supervisor':workerUrls.length===1?'Loop Worker':'Loop Worker '+i,project:'Agent Loop',
+    let a=reg||await addAgent({name:!existingSupervisor&&i===0?'Loop Supervisor':'Loop Worker',project:'Agent Loop',
       environment:'Test',url:u.canonicalUrl,tabId:tab.id,source:'agent-loop'});
     relayPreparing.add(a.id);
     if(await relayConflict(a.id))throw Error('A selected chat has an active task or submission.');
@@ -538,7 +539,7 @@ async function isIdleForUpdate() {
 
 // Serialize only the commands that can acquire a mission/Auto Continue agent.
 let missionModeTail = Promise.resolve();
-const missionModeCommands = new Set(['createTask','updateTask','acStart','acResume','bindProjectChat','prepareWorkflow','relayStart','assignAgent','replaceConversation','removeAgent']);
+const missionModeCommands = new Set(['createTask','updateTask','acStart','acResume','bindProjectChat','prepareWorkflow','relayStart','relayAddWorkers','assignAgent','replaceConversation','removeAgent']);
 function withMissionMode(fn) {
   const next = missionModeTail.then(fn);
   missionModeTail = next.catch(()=>{});
@@ -1137,6 +1138,18 @@ const handlers = {
       const [supervisor,...workers]=await prepareRelayTeam(supervisorUrl,workerUrls??[workerUrl]);
       return await relay.start(supervisor,workers);
     }finally{relayPreparing.clear();}
+  },
+  async relayAddWorkers({workerUrls}){
+    await relay.ready();const current=relay.snapshot();
+    if(!relay.active()||!current)throw Error('Agent Loop is not running.');
+    await storageGuard();
+    try{
+      const [, ...workers]=await prepareRelayTeam(current.supervisor.url,workerUrls,current.supervisor);
+      return await relay.addWorkers(workers);
+    }finally{relayPreparing.clear();}
+  },
+  async relaySupervisorMessage({text}){
+    await storageGuard();return relay.supervisorMessage(text);
   },
   async relayStop(){return relay.stop();},
   async bindProjectChat({projectId,role,name,tabId,expectedUrl}) {
