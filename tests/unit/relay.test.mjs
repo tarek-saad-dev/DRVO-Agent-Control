@@ -93,3 +93,52 @@ test('monitor callbacks from own fresh samples do not create a rate-limit pollin
   assert.equal(reads,1);assert.equal(waits,1);
   await relay.stop();
 });
+
+test('three workers: independent queues, parallel dispatch, idle worker, reports and reassignment',async()=>{
+  const workers=['a','b','c'].map(id=>({id,conversationId:id,targetId:'mock',url:'mock:'+id}));
+  const peers=[supervisor,...workers],sent=[],stored=[],replies={},timers=new Map(),samples={};let state,seq=0;
+  let releaseA;const holdA=new Promise(resolve=>{releaseA=resolve;});
+  const relay=createRelay({load:async()=>state,save:async r=>{state=structuredClone(r);},
+    agent:async id=>peers.find(p=>p.id===id),check:async()=>null,gate:async()=>({}),
+    sample:async id=>samples[id]||{status:'READY'},send:async(id,text)=>{
+      sent.push([id,text]);const turn='user-'+sent.length;
+      if(id==='a'&&text==='first A')await holdA;
+      return {status:'verified',detail:{submittedUserTurnId:turn,generatingIndicator:true}};
+    },capture:async(id,afterUserTurnId)=>({afterUserTurnId,...replies[id]}),
+    storeReply:async(id,r)=>stored.push([id,r]),seenReply:async()=>false,cancelSend:()=>{},
+    settleMs:1,schedule:fn=>{timers.set(++seq,fn);return seq;},unschedule:id=>timers.delete(id)});
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  const fire=async()=>{for(const [id,fn] of [...timers]){timers.delete(id);fn();}await relay.kick();};
+  await relay.start(supervisor,workers);await relay.kick();
+  replies.s={turnKey:'s1',text:JSON.stringify([{workerId:'a',text:'first A'},{workerId:'b',text:'first B'},{workerId:'a',text:'second A'}])};
+  for(const [id,fn] of [...timers]){timers.delete(id);fn();}
+  await tick();await tick();
+  assert.deepEqual(sent.slice(1),[['a','first A'],['b','first B']]);
+  assert.equal(state.workers.find(x=>x.id==='c').phase,'idle');
+  replies.b={turnKey:'b1',text:'B finished'};
+  for(const [id,fn] of [...timers]){timers.delete(id);fn();}
+  await tick();await tick();
+  assert.ok(sent.some(([id,text])=>id==='s'&&text==='Worker b:\nB finished'));
+  releaseA();await relay.kick();
+  replies.a={turnKey:'a1',text:'A finished'};replies.s={turnKey:'s2',text:JSON.stringify([{workerId:'c',text:'first C'}])};
+  await fire();
+  assert.ok(sent.some(([id,text])=>id==='a'&&text==='second A'));
+  assert.ok(sent.some(([id,text])=>id==='c'&&text==='first C'));
+  assert.equal(stored.filter(([id,r])=>id==='b'&&r.turnKey==='b1').length,1);
+  await relay.stop();
+});
+test('multi-worker recovery isolates uncertain sends and retains queued messages',async()=>{
+  const peers=['s','a','b','c'].map(id=>({id,conversationId:id,targetId:'mock',phase:'idle',queue:[],reason:null}));
+  peers[1].phase='sending';peers[1].queue=[{text:'uncertain'}];
+  peers[2].phase='waiting-send';peers[2].queue=[{text:'safe'}];
+  let state={status:'running',supervisor:peers[0],workers:peers.slice(1),sends:0,rounds:0};
+  const sent=[];
+  const relay=createRelay({load:async()=>state,save:async r=>{state=structuredClone(r);},agent:async id=>peers.find(p=>p.id===id),
+    check:async()=>null,gate:async()=>({}),sample:async()=>({status:'READY'}),
+    send:async(id,text)=>{sent.push([id,text]);return {status:'verified',detail:{submittedUserTurnId:'u',generatingIndicator:false}};},
+    capture:async()=>null,storeReply:async()=>{},seenReply:async()=>false,cancelSend:()=>{},settleMs:1});
+  await relay.ready();await relay.kick();
+  assert.deepEqual(sent,[['b','safe']]);
+  assert.equal(state.workers[0].phase,'blocked');assert.equal(state.workers[0].queue[0].text,'uncertain');
+  assert.equal(state.workers[1].phase,'waiting-response');await relay.stop();
+});

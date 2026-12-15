@@ -711,3 +711,6 @@ Operator screenshots show Restart & Apply closing Workspace and requiring the de
 
 ### v0.6.14 candidate — integrated automatic extension update
 Reconciled automatic extension installation with the merged Workspace reopening path. Both manual and unattended packaged fixtures now require an actual automatically reopened Workspace, retained storage, consumed deployment intent, and exactly one install. The unattended fixture never clicks Install or Reload. CI and real-host release/install evidence are pending. No production or signer change.
+
+### Multi-worker engine candidate
+Added deterministic mock tests for three-worker routing, parallel dispatch while another worker is awaiting submission verification, idle worker, FIFO reassignment, result forwarding, and isolated uncertain-send recovery. Existing single-worker tests remain unchanged. Hosted and full browser suite results are pending CI; no live installation claimed.
