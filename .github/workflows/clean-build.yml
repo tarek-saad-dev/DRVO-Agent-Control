@@ -122,3 +122,7 @@ jobs:
             [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "tools/$name"), [ref]$tokens, [ref]$errors)
             if ($errors.Count) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }
           }
+
+      - name: Verify local backend recovery policy and PowerShell syntax
+        shell: pwsh
+        run: ./tests/updates/backend-recovery.test.ps1
