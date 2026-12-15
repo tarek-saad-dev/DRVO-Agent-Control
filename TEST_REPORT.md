@@ -698,3 +698,6 @@ Live v0.6.9 operator evidence: two verified messages, then a 23,535-character re
 
 ### v0.6.11 candidate
 Operator reports v0.6.10 stopped again with insert-mismatch, 33,817 original characters and zero normalized composer characters. Source inspection confirms the relay still required a recognized draft representation before Send. Replaced that dependency with Send readiness following one paste. Expanded isolated regressions for a completely unrecognized card, delayed Send activation, old opaque draft, no Send activation and an opaque draft retained after click. CI and live retest pending.
+
+### Automatic extension update — proposed v0.6.13
+Added focused version/duplicate-attempt checks and retained the explicit manual update fixture with automatic mode disabled. CI and live automatic install/reload evidence are pending. No new runtime dependency or permission.

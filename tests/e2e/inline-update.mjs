@@ -80,7 +80,7 @@ try{
  assert.equal(await page.locator('#inline-update-reload').isDisabled(),true);
  await page.locator('#inline-update-close').click();
  paired=true;
- await page.evaluate(async token=>{await chrome.storage.local.set({backendToken:token,fixturePreservation:'keep'});},token);
+ await page.evaluate(async token=>{await chrome.storage.local.set({backendToken:token,fixturePreservation:'keep',automaticExtensionUpdate:false});},token);
  await page.locator('#inline-update-nav').click();
  await page.locator('#inline-update-dialog[open]').waitFor();
  await page.waitForFunction(()=>!document.querySelector('#inline-update-install').disabled);
