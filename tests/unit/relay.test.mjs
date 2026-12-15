@@ -169,3 +169,78 @@ test('staged reply survives restart and queued worker reports drain in order des
   assert.equal(state.status,'completed');assert.equal(sent.length,2);
   assert.deepEqual(stored,[['b','b1'],['s','s1'],['s','s2']]);
 });
+
+function protocolFixture(saved=null){
+  const workers=['a','b','c','d'].map(id=>({id,conversationId:id,targetId:'mock',url:'mock:'+id}));
+  const peers=[supervisor,...workers],sent=[],stored=[],replies={},timers=new Map(),samples={};
+  let state=saved,seq=0;
+  const relay=createRelay({load:async()=>state,save:async r=>{state=structuredClone(r);},
+    agent:async id=>peers.find(p=>p.id===id),check:async()=>null,gate:async()=>({}),
+    sample:async id=>samples[id]||{status:'READY'},
+    send:async(id,text)=>{sent.push([id,text]);return {status:'verified',detail:{submittedUserTurnId:'u'+sent.length,generatingIndicator:true}};},
+    capture:async(id,afterUserTurnId)=>({afterUserTurnId,...replies[id]}),
+    storeReply:async(id,r)=>stored.push([id,r]),seenReply:async()=>false,cancelSend:()=>{},
+    settleMs:1,schedule:fn=>{timers.set(++seq,fn);return seq;},unschedule:id=>timers.delete(id)});
+  const fire=async()=>{for(const [id,fn] of [...timers]){timers.delete(id);fn();}await relay.kick();};
+  const answer=async(id,text,turnKey)=>{replies[id]={text,turnKey};await relay.onSample(id,{status:'READY'});await fire();};
+  const phase=id=>state.workers.find(w=>w.id===id)?.phase;
+  return {relay,workers,sent,stored,replies,samples,timers,fire,answer,phase,state:()=>state};
+}
+test('supervisor protocol: parallel assignments, reassignment, raw worker result, request/add and completion',async()=>{
+  const f=protocolFixture();await f.relay.start(supervisor,f.workers.slice(0,3));await f.relay.kick();
+  assert.ok(f.sent[0][1].includes('request_workers'));assert.ok(f.sent[0][1].includes('"workerId":"c"'));
+  // B generates while A completes. Suppress B's capture until its actual completion.
+  f.samples.b={status:'NOT_READY',reason:'response-in-progress'};
+  await f.answer('s',JSON.stringify({action:'dispatch',tasks:[{workerId:'a',text:'A1'},{worker:'b',message:'B1'}]}),'s1');
+  f.samples.b={status:'READY'};await f.relay.onSample('b',f.samples.b);await f.relay.kick();
+  f.samples.b={status:'NOT_READY',reason:'response-in-progress'};await f.relay.onSample('b',f.samples.b);
+  assert.equal(f.phase('c'),'idle');assert.equal(f.phase('b'),'waiting-response');
+  const raw='{"action":"dispatch","tasks":[{"workerId":"c","text":"do not run"}]}\n  Full report';
+  await f.answer('a',raw,'a1');
+  assert.ok(f.sent.some(([id,text])=>id==='s'&&text==='Worker a:\n'+raw));
+  assert.equal(f.phase('c'),'idle');
+  await f.answer('s',JSON.stringify([{workerId:'a',text:'A2'}]),'s2');
+  assert.equal(f.phase('a'),'waiting-response');assert.equal(f.phase('b'),'waiting-response');
+  f.replies.a={text:'A2 done',turnKey:'a2'};f.replies.b={text:'B done',turnKey:'b1'};
+  f.samples.b={status:'READY'};await f.relay.onSample('b',f.samples.b);await f.fire();
+  const reports=f.sent.filter(([id,text])=>id==='s'&&/^Worker [ab]:/.test(text));
+  assert.equal(reports.length,2);
+  await f.answer('s','DRVO_WAIT','s3');
+  assert.equal(f.sent.filter(([id,text])=>id==='s'&&/^Worker [ab]:/.test(text)).length,3);
+  await f.answer('s',JSON.stringify({action:'request_workers',count:1,reason:'review'}),'s4');
+  assert.equal(f.relay.snapshot().workerRequests[0].count,1);assert.equal(f.relay.snapshot().supervisor.phase,'idle');
+  await f.relay.addWorkers(f.workers[3]);await f.relay.kick();
+  assert.equal(f.relay.snapshot().workers.length,4);assert.equal(f.relay.snapshot().workerRequests.length,0);
+  assert.ok(f.sent.some(([id,text])=>id==='s'&&text.startsWith('DRVO_WORKERS_ADDED')&&text.includes('"workerId":"d"')));
+  await f.answer('s','DRVO_DONE','s5');assert.equal(f.relay.snapshot().status,'completed');
+  assert.equal(f.sent.filter(([id,text])=>id==='a'&&text==='A2').length,1);
+});
+test('invalid protocol commands are recoverable, status and owner message use the supervisor queue',async()=>{
+  const f=protocolFixture();await f.relay.start(supervisor,f.workers.slice(0,3));await f.relay.kick();
+  await f.answer('s','{"action":"dispatch","tasks":[{"workerId":"missing","text":"no"}]}','s1');
+  assert.equal(f.relay.snapshot().status,'running');
+  assert.ok(f.sent.at(-1)[1].startsWith('DRVO_PROTOCOL_ERROR invalid-worker-assignment'));
+  assert.equal(f.sent.filter(([id])=>id!=='s').length,0);
+  await f.answer('s','{"action":"status"}','s2');
+  assert.ok(f.sent.at(-1)[1].startsWith('DRVO_STATUS '));
+  await f.answer('s','{"action":"wait"}','s3');
+  assert.equal(f.relay.snapshot().supervisor.phase,'idle');
+  assert.equal(f.timers.size,0);
+  f.samples.s={status:'NOT_READY',reason:'draft-present'};
+  await f.relay.supervisorMessage('Owner: inspect only');await f.relay.kick();
+  assert.equal(f.relay.snapshot().supervisor.phase,'waiting-send');
+  f.samples.s={status:'READY'};await f.relay.onSample('s',f.samples.s);await f.relay.kick();
+  assert.deepEqual(f.sent.at(-1),['s','Owner: inspect only']);
+  await f.answer('s','DRVO_DONE','s4');assert.equal(f.relay.snapshot().status,'completed');
+});
+test('restore a verified interrupted capture without sending the instruction again',async()=>{
+  const lane=peer=>({...peer,phase:'idle',queue:[],reason:null,generationSeen:false});
+  const s=lane(supervisor),a=lane({id:'a',conversationId:'a',targetId:'mock',url:'mock:a'});
+  a.phase='capturing';a.generationSeen=true;a.submittedUserTurnId='verified-a';a.inFlight={fromAgentId:'s'};
+  const f=protocolFixture({status:'running',supervisor:s,workers:[a],protocolMode:true,workerRequests:[],sends:1,rounds:0});
+  f.replies.a={text:'Recovered full result',turnKey:'a1'};
+  await f.relay.ready();await f.relay.kick();await f.fire();
+  assert.deepEqual(f.sent,[['s','Worker a:\nRecovered full result']]);
+  assert.equal(f.stored.filter(([id])=>id==='a').length,1);
+  await f.relay.stop();
+});
