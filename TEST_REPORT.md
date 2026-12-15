@@ -698,3 +698,10 @@ Live v0.6.9 operator evidence: two verified messages, then a 23,535-character re
 
 ### v0.6.11 candidate
 Operator reports v0.6.10 stopped again with insert-mismatch, 33,817 original characters and zero normalized composer characters. Source inspection confirms the relay still required a recognized draft representation before Send. Replaced that dependency with Send readiness following one paste. Expanded isolated regressions for a completely unrecognized card, delayed Send activation, old opaque draft, no Send activation and an opaque draft retained after click. CI and live retest pending.
+
+### v0.6.12 candidate
+Operator's v0.6.11 logs verify four messages including a 36,432-character reply, then completed-reply-unavailable after the fourth. The generic error did not establish the exact DOM failure. Added a regression for stable turn correlation with changed message ID and delayed response, and event-driven waiting/recovery without repeat sends. Full CI and real conversation retest pending.
+
+PR regression revealed six Auto Continue timeouts. The new idle-turn observer called .join() on the existing string-valued assistant selector, throwing when generation stopped. Corrected selector normalization (array or string) and added a serialized-observer regression covering idle, generation start/end and late reply mount. No Auto Continue source or test expectation changed. Re-run required.
+
+The next run stopped at the new browser fixture before exercising the observer because headless Chromium did not expose window.chrome. Initialize the mock chrome object first; retain all assertions. Synced the non-overlapping CI handoff changes from main. Full regression remains required.

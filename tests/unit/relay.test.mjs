@@ -58,6 +58,27 @@ test('a stale reply associated with a different user turn is never saved or forw
   assert.equal(f.state().reason,'completed-reply-unavailable');
 });
 
+test('temporary missing reply waits for a real sample, then forwards once without resending',async()=>{
+  const f=fixture();await f.relay.start(supervisor,worker);await f.flush();
+  f.replies.s={code:'no-replies-found'};
+  // Drain the scheduled capture without issuing a separate explicit kick.
+  for(const [id,fn] of [...f.timers]){f.timers.delete(id);fn();}
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(f.state().status,'running');assert.equal(f.state().phase,'waiting-response');
+  assert.equal(f.state().reason,'no-replies-found');assert.equal(f.sent.length,1);
+  assert.equal(f.stored.length,0);assert.equal(f.timers.size,0);
+  f.replies.s={text:'new reply',turnKey:'s1'};
+  await f.relay.onSample('s',{status:'READY'});await f.fire();
+  assert.deepEqual(f.sent[1],['w','new reply']);assert.equal(f.stored.length,1);
+  assert.equal(f.state().reason,null);await f.relay.stop();
+});
+test('explicit superseded user turn stops with the actual reason',async()=>{
+  const f=fixture();await f.relay.start(supervisor,worker);await f.flush();
+  f.replies.s={code:'reply-user-turn-mismatch'};await f.fire();
+  assert.equal(f.state().reason,'reply-user-turn-mismatch');assert.equal(f.sent.length,1);
+  assert.equal(f.stored.length,0);
+});
+
 test('monitor callbacks from own fresh samples do not create a rate-limit polling loop',async()=>{
   let relay, reads=0, waits=0;
   relay=createRelay({load:async()=>null,save:async()=>{},agent:async id=>id==='s'?supervisor:worker,

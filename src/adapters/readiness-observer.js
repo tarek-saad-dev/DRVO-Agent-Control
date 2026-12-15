@@ -29,8 +29,11 @@ export function attachReadinessObserver(cfg) {
     const alerts = document.querySelectorAll(S.banners).length;
     const attachments = document.querySelectorAll(S.draftAttachment.join(',')).length;
     const files = [...document.querySelectorAll('input[type="file"]')].reduce((n, input) => n + (input.files?.length || 0), 0);
+    const latest = list => [...document.querySelectorAll(Array.isArray(list) ? list.join(',') : list)].filter(el=>!el.closest(S.sidebar)).at(-1);
+    const identity = el => el ? [el.closest('[data-turn-key]')?.getAttribute('data-turn-key'),el.closest('[data-message-id]')?.getAttribute('data-message-id'),el.childElementCount,visible(el)].join(':') : '';
+    const turns = stop ? '' : [identity(latest(S.userTurn)),identity(latest(S.assistantTurn))].join('|');
     return [pathNow(), document.readyState, !!composer, text.length, /[^\s\p{Default_Ignorable_Code_Point}]/u.test(text),
-      disabled, !!stop, !!send && !send.disabled && send.getAttribute('aria-disabled') !== 'true', !!idle, alerts, attachments, files].join('|');
+      disabled, !!stop, !!send && !send.disabled && send.getAttribute('aria-disabled') !== 'true', !!idle, alerts, attachments, files, turns].join('|');
   };
 
   const prev = globalThis[KEY];
@@ -66,7 +69,7 @@ export function attachReadinessObserver(cfg) {
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: ['aria-label', 'aria-disabled', 'disabled', 'hidden', 'contenteditable', 'data-testid', 'aria-busy', 'aria-hidden'],
+    attributeFilter: ['aria-label', 'aria-disabled', 'disabled', 'hidden', 'contenteditable', 'data-testid', 'aria-busy', 'aria-hidden', 'data-turn-key', 'data-message-id', 'data-conversation-role', 'data-message-author-role'],
   });
   const onGone = () => disconnect();
   window.addEventListener('pagehide', onGone);
