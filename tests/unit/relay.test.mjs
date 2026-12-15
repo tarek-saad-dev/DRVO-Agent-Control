@@ -60,7 +60,10 @@ test('a stale reply associated with a different user turn is never saved or forw
 
 test('temporary missing reply waits for a real sample, then forwards once without resending',async()=>{
   const f=fixture();await f.relay.start(supervisor,worker);await f.flush();
-  f.replies.s={code:'no-replies-found'};await f.fire();
+  f.replies.s={code:'no-replies-found'};
+  // Drain the scheduled capture without issuing a separate explicit kick.
+  for(const [id,fn] of [...f.timers]){f.timers.delete(id);fn();}
+  await new Promise(resolve=>setImmediate(resolve));
   assert.equal(f.state().status,'running');assert.equal(f.state().phase,'waiting-response');
   assert.equal(f.state().reason,'no-replies-found');assert.equal(f.sent.length,1);
   assert.equal(f.stored.length,0);assert.equal(f.timers.size,0);
