@@ -1,0 +1,35 @@
+name: Release readiness
+on:
+  workflow_run:
+    workflows: [Clean build, Build unified runtime artifacts]
+    types: [completed]
+    branches: [main]
+
+# Read-only handoff. No PR code, secrets, publication or approval writes.
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+  issues: read
+concurrency:
+  group: release-readiness-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  readiness:
+    if: github.repository == 'tarek-saad-dev/DRVO-Agent-Control' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - name: Prepare exact owner receipt (not an approval)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRVO_CANDIDATE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: node tools/release-readiness.mjs
