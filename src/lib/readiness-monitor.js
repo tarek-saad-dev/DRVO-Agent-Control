@@ -58,7 +58,7 @@ export function createReadinessMonitor({
     const status = typeof raw === 'string' ? raw : raw?.status;
     const reason = typeof raw === 'string' ? null : raw?.reason ?? null;
     return ['READY', 'NOT_READY', 'UNKNOWN'].includes(status)
-      ? { status, reason, ...(reason === 'draft-present' && raw?.draft ? { draft: raw.draft } : {}) }
+      ? { status, reason, ...(reason === 'draft-present' && raw?.draft ? { draft: raw.draft } : {}), ...(typeof raw?.latestUserTurnId === 'string' ? { latestUserTurnId: raw.latestUserTurnId } : {}) }
       : { status: 'UNKNOWN', reason: 'unrecognized' };
   };
   const notify = (agentId, result) => {

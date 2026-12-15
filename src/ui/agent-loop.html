@@ -1,13 +1,9 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DRVO — Agent Loop</title><link rel="stylesheet" href="agent-loop.css"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DRVO — Agent Loop</title><link rel="stylesheet" href="agent-loop.css"></head>
 <body><main><header><span class="brand">DRVO</span><span class="label">AGENT CONTROL</span></header>
-<h1>Agent Loop</h1><p>Connect your prepared Supervisor and Worker conversations. DRVO relays their completed replies.</p>
-<form id="loop">
-<label for="supervisor">Supervisor chat</label><input type="url" id="supervisor" required placeholder="https://chatgpt.com/c/…" autocomplete="off">
-<label for="worker">Worker chat</label><input type="url" id="worker" required placeholder="https://chatgpt.com/c/…" autocomplete="off">
-<button id="action" type="submit">Start</button>
-</form>
-<section aria-live="polite" aria-atomic="true"><span class="label">CURRENT STATUS</span><h2 id="status">Ready</h2><p id="detail">Live sends must be enabled in Settings. Start authorizes the loop between these two chats.</p></section>
-<p class="note">Stop anytime. The Supervisor can end the loop by replying DRVO_DONE. Existing safety limits apply.</p>
+<div class="heading"><h1>Agent Loop</h1><span id="enabled" class="pill">Checking…</span></div>
+<form id="loop"><label for="supervisor">Supervisor chat</label><div class="line"><input type="url" id="supervisor" required placeholder="Paste Supervisor chat URL" autocomplete="off"><button type="button" id="open-supervisor" class="small">Open</button></div>
+<div id="workers"></div><button type="button" class="secondary" id="add-worker">+ Add Worker</button><button id="action" type="submit">Start</button></form>
+<section aria-live="polite"><span class="label">CURRENT STATUS</span><h2 id="status">Stopped</h2><p id="detail">Loading…</p><p id="requests" hidden></p><p id="error" role="alert" hidden></p></section>
+<p class="note">Paste links, Start, and talk directly in the Supervisor chat. Stop anytime.</p>
 </main><script type="module" src="agent-loop-ui.js"></script></body></html>

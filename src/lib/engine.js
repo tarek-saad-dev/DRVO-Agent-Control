@@ -66,7 +66,7 @@ export async function submit(agentId, command, opts = {}, adapter) {
   return r;
 }
 
-async function submitOnce(agentId, command, { liveConfirmed = false, preparedMission = false, singleLineMission = false, relayPaste = false } = {}, adapter) {
+async function submitOnce(agentId, command, { liveConfirmed = false, preparedMission = false, singleLineMission = false, relayPaste = false, relayAttemptId = null } = {}, adapter) {
   await ready;
   const snapshot = await getAgent(agentId);
   if (!snapshot) return result('failed', 'agent-not-found');
@@ -134,7 +134,7 @@ async function submitOnce(agentId, command, { liveConfirmed = false, preparedMis
 
     if (out.status === 'verified') {
       await updateAgent(agentId, { connection: 'connected', lastAction: { type: 'submitted', at: Date.now(), detail: 'verified' } });
-      await log('submission.verified', `SUBMISSION_VERIFIED · Submission verified via ${(out.evidence.insertMethods || []).join('→') || 'n/a'} (user turns ${out.evidence.userTurnsBefore}→${out.evidence.userTurnsAfter}, input cleared)`, { agentId, data: out.evidence });
+      await log('submission.verified', `SUBMISSION_VERIFIED · Submission verified via ${(out.evidence.insertMethods || []).join('→') || 'n/a'} (user turns ${out.evidence.userTurnsBefore}→${out.evidence.userTurnsAfter}, input cleared)`, { agentId, data: relayPaste && relayAttemptId ? {...out.evidence,relayAttemptId} : out.evidence });
       return result('verified', null, out.evidence);
     }
     if (out.status === 'unverified') throw new Halt('unknown-outcome', out.evidence);

@@ -9,6 +9,8 @@
 // Failure flags: ?attachment=1 (file-only draft) ?draft=text ?signedout=1 ?limit=usage|conversation ?nosend=1 ?disabled=1 ?swallow=1 ?generating=1
 (() => {
   const q = new URLSearchParams(location.search);
+  // Agent Loop browser fixture survives exact-URL reopen without query flags.
+  if(location.pathname.includes('/mock/c/relay-e2e-')){q.set('ui','live');q.set('persist','1');q.set('duration','900');}
   const legacy = q.get('legacy') === '1';
   const thread = document.getElementById('thread');
   const input = document.getElementById('composer-input');
@@ -195,6 +197,8 @@
     return JSON.stringify(p);
   }
   function mockReply(text) {
+    if(location.pathname.includes('/mock/c/relay-e2e-')&&typeof window.__mockNextReply==='string'){const next=window.__mockNextReply;delete window.__mockNextReply;return next;}
+    if(location.pathname.includes('/mock/c/relay-e2e-supervisor'))return 'DRVO_WAIT';
     const packet = supervisionReply(text);
     if (packet) return packet;
     if (/^REVIEW /.test(text)) {

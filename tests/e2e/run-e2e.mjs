@@ -747,6 +747,51 @@ async function main() {
     return { agents: restarted.agents.length, connectionsAfterRestart: restarted.agents.map((a) => `${a.name}:${a.connection}`), postRestartSend: r.data.status, projectConversationRebound: after.connection };
   });
 
+
+  await t('Agent Loop UI: three workers, manual Supervisor dispatch, parallel reports, fourth worker and persisted links', async () => {
+    const pages=await Promise.all(['supervisor','a','b','c','d'].map(id=>openMock('relay-e2e-'+id)));
+    const [s,a,b,c,d]=pages;
+    const loop=await context.newPage();
+    const status=async()=>{const r=await msg('relayStatus');assert(r.ok,JSON.stringify(r));return r.data;};
+    const wait=async(fn,label)=>{const end=Date.now()+45000;while(Date.now()<end){if(await fn())return;await new Promise(r=>setTimeout(r,100));}throw Error('Timed out: '+label+' '+JSON.stringify(await status()));};
+    const next=async(page,text)=>page.evaluate(value=>{window.__mockNextReply=value;},text);
+    try {
+      await msg('setSettings',{patch:{liveEnabled:true}});
+      await loop.goto('chrome-extension://'+extId+'/src/ui/agent-loop.html');
+      await loop.waitForFunction(()=>!document.getElementById('add-worker').disabled);
+      await loop.fill('#supervisor',M('relay-e2e-supervisor'));
+      await loop.locator('[data-worker]').nth(0).fill(M('relay-e2e-a'));
+      for(const name of ['b','c']){await loop.click('#add-worker');await loop.locator('[data-worker]').last().fill(M('relay-e2e-'+name));}
+      await loop.click('#action');
+      await wait(async()=>{const r=await status();return r?.status==='running'&&r.workers.length===3&&r.supervisor.phase==='idle';},'kickoff complete');
+      const roster=(await status()).workers;
+      await next(s,JSON.stringify({action:'dispatch',tasks:[{workerId:roster[0].id,text:'task A'},{workerId:roster[1].id,text:'task B'}]}));
+      await s.locator('#composer-input').fill('Owner: execute two tasks');
+      await s.locator('#btn-slot button[type=submit]').click();
+      await wait(async()=> (await mockState(a)).submitted.includes('task A')&&(await mockState(b)).submitted.includes('task B'),'manual dispatch');
+      assert((await mockState(c)).submitted.length===0,'third worker stays idle');
+      await wait(async()=>{const r=await status();return r.rounds>=2&&r.supervisor.phase==='idle';},'parallel reports delivered');
+      await next(s,JSON.stringify({action:'request_workers',count:1,reason:'review'}));
+      await s.locator('#composer-input').fill('Owner: request review worker');
+      await s.locator('#btn-slot button[type=submit]').click();
+      await wait(async()=> (await status()).workerRequests?.length===1,'worker requested');
+      await loop.waitForFunction(()=>document.getElementById('requests').textContent.includes('Workers Requested'));
+      await loop.click('#add-worker');await loop.locator('[data-worker]').last().fill(M('relay-e2e-d'));await loop.click('#add-worker');
+      await wait(async()=>{const r=await status();return r.workers.length===4&&r.supervisor.phase==='idle';},'fourth registered');
+      await c.close();
+      await wait(async()=>context.pages().some(p=>p.url()===M('relay-e2e-c')),'closed worker reopened');
+      await next(s,'DRVO_DONE');
+      await s.locator('#composer-input').fill('Owner: finish');
+      await s.locator('#btn-slot button[type=submit]').click();
+      await wait(async()=> (await status()).status==='completed','completion');
+      await loop.waitForFunction(()=>document.getElementById('status').textContent==='Completed');
+      await loop.reload();await loop.waitForFunction(()=>document.querySelectorAll('[data-worker]').length===4);
+      assert(await loop.inputValue('#supervisor')===M('relay-e2e-supervisor'),'links persisted');
+      await loop.screenshot({path:path.join(evidenceDir,'agent-loop-four-workers.png')});
+      return {workers:4,rounds:(await status()).rounds,manualDispatch:true,reconnected:true,completed:true};
+    }finally{await msg('relayStop').catch(()=>{});await msg('setSettings',{patch:{liveEnabled:false}}).catch(()=>{});await loop.close().catch(()=>{});for(const p of context.pages())if(p.url().includes('/mock/c/relay-e2e-'))await p.close().catch(()=>{});}
+  });
+
   // ---------------- resource measurements
   const resources = {};
   try {
