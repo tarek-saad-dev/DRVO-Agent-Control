@@ -244,3 +244,22 @@ test('restore a verified interrupted capture without sending the instruction aga
   assert.equal(f.stored.filter(([id])=>id==='a').length,1);
   await f.relay.stop();
 });
+
+test('interrupted sending resumes only from an exact verified receipt, never resends the task',async()=>{
+  const worker={id:'a',conversationId:'a',targetId:'mock',url:'mock:a'};
+  const lane=p=>({...p,phase:'idle',queue:[],reason:null,generationSeen:false});
+  let state={status:'running',supervisor:lane(supervisor),workers:[{...lane(worker),phase:'sending',attemptId:'attempt-1',queue:[{text:'original task',fromAgentId:'s'}]}],sends:0,rounds:0,protocolMode:true};
+  const sent=[],timers=new Map(),lookups=[];let seq=0;
+  const relay=createRelay({load:async()=>state,save:async r=>{state=structuredClone(r);},agent:async id=>id==='s'?supervisor:worker,
+    check:async()=>null,gate:async()=>({}),sample:async()=>({status:'READY'}),
+    send:async(id,text)=>{sent.push([id,text]);return {status:'verified',detail:{submittedUserTurnId:'new-s',generatingIndicator:true}};},
+    capture:async(id,afterUserTurnId)=>({afterUserTurnId,text:'Complete result',turnKey:'a1'}),
+    storeReply:async()=>{},seenReply:async()=>false,cancelSend:()=>{},settleMs:1,
+    recoverVerified:async(p,attempt)=>{lookups.push([p.id,attempt]);return {submittedUserTurnId:'verified-a',generatingIndicator:true};},
+    schedule:fn=>{timers.set(++seq,fn);return seq;},unschedule:id=>timers.delete(id)});
+  await relay.ready();await relay.kick();
+  assert.deepEqual(lookups,[['a','attempt-1']]);assert.equal(state.workers[0].phase,'waiting-response');
+  for(const [id,fn] of [...timers]){timers.delete(id);fn();}await relay.kick();
+  assert.deepEqual(sent,[['s','Worker a:\nComplete result']]);
+  await relay.stop();
+});

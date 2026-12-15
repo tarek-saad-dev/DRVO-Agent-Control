@@ -1,7 +1,7 @@
 // Agent Loop: independent conversation lanes, one durable queue per peer.
 // Existing readiness, guarded engine, capture and reply store own all I/O.
 export function createRelay({load,save,agent,check,send,capture,storeReply,seenReply,sample,gate,
-  cancelSend,log=async()=>{},settleMs,now=Date.now,schedule=setTimeout,unschedule=clearTimeout}) {
+  cancelSend,log=async()=>{},recoverVerified=async()=>null,newAttemptId=()=>null,settleMs,now=Date.now,schedule=setTimeout,unschedule=clearTimeout}) {
   let run=null, writeTail=Promise.resolve(), starting=false;
   const jobs=new Map(),timers=new Map(),sampling=new Set();
   const active=()=>run?.status==='running';
@@ -76,7 +76,11 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       for(const p of peers()){
         if(!active())break;
         if(p.phase==='capturing'&&p.submittedUserTurnId&&p.generationSeen)p.phase='waiting-response';
-        else if(['sending','capturing'].includes(p.phase))await fail(run,p,'interrupted-operation; check conversation');
+        else if(p.phase==='sending'&&p.attemptId&&p.queue.length){
+          const receipt=await recoverVerified(p,p.attemptId);
+          if(receipt?.submittedUserTurnId){acceptVerified(run,p,receipt);}
+          else await fail(run,p,'interrupted-operation; check conversation');
+        }else if(['sending','capturing'].includes(p.phase))await fail(run,p,'interrupted-operation; check conversation');
       }
     }
     await persist();
@@ -138,6 +142,11 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   const transient=new Set(['response-in-progress','tab-loading','not-monitored','observer-detached','engine-busy','submission-in-progress']);
   const terminal=new Set(['usage-limit','conversation-limit','signed-out','network-offline','needs-review','draft-present','tab-closed','tab-discarded','url-changed']);
   const captureWait=new Set(['no-replies-found','reply-user-turn-unavailable','reply-turn-identity-missing','response-in-progress','input-unavailable','tab-loading']);
+  function acceptVerified(r,p,detail){
+    p.inFlight=p.queue.shift();r.sends++;
+    p.submittedUserTurnId=detail.submittedUserTurnId;p.phase='waiting-response';
+    p.generationSeen=!!detail.generatingIndicator;p.reason=null;p.attemptId=null;
+  }
   async function step(r,p){
     if(!valid(r,p)||timers.has(p.id))return;
     if(p.phase==='storing'){await deliver(r,p);return;}
@@ -157,17 +166,15 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       }
       const item=p.queue[0];
       if(!item){p.phase='idle';await persist();return;}
-      p.phase='sending';await persist();if(!valid(r,p))return;
+      p.attemptId=newAttemptId();p.phase='sending';await persist();if(!valid(r,p))return;
       let result;
-      try{result=await send(p.id,item.text);}catch{result={status:'unknown',code:'script-error'};}
+      try{result=await send(p.id,item.text,p.attemptId);}catch{result={status:'unknown',code:'script-error'};}
       if(!valid(r,p))return;
       if(result?.status!=='verified'){await fail(r,p,result?.code||'submission-not-verified');return;}
       if(typeof result.detail?.submittedUserTurnId!=='string'||!result.detail.submittedUserTurnId){
         await fail(r,p,'verified-send-missing-user-turn-identity');return;
       }
-      p.inFlight=p.queue.shift();r.sends++;
-      p.submittedUserTurnId=result.detail.submittedUserTurnId;p.phase='waiting-response';
-      p.generationSeen=!!result.detail.generatingIndicator;p.reason=null;
+      acceptVerified(r,p,result.detail);
       await persist();await log('relay.sent',p.id+' received message '+r.sends);
       if(valid(r,p))await observe(r,p,await freshSample(p.id));
     }else if(p.phase==='waiting-response')await observe(r,p,await freshSample(p.id));
@@ -311,7 +318,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     await log('relay.reply-stored',p.id+' reply saved ('+text.length+' chars)');
     if(request)await log('relay.workers-requested',JSON.stringify(request));
     if(!valid(r,p))return;
-    if(done&&!peers().some(busy)&&!r.workerRequests.length){await finish(r,'Supervisor declared completion','completed');return;}
+    if(done&&!peers().some(busy)){r.workerRequests=[];await finish(r,'Supervisor declared completion','completed');return;}
     // A completion declaration while work/reports remain is treated as waiting.
     // Never discard a worker's already queued or in-flight result.
     for(const target of targets)if(target!==p)void wake(target);

@@ -51,7 +51,7 @@ chrome.runtime.onInstalled.addListener(async ({ reason, previousVersion }) => {
     }
   }
 });
-engine.startRecovery();
+const engineRecovery=engine.startRecovery();
 engine.setRecorder(recordEngineEvent);
 addLogSink(recordLog);
 startSync();
@@ -301,7 +301,16 @@ const relay = createRelay({
     const waitMs=LIMITS.liveMinIntervalMs-(Date.now()-(a.lastLiveSubmitAt||0));
     return waitMs>0?{reason:'live-rate-limited',waitMs}:{};
   },
-  send:async(id,command)=>{
+  newAttemptId:()=>crypto.randomUUID(),
+  recoverVerified:async(peer,attemptId)=>{
+    await engineRecovery;
+    const a=await getAgent(peer.id);
+    if(!a||a.review||a.conversationId!==peer.conversationId||a.targetId!==peer.targetId||a.lastAction?.type!=='submitted')return null;
+    const entries=(await chrome.storage.local.get('log')).log||[];
+    const receipt=entries.findLast(x=>x.event==='submission.verified'&&x.agentId===peer.id&&x.data?.relayAttemptId===attemptId);
+    return receipt?.data?.submittedUserTurnId?receipt.data:null;
+  },
+  send:async(id,command,attemptId)=>{
     await storageGuard();
     if(!relay.owns(id)||!relay.canSend(id))return {status:'stopped',code:'operator'};
     const a=await getAgent(id);
@@ -312,7 +321,7 @@ const relay = createRelay({
     if(await currentUpdateHold()||inlineUpdateAction)return {status:'rejected',code:'update-pending'};
     if(!relay.owns(id)||!relay.canSend(id))return {status:'stopped',code:'operator'};
     // Same engine, same verification and long-message bound; never flatten a reply.
-    return engine.submit(id,command,{liveConfirmed:true,preparedMission:true,relayPaste:true},chromeAdapter);
+    return engine.submit(id,command,{liveConfirmed:true,preparedMission:true,relayPaste:true,relayAttemptId:attemptId},chromeAdapter);
   },
   sample:id=>readinessMonitor.sampleNow(id),
   capture:(id,afterUserTurnId)=>captureLastReply(id,afterUserTurnId),
