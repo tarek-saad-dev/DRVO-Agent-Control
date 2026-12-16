@@ -274,25 +274,35 @@ const LEGACY_RELAY_KEY = 'agentLoop';
 // so the existing command engine rejects duplicate in-flight requests.
 const relayPreparing = new Set();
 const pendingOperatorSends = new Map();
-// Native OpenCode CLI workers run through the existing local backend. The relay attempt id is
-// also the backend job id (idempotency key), so a restart can only recover the same job.
-const OPENCODE_MODEL = 'opencode/deepseek-v4.1-flash-free';
+// Native CLI workers (OpenCode, Kilo) run through the existing local backend. The relay attempt
+// id is also the backend job id (idempotency key), so a restart can only recover the same job.
+const CLI_MODELS = {opencode:'opencode/deepseek-v4.1-flash-free',kilo:'kilo/upstage/solar-mini-4-5-free'};
+const CLI_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
 const opencodeStarts = new Map();
-function isOpenCodePeer(peer){return peer?.targetId==='opencode'||peer?.type==='opencode';}
-function opencodeDescriptor(entry={}){
+function isCliProvider(value){return value==='opencode'||value==='kilo';}
+function cliProvider(peer){return peer?.type==='kilo'||peer?.targetId==='kilo'||peer?.provider==='kilo'?'kilo':'opencode';}
+function isOpenCodePeer(peer){return isCliProvider(peer?.targetId)||isCliProvider(peer?.type);}
+function isCliEntry(entry){return entry&&typeof entry==='object'&&isCliProvider(entry.type);}
+function cliDescriptor(entry={}){
+  const provider=entry.type==='kilo'?'kilo':'opencode';
   const projectDir=typeof entry.projectDir==='string'?entry.projectDir.trim():'';
-  if(!projectDir)throw Error('Choose a project directory for each OpenCode worker.');
+  if(!projectDir)throw Error('Choose a project directory for each CLI worker.');
   const sessionId=typeof entry.sessionId==='string'&&entry.sessionId.trim()?entry.sessionId.trim():null;
+  let model=CLI_MODELS[provider];
+  if(entry.model!==undefined){
+    if(typeof entry.model!=='string'||!CLI_MODEL.test(entry.model.trim()))throw Error('Enter a valid model for each CLI worker.');
+    model=entry.model.trim();
+  }
   // Keep one stable Worker identity per row so its worktree/branch is reused across runs.
   const requested=typeof entry.workerId==='string'?entry.workerId.trim():'';
   const id=/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(requested)?requested:crypto.randomUUID();
-  return {type:'opencode',targetId:'opencode',id,workerId:id,conversationId:'opencode:'+id,url:'opencode://worker/'+id,
-    model:OPENCODE_MODEL,projectDir,sessionId};
+  return {type:provider,targetId:provider,provider,id,workerId:id,conversationId:provider+':'+id,url:provider+'://worker/'+id,
+    model,projectDir,sessionId};
 }
 async function opencodeRequest(path,options={}){
   const r=await bfetch(path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});
   if(!r.ok){
-    let code='opencode-backend-'+r.status;
+    let code='cli-backend-'+r.status;
     try{const body=await r.json();if(typeof body?.error==='string')code=body.error;}catch{}
     throw Object.assign(new Error(code),{status:r.status});
   }
@@ -300,50 +310,60 @@ async function opencodeRequest(path,options={}){
 }
 async function opencodeStart(peer,prompt,attemptId){
   const start=(async()=>{
-    const body={attemptId,prompt,model:peer.model||OPENCODE_MODEL};
+    const provider=cliProvider(peer);
+    const body={attemptId,prompt,model:peer.model||CLI_MODELS[provider]};
     if(peer.id)body.workerId=peer.id;
     if(peer.projectDir)body.projectDir=peer.projectDir;
     const sessionId=peer.lastJob?.sessionId||peer.sessionId||null;
     if(sessionId)body.sessionId=sessionId;
     let job;
-    try{job=await opencodeRequest('/opencode/jobs',{method:'POST',body:JSON.stringify(body)});}
+    try{job=await opencodeRequest('/'+provider+'/jobs',{method:'POST',body:JSON.stringify(body)});}
     catch(error){
       if(error?.status===400||error?.status===409)return {status:'failed',code:error.message};
       throw error;
     }
     if(job?.status==='running'||job?.status==='completed')return {status:'accepted',jobId:job.id};
-    return {status:'failed',code:job?.error||job?.status||'opencode-start-failed'};
+    return {status:'failed',code:job?.error||job?.status||provider+'-start-failed'};
   })();
   opencodeStarts.set(attemptId,start);
   try{return await start;}finally{if(opencodeStarts.get(attemptId)===start)opencodeStarts.delete(attemptId);}
 }
 async function opencodeAwait(peer,jobId){
+  const provider=cliProvider(peer);
   for(;;){
     if(!relay.owns(peer.id))return {status:'cancelled'};
-    const job=await opencodeRequest('/opencode/jobs/'+encodeURIComponent(jobId)+'?wait=25000',{cache:'no-store'});
+    const job=await opencodeRequest('/'+provider+'/jobs/'+encodeURIComponent(jobId)+'?wait=25000',{cache:'no-store'});
     if(job?.status!=='running')return job;
     if(!relay.owns(peer.id))return {status:'cancelled'};
   }
 }
 async function opencodeCancel(peer){
+  const provider=cliProvider(peer);
   const id=peer.phase==='sending'?(peer.attemptId||peer.jobId):(peer.jobId||peer.submittedUserTurnId||peer.attemptId);
   if(!id)return;
   const pending=opencodeStarts.get(id);
   if(pending)await pending.catch(()=>{});
-  try{await bfetch('/opencode/jobs/'+encodeURIComponent(id)+'/cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});}catch{}
+  try{await bfetch('/'+provider+'/jobs/'+encodeURIComponent(id)+'/cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});}catch{}
 }
 async function opencodeRecover(peer,attemptId){
   try{
-    const r=await bfetch('/opencode/jobs/'+encodeURIComponent(attemptId),{cache:'no-store'});
+    const r=await bfetch('/'+cliProvider(peer)+'/jobs/'+encodeURIComponent(attemptId),{cache:'no-store'});
     if(r.status===404||!r.ok)return null;
     return await r.json();
   }catch{return null;}
 }
+async function cleanupCliWorktrees(workers){
+  const list=Array.isArray(workers)?workers:[];
+  for(const provider of ['opencode','kilo']){
+    const keep=list.filter(p=>isOpenCodePeer(p)&&cliProvider(p)===provider&&p?.id).map(p=>p.id);
+    try{await opencodeRequest('/'+provider+'/worktrees/cleanup',{method:'POST',body:JSON.stringify({keep})});}catch{}
+  }
+}
 async function storeRelayReply(agentId,entry){
-  // OpenCode workers are synthetic lanes with no registry agent or SQL outbox row. The complete
+  // CLI workers are synthetic lanes with no registry agent or SQL outbox row. The complete
   // reply, session id, tokens and cost live in the backend's durable job receipt; the relay
   // checkpoint keeps the job id and metadata. Never queue it as a fake agent reply.
-  if(entry?.openCode&&String(entry.conversationId||'').startsWith('opencode:'))return;
+  if(entry?.openCode&&/^(?:opencode|kilo):/.test(String(entry.conversationId||'')))return;
   await storeReply(agentId,entry);
 }
 function hasOpenTask(o,id){
@@ -363,7 +383,7 @@ const relay = createRelay({
   agent:getAgent,
   check:async(r,peer,a)=>{
     if(await currentUpdateHold()||inlineUpdateAction)return 'update-pending';
-    if(a.targetId==='opencode')return null;
+    if(isCliProvider(a.targetId))return null;
     if(await relayConflict(peer.id))return 'agent-used-by-another-workflow';
     if(a.targetId==='chatgpt'&&!(await getSettings()).liveEnabled)return 'live-disabled';
     const b=await resolveBinding(a,chromeAdapter);
@@ -436,7 +456,7 @@ async function prepareRelayTeam(supervisorUrl,workerUrls,existingSupervisor=null
   if(!Array.isArray(workerUrls)||!workerUrls.length)throw Error('Enter at least one worker conversation link.');
   const supervisor=classifyUrl(supervisorUrl);
   const entries=workerUrls.map(entry=>{
-    if(entry&&typeof entry==='object'&&entry.type==='opencode')return {opencode:true,descriptor:opencodeDescriptor(entry)};
+    if(isCliEntry(entry))return {opencode:true,descriptor:cliDescriptor(entry)};
     const raw=typeof entry==='object'?entry?.url:entry;
     return {opencode:false,u:classifyUrl(String(raw||''))};
   });
@@ -493,6 +513,7 @@ async function prepareRelayTeam(supervisorUrl,workerUrls,existingSupervisor=null
     else result.push(built.get(entry));
   }
   for(const peer of result.slice(1))if(!isOpenCodePeer(peer))assertChatProjectPair(result[0].url,peer.url);
+  if(!existingSupervisor)await cleanupCliWorktrees(result);
   return result;
 }
 
@@ -1274,8 +1295,9 @@ const handlers = {
     await storageGuard();return relay.supervisorMessage(text);
   },
   async relayStop(){return relay.stop();},
-  async opencodePickDirectory({start}={}){
-    return opencodeRequest('/opencode/pick-directory',{method:'POST',body:JSON.stringify(typeof start==='string'&&start.trim()?{start:start.trim()}:{})});
+  async opencodePickDirectory({start,provider}={}){
+    const base=provider==='kilo'?'/kilo':'/opencode';
+    return opencodeRequest(base+'/pick-directory',{method:'POST',body:JSON.stringify(typeof start==='string'&&start.trim()?{start:start.trim()}:{})});
   },
   async bindProjectChat({projectId,role,name,tabId,expectedUrl}) {
     const verify=async()=>{

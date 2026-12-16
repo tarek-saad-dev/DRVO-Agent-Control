@@ -450,6 +450,45 @@ test('persisted session id is still reused after a relay restart',async()=>{
   await f.relay.stop();
 });
 
+test('ChatGPT Supervisor runs OpenCode and Kilo workers together and reassigns after a Kilo rate limit',async()=>{
+  const sup={id:'s',conversationId:'supervisor',targetId:'mock',url:'mock:s'};
+  const oc={type:'opencode',targetId:'opencode',provider:'opencode',id:'oc1',conversationId:'opencode:oc1',url:'opencode://worker/oc1',model:'opencode/deepseek-v4.1-flash-free'};
+  const kilo={type:'kilo',targetId:'kilo',provider:'kilo',id:'kilo1',conversationId:'kilo:kilo1',url:'kilo://worker/kilo1',model:'kilo/upstage/solar-mini-4-5-free'};
+  const sent=[],stored=[],started=[],awaited=[],cancelled=[],replies={},timers=new Map();
+  let state=null,seq=0;
+  const relay=createRelay({load:async()=>state,save:async r=>{state=structuredClone(r);},
+    agent:async id=>id===sup.id?sup:null,check:async()=>null,gate:async()=>({}),sample:async()=>({status:'READY'}),
+    send:async(id,text)=>{sent.push([id,text]);return {status:'verified',detail:{submittedUserTurnId:'u'+sent.length,generatingIndicator:true}};},
+    capture:async(id,afterUserTurnId)=>({afterUserTurnId,...replies[id]}),storeReply:async(id,r)=>stored.push([id,r]),seenReply:async()=>false,cancelSend:()=>{},
+    newAttemptId:()=>'id-'+(++seq),
+    opencodeStart:async(peer,prompt,attemptId)=>{started.push([peer.id,prompt,attemptId,peer.model]);return {status:'accepted',jobId:attemptId};},
+    opencodeAwait:async(peer,jobId)=>{awaited.push([peer.id,jobId]);return peer.id==='kilo1'
+      ? {id:jobId,status:'failed',error:'kilo-rate-limited',reply:null,sessionId:'ses_kilo',model:peer.model}
+      : {id:jobId,status:'completed',reply:'OpenCode reassigned result',sessionId:'ses_oc',tokens:{input:1,output:1,reasoning:0,cache:{read:0,write:0},total:2},cost:0,model:peer.model};},
+    opencodeCancel:async peer=>{cancelled.push(peer.id);return {status:'cancelled'};},opencodeRecover:async()=>null,
+    settleMs:1,schedule:fn=>{timers.set(++seq,fn);return seq;},unschedule:id=>timers.delete(id)});
+  const fire=async()=>{for(const [id,fn] of [...timers]){timers.delete(id);fn();}await relay.kick();};
+  const answer=async(text,turnKey)=>{replies.s={text,turnKey};await relay.onSample('s',{status:'READY'});await fire();};
+  await relay.start(sup,[oc,kilo]);await relay.kick();
+  assert.deepEqual(sent.map(([id])=>id),['s']);
+  await answer(JSON.stringify({action:'dispatch',tasks:[{workerId:'kilo1',text:'Kilo task'},{workerId:'oc1',text:'OpenCode task'}]}),'s1');
+  for(let i=0;i<80&&!sent.some(([id,text])=>id==='s'&&text.includes('OpenCode reassigned result'));i++)await new Promise(r=>setImmediate(r));
+  assert.deepEqual(started.map(x=>x[0]).sort(),['kilo1','oc1']);
+  assert.equal(started.find(x=>x[0]==='kilo1')[3],kilo.model);
+  assert.equal(started.find(x=>x[0]==='oc1')[3],oc.model);
+  assert.ok(sent.some(([id,text])=>id==='s'&&text.includes('Worker oc1:\nOpenCode reassigned result')),'OpenCode result reaches supervisor');
+  assert.equal(state.workers.find(w=>w.id==='kilo1').phase,'blocked');
+  assert.equal(state.workers.find(w=>w.id==='kilo1').reason,'kilo-rate-limited');
+  assert.equal(stored.filter(([id])=>id==='kilo1').length,0,'Kilo rate-limit has no stored reply');
+  await answer(JSON.stringify({action:'dispatch',tasks:[{workerId:'oc1',text:'Reassigned task'}]}),'s2');
+  for(let i=0;i<80&&!started.some(x=>x[0]==='oc1'&&x[1]==='Reassigned task');i++)await new Promise(r=>setImmediate(r));
+  assert.ok(started.some(x=>x[0]==='oc1'&&x[1]==='Reassigned task'),'task is reassigned to OpenCode');
+  assert.equal(started.filter(x=>x[0]==='kilo1').length,1,'Kilo is never retried or switched');
+  assert.equal(awaited.filter(x=>x[0]==='kilo1').length,1);
+  assert.equal(cancelled.filter(id=>id==='kilo1').length,1);
+  await relay.stop();
+});
+
 test('OpenCode rate-limit failure is reported explicitly and never retried or switched to another model',async()=>{
   const f=opencodeFixture(null,{awaitImpl:async(peer,jobId)=>({
     id:jobId,status:'failed',error:'opencode-rate-limited',reply:null,sessionId:'ses_rate_limited',model:peer.model,

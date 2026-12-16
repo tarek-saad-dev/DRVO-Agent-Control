@@ -9,6 +9,7 @@ import { releaseReceiver } from './release-receiver';
 import { workspaceFile } from './runtime-files';
 import { localUpdateCenter } from './update-center';
 import { createOpenCodeJobs } from './opencode';
+import { createKiloJobs } from './kilo';
 import { connect, Pool } from './db';
 import { applyEvents, SyncEvent } from './sync';
 import { health, listAgents, agentMessages, agentContext } from './queries';
@@ -76,6 +77,8 @@ export async function start() {
   const receiveRelease = releaseReceiver(cfg.dataDir);
   const updates = localUpdateCenter(cfg.dataDir, cfg.port);
   const opencodeJobs = createOpenCodeJobs({ dataDir: cfg.dataDir });
+  const kiloJobs = createKiloJobs({ dataDir: cfg.dataDir });
+  const cliJobs: Record<string, ReturnType<typeof createOpenCodeJobs>> = { opencode: opencodeJobs, kilo: kiloJobs };
   const pairing = new Pairing();
   let extSeenAt: number | null = null;
   log(`DRVO backend ${VERSION} connected to ${cfg.server}/${cfg.database} (schema ${m.version}).`);
@@ -134,44 +137,56 @@ export async function start() {
         return send(200, { results });
       }
       const sp = url.searchParams;
-      // Native OpenCode CLI jobs: fixed local executable, validated prompt/model, durable receipts.
+      // Native CLI jobs (OpenCode, Kilo): fixed local executable, validated prompt/model, durable receipts.
       // Only the paired extension role may call these routes (checked above and in auth.ts).
-      if (role === 'ext' && parts[0] === 'opencode' && parts[1] === 'pick-directory' && parts.length === 2) {
+      const cliProvider = role === 'ext' && (parts[0] === 'opencode' || parts[0] === 'kilo') ? parts[0] : null;
+      const cli = cliProvider ? cliJobs[cliProvider] : null;
+      if (cli && cliProvider && parts[1] === 'pick-directory' && parts.length === 2) {
         if (!isWrite) return send(405, { error: 'method-not-allowed' });
         let body: any = {};
         try {
           const raw = await readBody(req, 32 * 1024);
           if (raw.length) body = JSON.parse(raw.toString('utf8'));
-        } catch { return send(400, { error: 'invalid-opencode-directory-request' }); }
-        try { return send(200, await opencodeJobs.pickDirectory(body?.start), { 'Cache-Control': 'no-store' }); }
-        catch (error: any) { return send(error?.status || 500, { error: error?.message || 'opencode-directory-failed' }); }
+        } catch { return send(400, { error: `invalid-${cliProvider}-directory-request` }); }
+        try { return send(200, await cli.pickDirectory(body?.start), { 'Cache-Control': 'no-store' }); }
+        catch (error: any) { return send(error?.status || 500, { error: error?.message || `${cliProvider}-directory-failed` }); }
       }
-      if (role === 'ext' && parts[0] === 'opencode' && parts[1] === 'jobs') {
+      if (cli && cliProvider && parts[1] === 'worktrees' && parts[2] === 'cleanup' && parts.length === 3) {
+        if (!isWrite) return send(405, { error: 'method-not-allowed' });
+        let body: any = {};
+        try {
+          const raw = await readBody(req, 32 * 1024);
+          if (raw.length) body = JSON.parse(raw.toString('utf8'));
+        } catch { return send(400, { error: `invalid-${cliProvider}-cleanup-request` }); }
+        const keep = Array.isArray(body?.keep) ? body.keep.filter((x: unknown) => typeof x === 'string') : [];
+        return send(200, cli.cleanupWorktrees(keep), { 'Cache-Control': 'no-store' });
+      }
+      if (cli && cliProvider && parts[1] === 'jobs') {
         if (isWrite && parts.length === 2) {
           let body: any;
           try { body = JSON.parse((await readBody(req, 1024 * 1024)).toString('utf8') || '{}'); }
-          catch { return send(400, { error: 'invalid-opencode-job' }); }
-          return send(200, opencodeJobs.start(body), { 'Cache-Control': 'no-store' });
+          catch { return send(400, { error: `invalid-${cliProvider}-job` }); }
+          return send(200, cli.start(body), { 'Cache-Control': 'no-store' });
         }
         if (req.method === 'GET' && parts.length === 3) {
           const id = decodeURIComponent(parts[2]);
           const wait = Number(sp.get('wait') || 0);
           if (!Number.isFinite(wait) || wait <= 0) {
-            const job = opencodeJobs.get(id);
-            return job ? send(200, job, { 'Cache-Control': 'no-store' }) : send(404, { error: 'opencode-job-not-found' });
+            const job = cli.get(id);
+            return job ? send(200, job, { 'Cache-Control': 'no-store' }) : send(404, { error: `${cliProvider}-job-not-found` });
           }
           const controller = new AbortController();
           const onClose = () => controller.abort();
           res.on('close', onClose);
           try {
-            const job = await opencodeJobs.wait(id, Math.min(Math.max(wait, 1), 30_000), controller.signal);
+            const job = await cli.wait(id, Math.min(Math.max(wait, 1), 30_000), controller.signal);
             if (req.destroyed || res.destroyed) return;
-            return job ? send(200, job, { 'Cache-Control': 'no-store' }) : send(404, { error: 'opencode-job-not-found' });
+            return job ? send(200, job, { 'Cache-Control': 'no-store' }) : send(404, { error: `${cliProvider}-job-not-found` });
           } finally { res.off('close', onClose); }
         }
         if (isWrite && parts.length === 4 && parts[3] === 'cancel') {
-          const job = opencodeJobs.cancel(decodeURIComponent(parts[2]));
-          return job ? send(200, job, { 'Cache-Control': 'no-store' }) : send(404, { error: 'opencode-job-not-found' });
+          const job = cli.cancel(decodeURIComponent(parts[2]));
+          return job ? send(200, job, { 'Cache-Control': 'no-store' }) : send(404, { error: `${cliProvider}-job-not-found` });
         }
       }
       if (req.method === 'GET') {
@@ -323,7 +338,7 @@ export async function start() {
     process.exit(1);
   });
   server.listen(cfg.port, '127.0.0.1', () => log(`Listening on ${self}`));
-  const shutdown = async () => { log('Stopping.'); opencodeJobs.shutdown(); server.close(); await pool.close().catch(() => {}); process.exit(0); };
+  const shutdown = async () => { log('Stopping.'); for (const jobs of Object.values(cliJobs)) jobs.shutdown(); server.close(); await pool.close().catch(() => {}); process.exit(0); };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
   return { server, pool, cfg };

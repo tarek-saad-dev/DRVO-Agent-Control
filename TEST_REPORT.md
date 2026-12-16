@@ -1,5 +1,11 @@
 # Test Report - DRVO Agent Control 0.6.1
 
+## Kilo CLI Worker and safe worktree cleanup candidate (v0.6.15 / backend 0.3.11)
+
+- Targeted local checks: backend build, `node --check` for server/service worker/UI, and `node --test tests/backend/opencode.test.mjs tests/unit/relay.test.mjs tests/unit/live-isolation.test.mjs` passed 49/49. Coverage includes the Kilo provider fixture (command, JSON events, explicit model, telemetry off, rate-limit prefix), mixed Supervisor with OpenCode and Kilo workers and reassignment after a Kilo rate limit, and safe cleanup that keeps dirty, unpublished-commit and active worktrees.
+- Live Windows validation: compiled backend probes with real OpenCode and Kilo CLIs completed at $0 cost (`DRVO_LIVE_OC_DIRECT_OK`, `DRVO_LIVE_KILO_DIRECT_OK`), and a mixed relay run with both real CLI workers forwarded both complete replies to the Supervisor. Raw `kilo run --format json --model kilo/upstage/solar-mini-4-5-free` also returned `DRVO_KILO_PROBE_OK` with 0 credentials and cost 0. Kilo docs state free models may log prompts, so validation used non-sensitive prompts only.
+- Outstanding: signed-in Chrome/real ChatGPT conversation validation still needs operator interaction; hosted CI and release publication are tracked separately.
+
 ## v0.6.1 Auto Relay + auto-confirm (this branch)
 
 Ported the bounded Auto Relay onto the 0.6.0 supervised-mission architecture and shipped it as 0.6.1. Verified locally on this machine:
