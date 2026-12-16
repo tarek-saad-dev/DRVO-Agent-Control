@@ -814,7 +814,21 @@ async function main() {
       assert(await loop.locator('[data-opencode-project]').last().inputValue()===projectDir,'OpenCode project directory persisted');
       const storedLinks=await loop.evaluate(async()=>(await chrome.storage.local.get('agentLoop.links'))['agentLoop.links']);
       assert(storedLinks.workers.some(w=>w.type==='opencode'&&w.projectDir===projectDir),'OpenCode project directory stored per worker');
-      return {workers:4,rounds,manualDispatch:true,reconnectedTwice:true,completed:true,stopped:true,openCodeProjectPersisted:true};
+      await loop.click('#add-worker');
+      await loop.locator('.worker-type').last().selectOption('kilo');
+      const kiloDir=path.join(root,'tests','mock');
+      await loop.locator('[data-opencode-project]').last().fill(kiloDir);
+      const modelInput=loop.locator('[data-cli-model]').last();
+      assert(await modelInput.inputValue()==='kilo/upstage/solar-mini-4-5-free','Kilo default free model shown');
+      await modelInput.fill('kilo/z-ai/glm-5.3:free');
+      await loop.waitForFunction(async expected=>{
+        const config=(await chrome.storage.local.get('agentLoop.links'))['agentLoop.links'];
+        return config?.workers?.some(w=>w.type==='kilo'&&w.projectDir===expected&&w.model==='kilo/z-ai/glm-5.3:free');
+      },kiloDir);
+      await loop.reload();
+      await loop.waitForFunction(()=>document.querySelectorAll('.worker').length===6);
+      assert(await loop.locator('[data-cli-model]').last().inputValue()==='kilo/z-ai/glm-5.3:free','Kilo model persisted');
+      return {workers:4,rounds,manualDispatch:true,reconnectedTwice:true,completed:true,stopped:true,openCodeProjectPersisted:true,kiloModelPersisted:true};
     }finally{await msg('relayStop').catch(()=>{});await msg('setSettings',{patch:{liveEnabled:false}}).catch(()=>{});await loop.close().catch(()=>{});for(const p of context.pages())if(p.url().includes('/mock/c/relay-e2e-'))await p.close().catch(()=>{});}
   });
 

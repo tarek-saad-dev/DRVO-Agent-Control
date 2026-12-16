@@ -5,7 +5,8 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   opencodeStart,opencodeAwait,opencodeCancel,opencodeRecover}) {
   let run=null, writeTail=Promise.resolve(), starting=false;
   const jobs=new Map(),timers=new Map(),sampling=new Set(),connections=new Map();
-  const isOpenCode=p=>p?.targetId==='opencode'||p?.type==='opencode';
+  const isOpenCode=p=>['opencode','kilo'].includes(p?.targetId)||['opencode','kilo'].includes(p?.type);
+  const cliId=p=>(p?.targetId==='kilo'||p?.type==='kilo')?'kilo':'opencode';
   const active=()=>run?.status==='running';
   const peers=()=>run?[run.supervisor,...run.workers]:[];
   const find=id=>peers().find(p=>p.id===id);
@@ -126,8 +127,8 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   }
   async function bound(r,p){
     if(isOpenCode(p)){
-      if(!valid(r,p)||p.targetId!=='opencode'||!p.conversationId)return null;
-      return {id:p.id,conversationId:p.conversationId,targetId:'opencode',conversationUrl:p.url,connection:'connected'};
+      if(!valid(r,p)||!isOpenCode(p)||!p.conversationId)return null;
+      return {id:p.id,conversationId:p.conversationId,targetId:cliId(p),conversationUrl:p.url,connection:'connected'};
     }
     const a=await agent(p.id);
     if(!valid(r,p))return null;
@@ -275,7 +276,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       if(typeof p.attemptId!=='string'||!p.attemptId)throw Error('missing-attempt-id');
       p.phase='sending';await persist();if(!valid(r,p))return;
       let result;
-      try{result=await opencodeStart(p,item.text,p.attemptId);}catch{result={status:'unknown',code:'opencode-unavailable'};}
+      try{result=await opencodeStart(p,item.text,p.attemptId);}catch{result={status:'unknown',code:cliId(p)+'-unavailable'};}
       if(!valid(r,p))return;
       if(result?.status==='accepted'&&(result.jobId||result.id)){
         acceptOpenCode(r,p,{jobId:result.jobId||result.id});
@@ -283,21 +284,21 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
         if(valid(r,p))await observe(r,p);
         return;
       }
-      await fail(r,p,result?.code||result?.error||'opencode-start-failed');
+      await fail(r,p,result?.code||result?.error||cliId(p)+'-start-failed');
       return;
     }
     if(p.phase==='waiting-response'){await observe(r,p);return;}
   }
   async function observeOpenCode(r,p){
-    const jobId=p.jobId||p.submittedUserTurnId;
-    if(!jobId){await fail(r,p,'opencode-job-missing');return;}
+    const jobId=p.jobId||p.submittedUserTurnId,provider=cliId(p);
+    if(!jobId){await fail(r,p,provider+'-job-missing');return;}
     let job;
-    try{job=await opencodeAwait(p,jobId);}catch(error){if(valid(r,p))await fail(r,p,String(error?.message||'opencode-unavailable').slice(0,120));return;}
+    try{job=await opencodeAwait(p,jobId);}catch(error){if(valid(r,p))await fail(r,p,String(error?.message||provider+'-unavailable').slice(0,120));return;}
     if(!valid(r,p)||p.phase!=='waiting-response'||p.jobId!==jobId)return;
-    if(job?.status!=='completed'){await fail(r,p,job?.error||job?.code||job?.status||'opencode-failed');return;}
+    if(job?.status!=='completed'){await fail(r,p,job?.error||job?.code||job?.status||provider+'-failed');return;}
     const text=typeof job.reply==='string'?job.reply:null;
-    if(!text||!text.trim()){await fail(r,p,'opencode-empty-reply');return;}
-    const turnKey=job.turnKey||`opencode:${jobId}`;
+    if(!text||!text.trim()){await fail(r,p,provider+'-empty-reply');return;}
+    const turnKey=job.turnKey||`${provider}:${jobId}`;
     if(p.lastTurn===turnKey||await seenReply(p,turnKey)){await fail(r,p,'reply-already-captured');return;}
     if(!valid(r,p))return;
     p.captured={text,turnKey,agentId:p.id,conversationId:p.conversationId,fromAgentId:p.inFlight?.fromAgentId||null,at:now(),

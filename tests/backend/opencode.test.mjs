@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, rm, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { createOpenCodeJobs, DEFAULT_OPENCODE_MODEL } = require('../../backend/dist/opencode.js');
+const { createKiloJobs, DEFAULT_KILO_MODEL } = require('../../backend/dist/kilo.js');
 const { createCliJobs } = require('../../backend/dist/cli-jobs.js');
 const { allowed } = require('../../backend/dist/auth.js');
 
@@ -47,20 +49,24 @@ function spawner(handler) {
 const line = (event) => JSON.stringify(event) + '\n';
 async function tempDir() { return mkdtemp(path.join(tmpdir(), 'drvo-opencode-')); }
 
-test('allowed ext routes include only the native OpenCode job endpoints', () => {
-  assert.equal(allowed('ext', 'POST', '/opencode/jobs'), true);
-  assert.equal(allowed('ext', 'POST', '/opencode/pick-directory'), true);
-  assert.equal(allowed('ext', 'GET', '/opencode/jobs/' + ID1), true);
-  assert.equal(allowed('ext', 'POST', '/opencode/jobs/' + ID1 + '/cancel'), true);
-  assert.equal(allowed('ext', 'GET', '/opencode/jobs'), false);
-  assert.equal(allowed('ext', 'DELETE', '/opencode/jobs/' + ID1), false);
-  assert.equal(allowed('ext', 'POST', '/opencode/jobs/' + ID1), false);
-  assert.equal(allowed('ext', 'POST', '/opencode/jobs/' + ID1 + '/other'), false);
-  // The unpaired UI token can never start or inspect local CLI jobs.
-  assert.equal(allowed('ui', 'POST', '/opencode/jobs'), false);
-  assert.equal(allowed('ui', 'POST', '/opencode/pick-directory'), false);
-  assert.equal(allowed('ui', 'GET', '/opencode/jobs/' + ID1), false);
-  assert.equal(allowed('ui', 'POST', '/opencode/jobs/' + ID1 + '/cancel'), false);
+test('allowed ext routes include only the native OpenCode and Kilo job endpoints', () => {
+  for (const provider of ['opencode', 'kilo']) {
+    assert.equal(allowed('ext', 'POST', `/${provider}/jobs`), true);
+    assert.equal(allowed('ext', 'POST', `/${provider}/pick-directory`), true);
+    assert.equal(allowed('ext', 'POST', `/${provider}/worktrees/cleanup`), true);
+    assert.equal(allowed('ext', 'GET', `/${provider}/jobs/` + ID1), true);
+    assert.equal(allowed('ext', 'POST', `/${provider}/jobs/` + ID1 + '/cancel'), true);
+    assert.equal(allowed('ext', 'GET', `/${provider}/jobs`), false);
+    assert.equal(allowed('ext', 'DELETE', `/${provider}/jobs/` + ID1), false);
+    assert.equal(allowed('ext', 'POST', `/${provider}/jobs/` + ID1), false);
+    assert.equal(allowed('ext', 'POST', `/${provider}/jobs/` + ID1 + '/other'), false);
+    // The unpaired UI token can never start or inspect local CLI jobs.
+    assert.equal(allowed('ui', 'POST', `/${provider}/jobs`), false);
+    assert.equal(allowed('ui', 'POST', `/${provider}/pick-directory`), false);
+    assert.equal(allowed('ui', 'POST', `/${provider}/worktrees/cleanup`), false);
+    assert.equal(allowed('ui', 'GET', `/${provider}/jobs/` + ID1), false);
+    assert.equal(allowed('ui', 'POST', `/${provider}/jobs/` + ID1 + '/cancel'), false);
+  }
 });
 
 test('parses JSON events into the complete reply, session id, tokens and cost and persists them', async () => {
@@ -372,6 +378,100 @@ test('failed jobs are terminal, never retried automatically and empty/failed exi
     empty.start({ attemptId: ID2, prompt: 'Empty' });
     assert.equal((await empty.wait(ID2, 200)).error, 'opencode-empty-reply');
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('Kilo provider runs the kilo CLI with its free model and privacy-safe environment', async () => {
+  const dir = await tempDir(), project = await tempDir();
+  try {
+    const git = (...args) => execFileSync('git', args, { cwd: project, stdio: 'ignore', windowsHide: true });
+    git('init', '-q');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'DRVO Test');
+    await writeFile(path.join(project, 'README.md'), 'fixture\n');
+    git('add', 'README.md');
+    git('commit', '-q', '-m', 'init');
+    const { calls, spawnProcess } = spawner(({ child }) => {
+      child.stdout.emit('data', Buffer.from(
+        line({ type: 'step_start', sessionID: 'ses_kilo', part: { type: 'step-start' } }) +
+        line({ type: 'text', sessionID: 'ses_kilo', part: { type: 'text', text: 'Kilo complete' } }) +
+        line({ type: 'step_finish', sessionID: 'ses_kilo', part: { type: 'finish', cost: 0, tokens: { input: 5, output: 3, reasoning: 0, cache: { read: 1, write: 0 } } } })));
+      child.emit('close', 0, null);
+    });
+    const jobs = createKiloJobs({ dataDir: dir, spawnProcess });
+    jobs.start({ attemptId: ID1, prompt: 'Kilo task', projectDir: project, model: 'kilo/z-ai/glm-5.3:free', workerId: 'kilo-1' });
+    assert.equal(calls[0].command, 'kilo');
+    assert.deepEqual(calls[0].args, ['run', '--format', 'json', '--model', 'kilo/z-ai/glm-5.3:free']);
+    assert.equal(calls[0].opts.env.KILO_TELEMETRY_LEVEL, 'off');
+    assert.equal(calls[0].prompt, 'Kilo task');
+    const done = await jobs.wait(ID1, 500);
+    assert.equal(done.status, 'completed');
+    assert.equal(done.provider, 'kilo');
+    assert.equal(done.reply, 'Kilo complete');
+    assert.equal(done.sessionId, 'ses_kilo');
+    assert.equal(done.tokens.total, 8);
+    assert.equal(done.model, 'kilo/z-ai/glm-5.3:free');
+    assert.equal(done.branch, 'drvo/worker-kilo-1');
+
+    // Default model and explicit rate-limit failure use the Kilo prefix on the same lifecycle.
+    const rate = spawner(({ child }) => {
+      child.stdout.emit('data', Buffer.from(line({ type: 'error', sessionID: 'ses_krate', error: { message: 'Rate limit exceeded (429)' } })));
+    });
+    const limited = createKiloJobs({ dataDir: dir, spawnProcess: rate.spawnProcess });
+    limited.start({ attemptId: ID2, prompt: 'Rate limited', projectDir: project });
+    assert.equal(rate.calls[0].command, 'kilo');
+    assert.deepEqual(rate.calls[0].args, ['run', '--format', 'json', '--model', DEFAULT_KILO_MODEL]);
+    const failed = await limited.wait(ID2, 300);
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.error, 'kilo-rate-limited');
+    assert.equal(failed.reply, null);
+  } finally { await rm(dir, { recursive: true, force: true }); await rm(project, { recursive: true, force: true }); }
+});
+
+test('safe cleanup removes only unused clean worktrees without unpublished commits', async () => {
+  const dir = await tempDir(), repo = await tempDir();
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'ignore', windowsHide: true });
+  const gitOut = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
+  try {
+    git(repo, 'init', '-q');
+    git(repo, 'config', 'user.email', 'test@example.com');
+    git(repo, 'config', 'user.name', 'DRVO Test');
+    await writeFile(path.join(repo, 'README.md'), 'fixture\n');
+    git(repo, 'add', 'README.md');
+    git(repo, 'commit', '-q', '-m', 'init');
+    const { spawnProcess } = spawner(({ child, prompt }) => {
+      if (prompt === 'Active task') return; // stays running
+      queueMicrotask(() => {
+        child.stdout.emit('data', Buffer.from(line({ type: 'text', sessionID: 'ses_cleanup', part: { type: 'text', text: 'ok' } })));
+        child.emit('close', 0, null);
+      });
+    });
+    const jobs = createOpenCodeJobs({ dataDir: dir, spawnProcess });
+    const tree = name => path.join(jobs.worktreesRoot, name);
+    jobs.start({ attemptId: ID1, prompt: 'Clean task', projectDir: repo, workerId: 'worker-clean' });
+    await jobs.wait(ID1, 500);
+    jobs.start({ attemptId: ID2, prompt: 'Dirty task', projectDir: repo, workerId: 'worker-dirty' });
+    await jobs.wait(ID2, 500);
+    await writeFile(path.join(tree('worker-dirty'), 'dirty.txt'), 'keep me\n');
+    jobs.start({ attemptId: ID3, prompt: 'Commit task', projectDir: repo, workerId: 'worker-commit' });
+    await jobs.wait(ID3, 500);
+    await writeFile(path.join(tree('worker-commit'), 'commit.txt'), 'unpublished\n');
+    git(tree('worker-commit'), 'add', 'commit.txt');
+    git(tree('worker-commit'), 'commit', '-q', '-m', 'unpublished worker commit');
+    jobs.start({ attemptId: ID4, prompt: 'Active task', projectDir: repo, workerId: 'worker-active' });
+    assert.equal(existsSync(tree('worker-clean')), true);
+
+    // A configured worker is kept even when clean.
+    assert.deepEqual(jobs.cleanupWorktrees(['worker-clean']).removed, []);
+    const result = jobs.cleanupWorktrees(['worker-active', 'worker-dirty', 'worker-commit']);
+    assert.deepEqual(result.removed, ['worker-clean']);
+    assert.equal(existsSync(tree('worker-clean')), false);
+    assert.notEqual(spawnSync('git', ['-C', repo, 'show-ref', '--verify', '--quiet', 'refs/heads/drvo/worker-clean'], { windowsHide: true }).status, 0);
+    assert.equal(existsSync(path.join(tree('worker-dirty'), 'dirty.txt')), true);
+    assert.equal(existsSync(path.join(tree('worker-commit'), 'commit.txt')), true);
+    assert.equal(gitOut(tree('worker-commit'), 'rev-parse', '--abbrev-ref', 'HEAD'), 'drvo/worker-worker-commit');
+    assert.equal(existsSync(tree('worker-active')), true);
+    jobs.shutdown();
+  } finally { await rm(dir, { recursive: true, force: true }); await rm(repo, { recursive: true, force: true }); }
 });
 
 test('shared CLI lifecycle runs another provider with its own command, parser and error prefix', async () => {

@@ -67,6 +67,7 @@ export interface CliProvider {
   sessionPattern: RegExp;
   maxPromptChars: number;
   rateLimitPattern: RegExp;
+  env?: Record<string, string>;
   buildArgs(job: { model: string; requestedSessionId: string | null }): string[];
   /** Parse one decoded JSON event. Return true when the event signals a rate limit. */
   parseEvent(event: any, state: CliParseState): boolean;
@@ -347,7 +348,7 @@ export function createCliJobs(options: CliOptions, provider: CliProvider) {
     try {
       child = spawnProcess(command, args, {
         cwd: job.workDir,
-        env: { ...process.env, NO_COLOR: '1' },
+        env: { ...process.env, NO_COLOR: '1', ...(provider.env || {}) },
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
         shell,
@@ -607,5 +608,36 @@ export function createCliJobs(options: CliOptions, provider: CliProvider) {
     }
   }
 
-  return { start, get, cancel, wait: waitForJob, pickDirectory, shutdown, jobsDir, workspace, worktreesRoot, provider: pid };
+  // Safe cleanup for unused worker worktrees. Only a clean worktree whose branch
+  // has no commits missing from the project HEAD is removed, and never with force.
+  // Dirty files, untracked files, unpublished commits and active workers are kept.
+  function cleanupWorktrees(keep: string[] = []) {
+    const keepSet = new Set(keep);
+    const removed: string[] = [];
+    let names: string[] = [];
+    try { names = fs.readdirSync(worktreesRoot); } catch { return { removed }; }
+    for (const name of names) {
+      if (!WORKER.test(name) || keepSet.has(name) || activeWorkers.has(name)) continue;
+      const dir = path.join(worktreesRoot, name);
+      try {
+        if (!fs.statSync(dir).isDirectory() || !isGitWorkTree(dir)) continue;
+      } catch { continue; }
+      const branch = workerBranch(name);
+      const status = git(['status', '--porcelain', '--untracked-files=all'], dir, 10_000);
+      if (!status || status.status !== 0 || String(status.stdout || '').trim()) continue;
+      const current = git(['rev-parse', '--abbrev-ref', 'HEAD'], dir, 10_000);
+      if (!current || current.status !== 0 || String(current.stdout || '').trim() !== branch) continue;
+      const projectDir = bindings.workers[name];
+      if (!projectDir || !isGitWorkTree(projectDir)) continue;
+      const contained = git(['merge-base', '--is-ancestor', branch, 'HEAD'], projectDir, 10_000);
+      if (!contained || contained.status !== 0) continue;
+      const removal = git(['worktree', 'remove', dir], projectDir, 30_000);
+      if (!removal || removal.status !== 0 || fs.existsSync(dir)) continue;
+      git(['branch', '-d', branch], projectDir, 10_000);
+      removed.push(name);
+    }
+    return { removed };
+  }
+
+  return { start, get, cancel, wait: waitForJob, pickDirectory, cleanupWorktrees, shutdown, jobsDir, workspace, worktreesRoot, provider: pid };
 }
