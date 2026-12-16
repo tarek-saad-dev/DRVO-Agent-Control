@@ -9,12 +9,15 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { createOpenCodeJobs, DEFAULT_OPENCODE_MODEL } = require('../../backend/dist/opencode.js');
+const { createCliJobs } = require('../../backend/dist/cli-jobs.js');
 const { allowed } = require('../../backend/dist/auth.js');
 
 const ID1 = '11111111-1111-4111-8111-111111111111';
 const ID2 = '22222222-2222-4222-8222-222222222222';
 const ID3 = '33333333-3333-4333-8333-333333333333';
 const ID4 = '44444444-4444-4444-8444-444444444444';
+const ID5 = '55555555-5555-4555-8555-555555555555';
+const ID6 = '66666666-6666-4666-8666-666666666666';
 
 class FakeStdin extends EventEmitter {
   end(data) { this.data = String(data); this.ended = true; this.emit('end'); return this; }
@@ -150,6 +153,9 @@ test('runs in the selected project directory, resumes with --session and selects
     assert.throws(() => jobs.start({ attemptId: ID3, prompt: 'Bad dir', projectDir: path.join(project, 'missing') }), /invalid-opencode-job/);
     assert.throws(() => jobs.start({ attemptId: ID3, prompt: 'Bad dir', projectDir: 'relative-dir' }), /invalid-opencode-job/);
     assert.throws(() => jobs.start({ attemptId: ID3, prompt: 'Bad session', projectDir: project, sessionId: 'bad session' }), /invalid-opencode-job/);
+    const unavailable = jobs.start({ attemptId: ID3, prompt: 'Worker without git', projectDir: project, workerId: 'w1' });
+    assert.equal(unavailable.status, 'failed');
+    assert.equal(unavailable.error, 'opencode-worktree-unavailable');
 
     assert.deepEqual(await jobs.pickDirectory(project), { cancelled: false, path: project });
     assert.equal(pickedStart, project);
@@ -209,50 +215,81 @@ test('parallel jobs run independently and duplicate attempts never spawn again',
   }
 });
 
-test('concurrent workers in one git project run in isolated worktrees that are cleaned up', async () => {
-  const dir = await tempDir(), repo = await tempDir();
-  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'ignore', windowsHide: true });
+test('each worker keeps one stable worktree and branch across tasks and restarts and preserves its work', async () => {
+  const dir = await tempDir(), repo = await tempDir(), other = await tempDir();
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'ignore', windowsHide: true });
+  const gitOut = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
   try {
-    git('init', '-q');
-    git('config', 'user.email', 'test@example.com');
-    git('config', 'user.name', 'DRVO Test');
+    git(repo, 'init', '-q');
+    git(repo, 'config', 'user.email', 'test@example.com');
+    git(repo, 'config', 'user.name', 'DRVO Test');
     await writeFile(path.join(repo, 'README.md'), 'fixture\n');
-    git('add', 'README.md');
-    git('commit', '-q', '-m', 'init');
-    const { calls, spawnProcess } = spawner(() => { /* complete explicitly below */ });
+    git(repo, 'add', 'README.md');
+    git(repo, 'commit', '-q', '-m', 'init');
+    let turn = 0;
+    const { calls, spawnProcess } = spawner(({ child }) => {
+      turn++;
+      child.stdout.emit('data', Buffer.from(
+        line({ type: 'text', sessionID: 'ses_worker_one', part: { type: 'text', text: 'Reply ' + turn } }) +
+        line({ type: 'step_finish', sessionID: 'ses_worker_one', part: { type: 'finish', cost: 0, tokens: { input: 1, output: 1 } } })));
+      child.emit('close', 0, null);
+    });
     const jobs = createOpenCodeJobs({ dataDir: dir, spawnProcess });
-    const first = jobs.start({ attemptId: ID1, prompt: 'First', projectDir: repo });
-    const second = jobs.start({ attemptId: ID2, prompt: 'Second', projectDir: repo });
-    assert.equal(first.status, 'running');
-    assert.equal(second.status, 'running');
-    assert.equal(calls[0].opts.cwd, repo);
-    const isolatedDir = path.join(jobs.worktreesRoot, ID2);
-    assert.equal(calls[1].opts.cwd, isolatedDir);
-    assert.ok(calls[1].opts.cwd !== repo);
-    assert.equal(jobs.get(ID1).isolatedWorktree, false);
-    assert.equal(jobs.get(ID2).isolatedWorktree, true);
-    assert.equal(jobs.get(ID2).workDir, isolatedDir);
-    assert.equal(existsSync(isolatedDir), true);
+    const worktree = path.join(jobs.worktreesRoot, 'worker-1');
+    const branch = 'drvo/worker-worker-1';
+    jobs.start({ attemptId: ID1, prompt: 'First task', projectDir: repo, workerId: 'worker-1' });
+    assert.equal(calls[0].opts.cwd, worktree);
+    assert.equal(jobs.get(ID1).workDir, worktree);
+    assert.equal(jobs.get(ID1).branch, branch);
+    assert.equal(gitOut(worktree, 'rev-parse', '--abbrev-ref', 'HEAD'), branch);
+    const first = await jobs.wait(ID1, 500);
+    assert.equal(first.status, 'completed');
+    assert.equal(first.reply, 'Reply 1');
+    assert.equal(existsSync(worktree), true, 'worker worktree is kept after completion');
 
-    calls[1].child.stdout.emit('data', Buffer.from(
-      line({ type: 'text', sessionID: 'ses_second', part: { type: 'text', text: 'Second complete' } })));
-    calls[1].child.emit('close', 0, null);
-    assert.equal((await jobs.wait(ID2, 200)).reply, 'Second complete');
-    assert.equal(existsSync(isolatedDir), false, 'isolated worktree removed after completion');
-    assert.equal(jobs.get(ID1).status, 'running');
-    assert.equal(existsSync(repo), true);
+    // Dirty files and an unpublished commit in the worker worktree must survive.
+    await writeFile(path.join(worktree, 'dirty.txt'), 'uncommitted\n');
+    await writeFile(path.join(worktree, 'README.md'), 'changed\n');
+    await writeFile(path.join(worktree, 'commit.txt'), 'unpublished\n');
+    git(worktree, 'add', 'commit.txt');
+    git(worktree, 'commit', '-q', '-m', 'unpublished worker commit');
+    const head = gitOut(worktree, 'rev-parse', 'HEAD');
 
-    calls[0].child.stdout.emit('data', Buffer.from(
-      line({ type: 'text', sessionID: 'ses_first', part: { type: 'text', text: 'First complete' } })));
-    calls[0].child.emit('close', 0, null);
-    assert.equal((await jobs.wait(ID1, 200)).reply, 'First complete');
-    const third = jobs.start({ attemptId: ID3, prompt: 'Third', projectDir: repo });
-    assert.equal(third.status, 'running');
-    assert.equal(calls[2].opts.cwd, repo);
-    assert.equal(jobs.get(ID3).isolatedWorktree, false);
-    jobs.shutdown();
-    assert.equal(jobs.get(ID3).status, 'interrupted');
-  } finally { await rm(dir, { recursive: true, force: true }); await rm(repo, { recursive: true, force: true }); }
+    jobs.start({ attemptId: ID2, prompt: 'Second task', projectDir: repo, workerId: 'worker-1', sessionId: first.sessionId });
+    assert.equal(calls[1].opts.cwd, worktree, 'same worktree reused for the next task');
+    assert.equal(calls[1].args.at(-2), '--session');
+    assert.equal(calls[1].args.at(-1), 'ses_worker_one');
+    const second = await jobs.wait(ID2, 500);
+    assert.equal(second.status, 'completed');
+    assert.equal(existsSync(path.join(worktree, 'dirty.txt')), true);
+    assert.equal(gitOut(worktree, 'rev-parse', 'HEAD'), head);
+    assert.equal(gitOut(worktree, 'rev-parse', '--abbrev-ref', 'HEAD'), branch);
+
+    // A second worker in the same project gets its own worktree and branch.
+    jobs.start({ attemptId: ID3, prompt: 'Other worker', projectDir: repo, workerId: 'worker-2' });
+    const otherTree = path.join(jobs.worktreesRoot, 'worker-2');
+    assert.equal(calls[2].opts.cwd, otherTree);
+    assert.notEqual(otherTree, worktree);
+    assert.equal(jobs.get(ID3).branch, 'drvo/worker-worker-2');
+    await jobs.wait(ID3, 500);
+
+    // A backend restart still reuses the same worker worktree and preserves its work.
+    const restarted = createOpenCodeJobs({ dataDir: dir, spawnProcess });
+    restarted.start({ attemptId: ID4, prompt: 'After restart', projectDir: repo, workerId: 'worker-1' });
+    assert.equal(calls[3].opts.cwd, worktree);
+    assert.equal(existsSync(path.join(worktree, 'dirty.txt')), true);
+    assert.equal(gitOut(worktree, 'rev-parse', 'HEAD'), head);
+    const afterRestart = await restarted.wait(ID4, 500);
+    assert.equal(afterRestart.status, 'completed');
+    assert.equal(gitOut(worktree, 'rev-parse', '--abbrev-ref', 'HEAD'), branch);
+    assert.equal(existsSync(path.join(worktree, 'commit.txt')), true);
+    restarted.shutdown();
+    assert.equal(existsSync(path.join(worktree, 'dirty.txt')), true, 'shutdown keeps the worker worktree');
+
+    // A worker and its sessions stay bound to one project directory.
+    assert.throws(() => restarted.start({ attemptId: ID5, prompt: 'Wrong project', projectDir: other, workerId: 'worker-1' }), /opencode-worker-project-mismatch/);
+    assert.throws(() => restarted.start({ attemptId: ID6, prompt: 'Wrong session project', projectDir: other, sessionId: 'ses_worker_one' }), /opencode-session-project-mismatch/);
+  } finally { await rm(dir, { recursive: true, force: true }); await rm(repo, { recursive: true, force: true }); await rm(other, { recursive: true, force: true }); }
 });
 
 test('rate-limit errors fail explicitly without retrying or falling back to another model', async () => {
@@ -335,6 +372,46 @@ test('failed jobs are terminal, never retried automatically and empty/failed exi
     empty.start({ attemptId: ID2, prompt: 'Empty' });
     assert.equal((await empty.wait(ID2, 200)).error, 'opencode-empty-reply');
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('shared CLI lifecycle runs another provider with its own command, parser and error prefix', async () => {
+  const dir = await tempDir(), project = await tempDir();
+  try {
+    const { calls, spawnProcess } = spawner(({ child }) => {
+      child.stdout.emit('data', Buffer.from(
+        'plain preamble\n' +
+        JSON.stringify({ message: 'provider two reply', session: 'ses_other', usage: { in: 3, out: 2 } }) + '\n'));
+      child.emit('close', 0, null);
+    });
+    const provider = {
+      id: 'other', defaultCommand: 'other-cli', commandEnv: 'DRVO_OTHER_BIN', defaultModel: 'other-default',
+      modelEnv: 'DRVO_OTHER_MODEL', modelPattern: /^[a-z0-9-]+$/i, sessionPattern: /^[A-Za-z0-9_-]+$/,
+      maxPromptChars: 1000, rateLimitPattern: /rate limit/i,
+      buildArgs: job => ['run', '--json', job.model],
+      parseEvent: (event, state) => {
+        if (typeof event.message === 'string') state.texts.push(event.message);
+        if (typeof event.session === 'string') state.sessionId = event.session;
+        if (event.usage) {
+          state.tokens.input += event.usage.in;
+          state.tokens.output += event.usage.out;
+          state.tokens.total = state.tokens.input + state.tokens.output;
+        }
+        return false;
+      },
+    };
+    const jobs = createCliJobs({ dataDir: dir, spawnProcess }, provider);
+    assert.equal(jobs.provider, 'other');
+    jobs.start({ attemptId: ID1, prompt: 'Hello provider', projectDir: project });
+    assert.equal(calls[0].command, 'other-cli');
+    assert.deepEqual(calls[0].args, ['run', '--json', 'other-default']);
+    const done = await jobs.wait(ID1, 500);
+    assert.equal(done.status, 'completed');
+    assert.equal(done.provider, 'other');
+    assert.equal(done.reply, 'provider two reply');
+    assert.equal(done.sessionId, 'ses_other');
+    assert.equal(done.tokens.total, 5);
+    assert.equal(existsSync(jobs.worktreesRoot), true);
+  } finally { await rm(dir, { recursive: true, force: true }); await rm(project, { recursive: true, force: true }); }
 });
 
 test('timeout and backend restart become interrupted/failed outcomes without duplicate execution', async () => {

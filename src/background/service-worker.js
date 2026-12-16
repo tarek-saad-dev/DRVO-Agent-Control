@@ -283,8 +283,10 @@ function opencodeDescriptor(entry={}){
   const projectDir=typeof entry.projectDir==='string'?entry.projectDir.trim():'';
   if(!projectDir)throw Error('Choose a project directory for each OpenCode worker.');
   const sessionId=typeof entry.sessionId==='string'&&entry.sessionId.trim()?entry.sessionId.trim():null;
-  const id=crypto.randomUUID();
-  return {type:'opencode',targetId:'opencode',id,conversationId:'opencode:'+id,url:'opencode://worker/'+id,
+  // Keep one stable Worker identity per row so its worktree/branch is reused across runs.
+  const requested=typeof entry.workerId==='string'?entry.workerId.trim():'';
+  const id=/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(requested)?requested:crypto.randomUUID();
+  return {type:'opencode',targetId:'opencode',id,workerId:id,conversationId:'opencode:'+id,url:'opencode://worker/'+id,
     model:OPENCODE_MODEL,projectDir,sessionId};
 }
 async function opencodeRequest(path,options={}){
@@ -299,6 +301,7 @@ async function opencodeRequest(path,options={}){
 async function opencodeStart(peer,prompt,attemptId){
   const start=(async()=>{
     const body={attemptId,prompt,model:peer.model||OPENCODE_MODEL};
+    if(peer.id)body.workerId=peer.id;
     if(peer.projectDir)body.projectDir=peer.projectDir;
     const sessionId=peer.lastJob?.sessionId||peer.sessionId||null;
     if(sessionId)body.sessionId=sessionId;
