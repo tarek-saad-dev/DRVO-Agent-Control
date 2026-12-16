@@ -33,7 +33,6 @@ import { getUpdateNotice } from '../lib/update-notice.js';
 import { createAutoContinue, rolloverText, ROLLOVER_REPLIES } from '../lib/auto-continue.js';
 import { createAutoPilot, AUTOPILOT_LIMITS } from '../lib/auto-pilot.js';
 import { createRelay } from '../lib/relay.js';
-import { AC_LIMITS } from '../lib/auto-continue.js';
 import { agentPayload } from '../lib/sync.js';
 import { pageAgent, SELECTORS } from '../adapters/page-agent.js';
 
@@ -52,7 +51,7 @@ chrome.runtime.onInstalled.addListener(async ({ reason, previousVersion }) => {
     }
   }
 });
-engine.startRecovery();
+const engineRecovery=engine.startRecovery();
 engine.setRecorder(recordEngineEvent);
 addLogSink(recordLog);
 startSync();
@@ -118,6 +117,7 @@ const readinessMonitor = createReadinessMonitor({
   getAgent,
   isBusy: engine.isBusy,
   publish: publishReadiness,
+  turnIdentity: id=>relay.owns(id)&&relay.snapshot()?.supervisor?.id===id,
   onSample: (agentId, sample) => { autoContinue.onSample(agentId, sample); autoPilot.onSample(agentId, sample); void relay.onSample(agentId, sample).catch(console.error); },
   onOrphanHint: () => resyncReadinessSoon(),
 });
@@ -201,7 +201,7 @@ async function captureLastReply(agentId, afterUserTurnId) {
     ...(afterUserTurnId === undefined ? {} : { afterUserTurnId, waitForReplyMs:12000 }),
   }]);
   return out?.status === 'ok' && typeof out.text === 'string' && out.text.trim()
-    ? { text: out.text, turnKey: out.turnKey || null, truncated: !!out.truncated, ...(afterUserTurnId === undefined ? {} : { afterUserTurnId: out.afterUserTurnId }) } : afterUserTurnId === undefined ? null : {code:out?.code||'no-replies-found'};
+    ? { text: out.text, turnKey: out.turnKey || null, truncated: !!out.truncated, ...(out.originalChars?{originalChars:out.originalChars}:{}), ...(afterUserTurnId === undefined ? {} : { afterUserTurnId: out.afterUserTurnId }) } : afterUserTurnId === undefined ? null : {code:out?.code||'no-replies-found'};
 }
 
 async function queueCapturedReply(agentId,entry) {
@@ -266,9 +266,10 @@ const autoPilot = createAutoPilot({
 });
 autoPilot.ready().then(() => autoPilot.kick()).catch(console.error);
 
-// Agent Loop is only a bounded relay between two explicitly selected conversations.
+// Agent Loop: one supervisor and independent worker conversations.
 // Existing Auto Continue and Task Management retain ownership of their own agents.
-const RELAY_KEY = 'agentLoop';
+const RELAY_KEY = 'agentLoop.v2';
+const LEGACY_RELAY_KEY = 'agentLoop';
 // Reserve only the selected agents during setup; ordinary sends remain concurrent
 // so the existing command engine rejects duplicate in-flight requests.
 const relayPreparing = new Set();
@@ -282,8 +283,11 @@ async function relayConflict(id){
   return ['running','paused'].includes(runs[id]?.status)||engine.isBusy(id)||pendingOperatorSends.has(id)||hasOpenTask(await getOrch(),id);
 }
 const relay = createRelay({
-  load:async()=> (await chrome.storage.session.get(RELAY_KEY))[RELAY_KEY],
-  save:r=>chrome.storage.session.set({[RELAY_KEY]:r}),
+  load:async()=> (await chrome.storage.local.get(RELAY_KEY))[RELAY_KEY] || (await chrome.storage.session.get(LEGACY_RELAY_KEY))[LEGACY_RELAY_KEY],
+  save:async r=>{
+    await chrome.storage.local.set({[RELAY_KEY]:r});
+    await chrome.storage.session.remove(LEGACY_RELAY_KEY);
+  },
   agent:getAgent,
   check:async(r,peer,a)=>{
     if(await currentUpdateHold()||inlineUpdateAction)return 'update-pending';
@@ -298,18 +302,35 @@ const relay = createRelay({
     const waitMs=LIMITS.liveMinIntervalMs-(Date.now()-(a.lastLiveSubmitAt||0));
     return waitMs>0?{reason:'live-rate-limited',waitMs}:{};
   },
-  send:async(id,command)=>{
+  newAttemptId:()=>crypto.randomUUID(),
+  recoverVerified:async(peer,attemptId)=>{
+    await engineRecovery;
+    const a=await getAgent(peer.id);
+    if(!a||a.review||a.conversationId!==peer.conversationId||a.targetId!==peer.targetId||a.lastAction?.type!=='submitted')return null;
+    const entries=(await chrome.storage.local.get('log')).log||[];
+    const receipt=entries.findLast(x=>x.event==='submission.verified'&&x.agentId===peer.id&&x.data?.relayAttemptId===attemptId);
+    return receipt?.data?.submittedUserTurnId?receipt.data:null;
+  },
+  send:async(id,command,attemptId)=>{
     await storageGuard();
-    if(!relay.owns(id))return {status:'stopped',code:'operator'};
+    if(!relay.owns(id)||!relay.canSend(id))return {status:'stopped',code:'operator'};
     const a=await getAgent(id);
     if(!a||a.review||await relayConflict(id))return {status:'rejected',code:'agent-used-by-another-workflow'};
     const adapter=adapterForTarget(a.targetId);
     if(!['unattendedSubmission','readResponse','agentCommunication'].every(c=>supports(adapter?.id,c)))return {status:'rejected',code:'capability-changed'};
     if(a.targetId==='chatgpt'&&!(await getSettings()).liveEnabled)return {status:'rejected',code:'live-disabled'};
     if(await currentUpdateHold()||inlineUpdateAction)return {status:'rejected',code:'update-pending'};
-    if(!relay.owns(id))return {status:'stopped',code:'operator'};
+    if(!relay.owns(id)||!relay.canSend(id))return {status:'stopped',code:'operator'};
     // Same engine, same verification and long-message bound; never flatten a reply.
-    return engine.submit(id,command,{liveConfirmed:true,preparedMission:true,relayPaste:true},chromeAdapter);
+    return engine.submit(id,command,{liveConfirmed:true,preparedMission:true,relayPaste:true,relayAttemptId:attemptId},chromeAdapter);
+  },
+  reconnect:async(peer,stillActive)=>{
+    if(!stillActive()||engine.isBusy(peer.id))return false;
+    const a=await getAgent(peer.id);
+    if(!a||a.review||a.conversationId!==peer.conversationId||a.targetId!==peer.targetId||!sameConversation(a.conversationUrl,peer.url))return false;
+    if(a.targetId==='chatgpt'&&!(await getSettings()).liveEnabled)return false;
+    if(!stillActive())return false;
+    await restoreAgentTab(peer.id,{activate:false,stillActive});return stillActive();
   },
   sample:id=>readinessMonitor.sampleNow(id),
   capture:(id,afterUserTurnId)=>captureLastReply(id,afterUserTurnId),
@@ -319,34 +340,43 @@ const relay = createRelay({
   cancelSend:id=>engine.stop(id),
   log:(event,msg)=>log(event,msg),
   settleMs:4000,
-  roundLimit:AC_LIMITS.cyclesMax,
 });
-relay.ready().then(()=>readinessMonitor.sync()).then(()=>relay.kick()).catch(console.error);
+relay.ready().then(async()=>{
+  if(relay.active())for(const peer of [relay.snapshot().supervisor,...relay.snapshot().workers]){
+    const a=await getAgent(peer.id);
+    const tab=a&&await chromeAdapter.getTab(a.tabId);
+    if(a&&(!tab||!sameConversation(tab.pendingUrl||tab.url||'',peer.url)))await updateAgent(a.id,{connection:'tab-closed'});
+  }
+  await readinessMonitor.sync();await relay.kick();
+}).catch(console.error);
 
 async function assertRelayFree(id){
   await relay.ready();
   if(relayPreparing.has(id)||relay.owns(id))throw Error('Stop Agent Loop before using this conversation in another workflow.');
 }
-async function prepareRelayPair(supervisorUrl,workerUrl){
-  const urls=[supervisorUrl,workerUrl].map(classifyUrl);
-  if(urls.some(u=>!u.ok))throw Error('Enter two valid conversation links.');
-  if(urls[0].targetId!==urls[1].targetId)throw Error('Both chats must use the same supported adapter.');
-  assertChatProjectPair(urls[0].canonicalUrl,urls[1].canonicalUrl);
+async function prepareRelayTeam(supervisorUrl,workerUrls,existingSupervisor=null){
+  if(!Array.isArray(workerUrls)||!workerUrls.length)throw Error('Enter at least one worker conversation link.');
+  const urls=[supervisorUrl,...workerUrls].map(classifyUrl);
+  if(urls.some(u=>!u.ok))throw Error('Enter valid conversation links.');
+  if(urls.some((u,i)=>urls.slice(0,i).some(v=>sameConversation(v,u))))throw Error('Choose distinct conversations.');
+  if(urls.some(u=>u.targetId!==urls[0].targetId))throw Error('All chats must use the same supported adapter.');
+  for(const u of urls.slice(1))assertChatProjectPair(urls[0].canonicalUrl,u.canonicalUrl);
   if(urls[0].targetId==='chatgpt'&&!(await getSettings()).liveEnabled)throw Error('Enable Live sends in Settings first.');
   const registry=await getAgents(), peers=[];
-  // Validate both links and any existing ownership before registering anything.
-  for(const u of urls){
+  // Validate the team and existing ownership before registering anything.
+  for(const u of existingSupervisor?urls.slice(1):urls){
     const adapter=adapterForTarget(u.targetId);
     if(!['unattendedSubmission','readResponse','agentCommunication'].every(c=>supports(adapter?.id,c)))throw Error('Unsupported conversation adapter.');
     if(!(await chromeAdapter.hasPermission(u.canonicalUrl)))throw Error('Grant site access in Settings first.');
     const reg=registry.find(a=>sameConversation(a.conversationUrl,u));
+    if(reg&&relay.owns(reg.id))throw Error('Conversation already belongs to Agent Loop.');
     if(reg)relayPreparing.add(reg.id);
     if(reg&&(reg.review||await relayConflict(reg.id)))throw Error('A selected chat has an active task, Auto Continue run or needs review.');
     const tabs=await chromeAdapter.findTabsByCanonicalUrl(u.canonicalUrl);
     if(tabs.length>1)throw Error('Close duplicate tabs for the selected conversation.');
     peers.push({u,reg,tab:tabs[0]||null});
   }
-  const result=[];
+  const result=existingSupervisor?[existingSupervisor]:[];
   for(let i=0;i<peers.length;i++){
     const {u,reg}=peers[i];
     const tab=peers[i].tab||await chromeAdapter.openConversation(u.canonicalUrl);
@@ -354,7 +384,7 @@ async function prepareRelayPair(supervisorUrl,workerUrl){
     if(tab.discarded||tab.frozen)throw Error('Open the discarded or frozen conversation first.');
     const actual=classifyUrl(tab.url||tab.pendingUrl||'');
     const loading=tab.status!=='complete'||!sameConversation(tab.url||'',u);
-    let a=reg||await addAgent({name:i===0?'Loop Supervisor':'Loop Worker',project:'Agent Loop',
+    let a=reg||await addAgent({name:!existingSupervisor&&i===0?'Loop Supervisor':'Loop Worker',project:'Agent Loop',
       environment:'Test',url:u.canonicalUrl,tabId:tab.id,source:'agent-loop'});
     relayPreparing.add(a.id);
     if(await relayConflict(a.id))throw Error('A selected chat has an active task or submission.');
@@ -366,7 +396,7 @@ async function prepareRelayPair(supervisorUrl,workerUrl){
     if(!await enqueue('agent.upsert',agentPayload(a),'relay-agent:'+a.id+':'+crypto.randomUUID()))throw Error('agent-sync-queue-failed');
     result.push({id:a.id,conversationId:a.conversationId,targetId:a.targetId,url:a.conversationUrl});
   }
-  assertChatProjectPair(result[0].url,result[1].url);
+  for(const peer of result.slice(1))assertChatProjectPair(result[0].url,peer.url);
   return result;
 }
 
@@ -534,7 +564,7 @@ async function isIdleForUpdate() {
 
 // Serialize only the commands that can acquire a mission/Auto Continue agent.
 let missionModeTail = Promise.resolve();
-const missionModeCommands = new Set(['createTask','updateTask','acStart','acResume','bindProjectChat','prepareWorkflow','relayStart','assignAgent','replaceConversation','removeAgent']);
+const missionModeCommands = new Set(['createTask','updateTask','acStart','acResume','bindProjectChat','prepareWorkflow','relayStart','relayAddWorkers','assignAgent','replaceConversation','removeAgent']);
 function withMissionMode(fn) {
   const next = missionModeTail.then(fn);
   missionModeTail = next.catch(()=>{});
@@ -1055,11 +1085,12 @@ const orchHandlers = {
 
 // Operator-only recovery. The existing command policy and Auto Continue engine remain unchanged.
 const recoverConversation = createConversationRecovery(chromeAdapter);
-async function restoreAgentTab(agentId) {
+async function restoreAgentTab(agentId,{activate=true,stillActive=()=>true}={}) {
   const a = await getAgent(agentId);
   if (!a) throw Error('agent-not-found');
   if (engine.isBusy(agentId)) throw Error('agent-busy');
   const result = await recoverConversation(a, async b => {
+    if(!stillActive())throw Error('relay-stopped');
     const updated = await updateAgent(agentId, current => {
       if (current.conversationId !== a.conversationId || current.targetId !== a.targetId) throw Error('binding-changed');
       return { tabId: b.tabId, connection: b.connection, conversationUrl: b.conversationUrl };
@@ -1068,7 +1099,7 @@ async function restoreAgentTab(agentId) {
     syncAvailability(updated);
     await syncReadiness(updated);
     await log('binding.restored', b.opened ? 'Saved conversation reopened' : 'Saved conversation focused', { agentId });
-  });
+  },{activate,stillActive});
   // The completion event can occur during the registry write. Recheck once, without polling.
   const latest = await getAgent(agentId);
   if (latest?.tabId === result.tabId && latest.connection === 'tab-loading') await finishRecoveredTab(latest);
@@ -1126,13 +1157,25 @@ async function dispatchUnitSend({ agentId, unitId, command, preparedText, liveCo
 
 const handlers = {
   async relayStatus(){await relay.ready();return relay.snapshot();},
-  async relayStart({supervisorUrl,workerUrl}){
+  async relayStart({supervisorUrl,workerUrl,workerUrls}){
     await relay.ready();if(relay.active())throw Error('Agent Loop is already running.');
     await storageGuard();
     try{
-      const [supervisor,worker]=await prepareRelayPair(supervisorUrl,workerUrl);
-      return await relay.start(supervisor,worker);
+      const [supervisor,...workers]=await prepareRelayTeam(supervisorUrl,workerUrls??[workerUrl]);
+      return await relay.start(supervisor,workers);
     }finally{relayPreparing.clear();}
+  },
+  async relayAddWorkers({workerUrls}){
+    await relay.ready();const current=relay.snapshot();
+    if(!relay.active()||!current)throw Error('Agent Loop is not running.');
+    await storageGuard();
+    try{
+      const [, ...workers]=await prepareRelayTeam(current.supervisor.url,workerUrls,current.supervisor);
+      return await relay.addWorkers(workers);
+    }finally{relayPreparing.clear();}
+  },
+  async relaySupervisorMessage({text}){
+    await storageGuard();return relay.supervisorMessage(text);
   },
   async relayStop(){return relay.stop();},
   async bindProjectChat({projectId,role,name,tabId,expectedUrl}) {

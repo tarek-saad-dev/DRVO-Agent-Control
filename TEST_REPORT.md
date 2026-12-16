@@ -711,3 +711,15 @@ Operator screenshots show Restart & Apply closing Workspace and requiring the de
 
 ### v0.6.14 candidate — integrated automatic extension update
 Reconciled automatic extension installation with the merged Workspace reopening path. Both manual and unattended packaged fixtures now require an actual automatically reopened Workspace, retained storage, consumed deployment intent, and exactly one install. The unattended fixture never clicks Install or Reload. CI and real-host release/install evidence are pending. No production or signer change.
+
+### Multi-worker engine candidate
+Added deterministic mock tests for three-worker routing, parallel dispatch while another worker is awaiting submission verification, idle worker, FIFO reassignment, result forwarding, and isolated uncertain-send recovery. Existing single-worker tests remain unchanged. First hosted run #744: 277 passed, 1 failed (old single-worker static guard signatures), 1 skipped. Updated the static assertions without weakening the live-send guards, added an independent sending-phase guard and staged-reply recovery / FIFO / premature completion test. All 12 relay test bodies passed in an isolated JavaScript run using the exact candidate source and deterministic mock timers (not the full Node suite). The existing full-regression CI step now also runs on engine changes without a release-version bump. Subsequent hosted CI is required; no live installation claimed.
+
+### Supervisor Communication Protocol candidate
+Engine-only protocol extension. Deterministic integration covers parallel dispatch/reassignment, idle worker, complete raw results, status, invalid command recovery, worker requests and additions, queued owner input, completion and interrupted verified capture. All 15 relay test bodies passed in isolated JavaScript with mock timers before the receipt recovery change; hosted CI and live installation are not claimed.
+
+### Runtime integration candidate
+22 relay test bodies passed in an isolated JavaScript fixture using deterministic mock timers, including 6 new cases for manual turns, reconnection, offline completion, receipt lookup and explicit oversize errors. Full hosted CI and real browser restart/live verification remain required.
+
+### Agent Loop UI integration candidate
+PR #59 interface and local mock scenario integrated selectively into PR #60 without replacing its runtime. Coverage includes three workers, manual Supervisor dispatch, parallel reports, active-page reload, fourth worker, repeated exact-tab reconnect, completion and Stop. PR #59 run #752 failed the pre-existing browser reliability alert assertion; PR #60 run #753 passed Clean build. New combined CI and live Chrome evidence remain pending.
