@@ -354,3 +354,175 @@ test('oversize worker reply is explicitly reported without forwarding a partial 
   assert.equal(f.stored.filter(([id])=>id==='b').length,1);
   await f.relay.stop();
 });
+
+function opencodeFixture(saved=null,opts={}){
+  const sup={id:'s',conversationId:'supervisor',targetId:'mock',url:'mock:s',phase:'idle',queue:[],reason:null};
+  const oc={type:'opencode',targetId:'opencode',id:'oc1',conversationId:'opencode:oc1',url:'opencode://worker/oc1',model:'opencode/deepseek-v4.1-flash-free'};
+  const sent=[],stored=[],starts=[],awaits=[],cancels=[],recovers=[],replies={},samples={},timers=new Map();
+  let state=saved,seq=0,awaitImpl=opts.awaitImpl;
+  const relay=createRelay({load:async()=>state,save:async r=>{state=structuredClone(r);},
+    agent:async id=>id===sup.id?sup:null,check:async()=>null,gate:async()=>({}),
+    sample:async()=>samples.s||{status:'READY'},
+    send:async(id,text)=>{sent.push([id,text]);return {status:'verified',detail:{submittedUserTurnId:'u'+sent.length,generatingIndicator:true}};},
+    capture:async(id,afterUserTurnId)=>({afterUserTurnId,...replies[id]}),
+    storeReply:async(id,r)=>stored.push([id,r]),seenReply:async()=>false,cancelSend:()=>{},
+    newAttemptId:()=>opts.attemptId?opts.attemptId():(seq++===0?'attempt-supervisor':'attempt-opencode-'+seq),
+    opencodeStart:async(peer,prompt,attemptId)=>{starts.push([peer.id,prompt,attemptId]);return {status:'accepted',jobId:attemptId};},
+    opencodeAwait:async(peer,jobId)=>{
+      awaits.push([peer.id,jobId]);
+      if(awaitImpl)return awaitImpl(peer,jobId);
+      return {id:jobId,status:'completed',reply:'OpenCode result\nline2',sessionId:'ses_oc',tokens:{input:12,output:5,reasoning:2,cache:{read:3,write:0},total:19},cost:0.012,model:peer.model};
+    },
+    opencodeCancel:async(peer)=>{cancels.push({id:peer.id,jobId:peer.jobId||null,attemptId:peer.attemptId||null});return {status:'cancelled'};},
+    opencodeRecover:async(peer,attemptId)=>{recovers.push([peer.id,attemptId]);return opts.recover?opts.recover(peer,attemptId):null;},
+    settleMs:1,schedule:fn=>{timers.set(++seq,fn);return seq;},unschedule:id=>timers.delete(id)});
+  const fire=async()=>{for(const [id,fn] of [...timers]){timers.delete(id);fn();}await relay.kick();};
+  const answer=async(id,text,turnKey)=>{replies[id]={text,turnKey};await relay.onSample(id,samples[id]||{status:'READY'});await fire();};
+  return {relay,sup,oc,sent,stored,starts,awaits,cancels,recovers,replies,samples,timers,fire,answer,state:()=>state};
+}
+
+test('ChatGPT Supervisor dispatches to a native OpenCode worker and relays one complete reply',async()=>{
+  const f=opencodeFixture();await f.relay.start(f.sup,[f.oc]);await f.relay.kick();
+  assert.deepEqual(f.sent.map(([id])=>id),['s']);
+  await f.answer('s',JSON.stringify({action:'dispatch',tasks:[{workerId:'oc1',text:'Run native job'}]}),'s1');
+  assert.equal(f.starts.length,1);assert.deepEqual(f.starts[0].slice(0,2),['oc1','Run native job']);
+  const jobId=f.starts[0][2];
+  assert.deepEqual(f.awaits,[['oc1',jobId]]);
+  assert.deepEqual(f.sent[1],['s','Worker oc1:\nOpenCode result\nline2']);
+  const ocStored=f.stored.filter(([id])=>id==='oc1');
+  assert.equal(ocStored.length,1);
+  const saved=ocStored[0][1];
+  assert.equal(saved.text,'OpenCode result\nline2');assert.equal(saved.openCode,true);assert.equal(saved.jobId,jobId);
+  assert.equal(saved.sessionId,'ses_oc');assert.equal(saved.tokens.total,19);assert.equal(saved.cost,0.012);
+  assert.equal(saved.agentId,'oc1');assert.equal(saved.conversationId,'opencode:oc1');
+  const snap=f.relay.snapshot();
+  assert.equal(snap.status,'running');assert.equal(snap.workers[0].phase,'idle');
+  assert.equal(snap.workers[0].lastTurn,'opencode:'+jobId);
+  assert.equal(snap.workers[0].lastJob.jobId,jobId);assert.equal(snap.workers[0].lastJob.sessionId,'ses_oc');
+  assert.equal(snap.workers[0].lastJob.cost,0.012);assert.equal(snap.workers[0].lastJob.tokens.total,19);
+  assert.equal(f.starts.length,1);
+  await f.relay.stop();
+});
+
+test('OpenCode worker cancellation is awaited and late replies are never forwarded',async()=>{
+  const f=opencodeFixture();f.samples.s={status:'READY'};
+  // The long-poll stays pending until stop cancels the backend job.
+  let release;
+  const pending=new Promise(resolve=>{release=resolve;});
+  const started=[];
+  let timerSeq=0;
+  const relay=createRelay({load:async()=>null,save:async()=>{},agent:async id=>id==='s'?f.sup:null,
+    check:async()=>null,gate:async()=>({}),sample:async()=>({status:'READY'}),
+    send:async(id,text)=>{started.push([id,text]);return {status:'verified',detail:{submittedUserTurnId:'u'+started.length,generatingIndicator:true}};},
+    capture:async(id,a)=>({afterUserTurnId:a,...f.replies[id]}),storeReply:async()=>{},seenReply:async()=>false,cancelSend:()=>{},
+    newAttemptId:()=>'attempt-cancel',settleMs:1,
+    opencodeStart:async(peer,prompt,attemptId)=>{f.starts.push([peer.id,prompt,attemptId]);return {status:'accepted',jobId:attemptId};},
+    opencodeAwait:async(peer,jobId)=>{f.awaits.push([peer.id,jobId]);return pending;},
+    opencodeCancel:async(peer)=>{f.cancels.push({id:peer.id,jobId:peer.jobId||null,attemptId:peer.attemptId||null});release({status:'cancelled'});return {status:'cancelled'};},
+    opencodeRecover:async()=>null,schedule:fn=>{f.timers.set(++timerSeq,fn);return timerSeq;},unschedule:id=>f.timers.delete(id)});
+  f.relay=relay;
+  await relay.start(f.sup,[f.oc]);
+  // Drive the supervisor's kickoff through the first scheduled capture timer.
+  await new Promise(resolve=>setImmediate(resolve));
+  f.replies.s={text:JSON.stringify({action:'dispatch',tasks:[{workerId:'oc1',text:'Cancel me'}]}),turnKey:'s1'};
+  for(const [id,fn] of [...f.timers]){f.timers.delete(id);fn();}
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(f.starts.length,1);
+  // Wait until the OpenCode job is actually awaited before stopping the relay.
+  while(!f.awaits.length)await new Promise(resolve=>setImmediate(resolve));
+  const stopped=await relay.stop();
+  assert.equal(stopped.status,'stopped');
+  assert.equal(f.cancels.length,1);assert.equal(f.cancels[0].jobId,'attempt-cancel');
+  release({status:'completed',reply:'late reply'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(!f.stored.some(([id])=>id==='oc1'));
+  assert.ok(!f.sent.some(([,text])=>text.includes('late reply')));
+});
+
+test('restart recovers a persisted OpenCode job by attempt id without starting a duplicate',async()=>{
+  const lane=p=>({...p,phase:'idle',queue:[],reason:null,generationSeen:false});
+  const oc=lane({type:'opencode',targetId:'opencode',id:'oc1',conversationId:'opencode:oc1',url:'opencode://worker/oc1'});
+  oc.phase='sending';oc.attemptId='attempt-persisted';oc.queue=[{text:'Persisted task',fromAgentId:'s'}];oc.inFlight=null;
+  const recoveredJob={id:'attempt-persisted',status:'completed',reply:'Recovered OpenCode reply',sessionId:'ses_recovered',
+    tokens:{input:1,output:1,reasoning:0,cache:{read:0,write:0},total:2},cost:0.002,model:'opencode/deepseek-v4.1-flash-free'};
+  const f=opencodeFixture({status:'running',supervisor:lane({id:'s',conversationId:'supervisor',targetId:'mock',url:'mock:s'}),
+    workers:[oc],sends:1,rounds:0,protocolMode:true,workerRequests:[]},{
+    recover:async()=>recoveredJob,
+    awaitImpl:async()=>recoveredJob,
+  });
+  await f.relay.ready();
+  await f.relay.kick();
+  assert.deepEqual(f.recovers,[['oc1','attempt-persisted']]);
+  assert.equal(f.starts.length,0,'no new job was started');
+  assert.equal(f.awaits.length,1);assert.equal(f.awaits[0][1],'attempt-persisted');
+  assert.deepEqual(f.sent,[['s','Worker oc1:\nRecovered OpenCode reply']]);
+  assert.equal(f.state().workers[0].phase,'idle');
+  assert.equal(f.state().workers[0].lastJob.sessionId,'ses_recovered');
+  await f.relay.stop();
+});
+
+test('two native OpenCode workers run in parallel and persist independent complete replies',async()=>{
+  const sup={id:'s',conversationId:'supervisor',targetId:'mock',url:'mock:s',phase:'idle',queue:[],reason:null};
+  const oc=(id)=>({type:'opencode',targetId:'opencode',id,conversationId:'opencode:'+id,url:'opencode://worker/'+id,model:'opencode/deepseek-v4.1-flash-free'});
+  const sent=[],stored=[],starts=[],awaits=[],pending=new Map(),timers=new Map();
+  let state=null,seq=0,attempt=0,awake=false;
+  const dispatch=JSON.stringify({action:'dispatch',tasks:[{workerId:'oc1',text:'Native task one'},{workerId:'oc2',text:'Native task two'}]});
+  const relay=createRelay({load:async()=>state,save:async r=>{state=structuredClone(r);},
+    agent:async id=>id==='s'?sup:null,check:async()=>null,gate:async()=>({}),sample:async()=>({status:'READY'}),
+    send:async(id,text)=>{sent.push([id,text]);return {status:'verified',detail:{submittedUserTurnId:'u'+sent.length,generatingIndicator:true}};},
+    capture:async(id,a)=>({afterUserTurnId:a,text:dispatch,turnKey:'s1'}),
+    storeReply:async(id,r)=>stored.push([id,r]),seenReply:async()=>false,cancelSend:()=>{},
+    newAttemptId:()=>'00000000-0000-4000-8000-'+String(++attempt).padStart(12,'0'),
+    opencodeStart:async(peer,prompt,attemptId)=>{starts.push([peer.id,prompt,attemptId]);return {status:'accepted',jobId:attemptId};},
+    opencodeAwait:(peer,jobId)=>{awaits.push([peer.id,jobId]);return new Promise(resolve=>pending.set(peer.id+':'+jobId,resolve));},
+    opencodeCancel:async()=>{},opencodeRecover:async()=>null,
+    schedule:fn=>{timers.set(++seq,fn);return seq;},unschedule:id=>timers.delete(id)});
+  await relay.start(sup,[oc('oc1'),oc('oc2')]);
+  await relay.kick();
+  for(const [id,fn] of [...timers]){timers.delete(id);fn();}
+  const tick=async()=>new Promise(resolve=>setImmediate(resolve));
+  for(let i=0;i<40&&!awake;i++){await tick();if(starts.length===2&&awaits.length===2)awake=true;}
+  assert.deepEqual(starts.map(x=>x[0]),['oc1','oc2']);
+  assert.deepEqual(starts.map(x=>x[1]),['Native task one','Native task two']);
+  assert.notEqual(starts[0][2],starts[1][2]);
+  assert.deepEqual(awaits.map(x=>x[0]),['oc1','oc2']);
+  const resolveJob=(peer,jobId,text)=>pending.get(peer+':'+jobId)({id:jobId,status:'completed',reply:text,
+    sessionId:'ses_'+peer,tokens:{input:2,output:1,reasoning:0,cache:{read:0,write:0},total:3},cost:0.001,model:'opencode/deepseek-v4.1-flash-free'});
+  resolveJob('oc1',starts[0][2],'OC one');
+  resolveJob('oc2',starts[1][2],'OC two');
+  const native=()=>stored.filter(([id])=>id==='oc1'||id==='oc2');
+  for(let i=0;i<60&&native().length<2;i++)await tick();
+  for(let i=0;i<40;i++){const s=JSON.stringify(state);if(s.includes('Worker oc1:\\nOC one')&&s.includes('Worker oc2:\\nOC two'))break;await tick();}
+  assert.equal(native().length,2);
+  const one=stored.find(([id])=>id==='oc1')?.[1],two=stored.find(([id])=>id==='oc2')?.[1];
+  assert.equal(one.text,'OC one');assert.equal(two.text,'OC two');
+  assert.equal(one.jobId,starts[0][2]);assert.equal(two.jobId,starts[1][2]);
+  assert.equal(one.sessionId,'ses_oc1');assert.equal(two.sessionId,'ses_oc2');
+  const stateText=JSON.stringify(state);
+  assert.ok(stateText.includes('Worker oc1:\\nOC one'));
+  assert.ok(stateText.includes('Worker oc2:\\nOC two'));
+  const snap=relay.snapshot();
+  assert.equal(snap.workers[0].lastJob.reply,undefined);
+  assert.equal(snap.workers[0].lastJob.jobId,starts[0][2]);
+  assert.equal(snap.workers[0].lastJob.sessionId,'ses_oc1');
+  assert.equal(snap.workers[1].lastJob.jobId,starts[1][2]);
+  assert.equal(starts.length,2,'no duplicate starts');
+  await relay.stop();
+});
+
+test('restart marks an OpenCode send without a backend receipt as blocked and never resends',async()=>{
+  const lane=p=>({...p,phase:'idle',queue:[],reason:null,generationSeen:false});
+  const oc=lane({type:'opencode',targetId:'opencode',id:'oc1',conversationId:'opencode:oc1',url:'opencode://worker/oc1'});
+  oc.phase='sending';oc.attemptId='attempt-missing';oc.queue=[{text:'Uncertain task',fromAgentId:'s'}];
+  const f=opencodeFixture({status:'running',supervisor:lane({id:'s',conversationId:'supervisor',targetId:'mock',url:'mock:s'}),
+    workers:[oc],sends:1,rounds:0,protocolMode:true,workerRequests:[]});
+  await f.relay.ready();
+  await f.relay.kick();
+  assert.deepEqual(f.recovers,[['oc1','attempt-missing']]);
+  assert.equal(f.starts.length,0);
+  assert.equal(f.state().workers[0].phase,'blocked');
+  assert.equal(f.state().workers[0].reason,'interrupted-operation; check conversation');
+  assert.equal(f.sent.length,0);
+  assert.equal(f.cancels.length,1);
+  await f.relay.stop();
+});

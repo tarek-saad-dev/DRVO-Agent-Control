@@ -8,6 +8,7 @@ import { loadConfig, Config } from './config';
 import { releaseReceiver } from './release-receiver';
 import { workspaceFile } from './runtime-files';
 import { localUpdateCenter } from './update-center';
+import { createOpenCodeJobs } from './opencode';
 import { connect, Pool } from './db';
 import { applyEvents, SyncEvent } from './sync';
 import { health, listAgents, agentMessages, agentContext } from './queries';
@@ -74,6 +75,7 @@ export async function start() {
   const tokens = loadTokens(cfg.dataDir);
   const receiveRelease = releaseReceiver(cfg.dataDir);
   const updates = localUpdateCenter(cfg.dataDir, cfg.port);
+  const opencodeJobs = createOpenCodeJobs({ dataDir: cfg.dataDir });
   const pairing = new Pairing();
   let extSeenAt: number | null = null;
   log(`DRVO backend ${VERSION} connected to ${cfg.server}/${cfg.database} (schema ${m.version}).`);
@@ -132,6 +134,36 @@ export async function start() {
         return send(200, { results });
       }
       const sp = url.searchParams;
+      // Native OpenCode CLI jobs: fixed local executable, validated prompt/model, durable receipts.
+      // Only the paired extension role may call these routes (checked above and in auth.ts).
+      if (role === 'ext' && parts[0] === 'opencode' && parts[1] === 'jobs') {
+        if (isWrite && parts.length === 2) {
+          let body: any;
+          try { body = JSON.parse((await readBody(req, 1024 * 1024)).toString('utf8') || '{}'); }
+          catch { return send(400, { error: 'invalid-opencode-job' }); }
+          return send(200, opencodeJobs.start(body), { 'Cache-Control': 'no-store' });
+        }
+        if (req.method === 'GET' && parts.length === 3) {
+          const id = decodeURIComponent(parts[2]);
+          const wait = Number(sp.get('wait') || 0);
+          if (!Number.isFinite(wait) || wait <= 0) {
+            const job = opencodeJobs.get(id);
+            return job ? send(200, job, { 'Cache-Control': 'no-store' }) : send(404, { error: 'opencode-job-not-found' });
+          }
+          const controller = new AbortController();
+          const onClose = () => controller.abort();
+          res.on('close', onClose);
+          try {
+            const job = await opencodeJobs.wait(id, Math.min(Math.max(wait, 1), 30_000), controller.signal);
+            if (req.destroyed || res.destroyed) return;
+            return job ? send(200, job, { 'Cache-Control': 'no-store' }) : send(404, { error: 'opencode-job-not-found' });
+          } finally { res.off('close', onClose); }
+        }
+        if (isWrite && parts.length === 4 && parts[3] === 'cancel') {
+          const job = opencodeJobs.cancel(decodeURIComponent(parts[2]));
+          return job ? send(200, job, { 'Cache-Control': 'no-store' }) : send(404, { error: 'opencode-job-not-found' });
+        }
+      }
       if (req.method === 'GET') {
         if (url.pathname === '/system') return send(200, { backendVersion: VERSION, schemaVersion: m.version, pairingOpen: pairing.isOpen(), provider: await AI.providerGet(pool), ...(await O.systemInfo(pool)) });
         if (parts[0] === 'agents' && parts[2] === 'init-prompt' && parts.length === 3) return send(200, await O.initPrompt(pool, decodeURIComponent(parts[1])));
@@ -281,7 +313,7 @@ export async function start() {
     process.exit(1);
   });
   server.listen(cfg.port, '127.0.0.1', () => log(`Listening on ${self}`));
-  const shutdown = async () => { log('Stopping.'); server.close(); await pool.close().catch(() => {}); process.exit(0); };
+  const shutdown = async () => { log('Stopping.'); opencodeJobs.shutdown(); server.close(); await pool.close().catch(() => {}); process.exit(0); };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
   return { server, pool, cfg };
