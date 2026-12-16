@@ -274,6 +274,78 @@ const LEGACY_RELAY_KEY = 'agentLoop';
 // so the existing command engine rejects duplicate in-flight requests.
 const relayPreparing = new Set();
 const pendingOperatorSends = new Map();
+// Native OpenCode CLI workers run through the existing local backend. The relay attempt id is
+// also the backend job id (idempotency key), so a restart can only recover the same job.
+const OPENCODE_MODEL = 'opencode/deepseek-v4.1-flash-free';
+const opencodeStarts = new Map();
+function isOpenCodePeer(peer){return peer?.targetId==='opencode'||peer?.type==='opencode';}
+function opencodeDescriptor(entry={}){
+  const projectDir=typeof entry.projectDir==='string'?entry.projectDir.trim():'';
+  if(!projectDir)throw Error('Choose a project directory for each OpenCode worker.');
+  const sessionId=typeof entry.sessionId==='string'&&entry.sessionId.trim()?entry.sessionId.trim():null;
+  // Keep one stable Worker identity per row so its worktree/branch is reused across runs.
+  const requested=typeof entry.workerId==='string'?entry.workerId.trim():'';
+  const id=/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(requested)?requested:crypto.randomUUID();
+  return {type:'opencode',targetId:'opencode',id,workerId:id,conversationId:'opencode:'+id,url:'opencode://worker/'+id,
+    model:OPENCODE_MODEL,projectDir,sessionId};
+}
+async function opencodeRequest(path,options={}){
+  const r=await bfetch(path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});
+  if(!r.ok){
+    let code='opencode-backend-'+r.status;
+    try{const body=await r.json();if(typeof body?.error==='string')code=body.error;}catch{}
+    throw Object.assign(new Error(code),{status:r.status});
+  }
+  return r.json();
+}
+async function opencodeStart(peer,prompt,attemptId){
+  const start=(async()=>{
+    const body={attemptId,prompt,model:peer.model||OPENCODE_MODEL};
+    if(peer.id)body.workerId=peer.id;
+    if(peer.projectDir)body.projectDir=peer.projectDir;
+    const sessionId=peer.lastJob?.sessionId||peer.sessionId||null;
+    if(sessionId)body.sessionId=sessionId;
+    let job;
+    try{job=await opencodeRequest('/opencode/jobs',{method:'POST',body:JSON.stringify(body)});}
+    catch(error){
+      if(error?.status===400||error?.status===409)return {status:'failed',code:error.message};
+      throw error;
+    }
+    if(job?.status==='running'||job?.status==='completed')return {status:'accepted',jobId:job.id};
+    return {status:'failed',code:job?.error||job?.status||'opencode-start-failed'};
+  })();
+  opencodeStarts.set(attemptId,start);
+  try{return await start;}finally{if(opencodeStarts.get(attemptId)===start)opencodeStarts.delete(attemptId);}
+}
+async function opencodeAwait(peer,jobId){
+  for(;;){
+    if(!relay.owns(peer.id))return {status:'cancelled'};
+    const job=await opencodeRequest('/opencode/jobs/'+encodeURIComponent(jobId)+'?wait=25000',{cache:'no-store'});
+    if(job?.status!=='running')return job;
+    if(!relay.owns(peer.id))return {status:'cancelled'};
+  }
+}
+async function opencodeCancel(peer){
+  const id=peer.phase==='sending'?(peer.attemptId||peer.jobId):(peer.jobId||peer.submittedUserTurnId||peer.attemptId);
+  if(!id)return;
+  const pending=opencodeStarts.get(id);
+  if(pending)await pending.catch(()=>{});
+  try{await bfetch('/opencode/jobs/'+encodeURIComponent(id)+'/cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});}catch{}
+}
+async function opencodeRecover(peer,attemptId){
+  try{
+    const r=await bfetch('/opencode/jobs/'+encodeURIComponent(attemptId),{cache:'no-store'});
+    if(r.status===404||!r.ok)return null;
+    return await r.json();
+  }catch{return null;}
+}
+async function storeRelayReply(agentId,entry){
+  // OpenCode workers are synthetic lanes with no registry agent or SQL outbox row. The complete
+  // reply, session id, tokens and cost live in the backend's durable job receipt; the relay
+  // checkpoint keeps the job id and metadata. Never queue it as a fake agent reply.
+  if(entry?.openCode&&String(entry.conversationId||'').startsWith('opencode:'))return;
+  await storeReply(agentId,entry);
+}
 function hasOpenTask(o,id){
   return Object.values(o.state.tasks).some(t=>t.id===t.rootId && (t.agentId===id||t.supervisorId===id) &&
     !['accepted','cancelled'].includes(o.rootStatus(t.id)));
@@ -291,6 +363,7 @@ const relay = createRelay({
   agent:getAgent,
   check:async(r,peer,a)=>{
     if(await currentUpdateHold()||inlineUpdateAction)return 'update-pending';
+    if(a.targetId==='opencode')return null;
     if(await relayConflict(peer.id))return 'agent-used-by-another-workflow';
     if(a.targetId==='chatgpt'&&!(await getSettings()).liveEnabled)return 'live-disabled';
     const b=await resolveBinding(a,chromeAdapter);
@@ -336,13 +409,18 @@ const relay = createRelay({
   capture:(id,afterUserTurnId)=>captureLastReply(id,afterUserTurnId),
   seenReply:async(peer,turnKey)=>(((await chrome.storage.local.get(REPLIES_KEY))[REPLIES_KEY]||{})[peer.id]||[])
     .some(r=>r.conversationId===peer.conversationId&&r.turnKey===turnKey),
-  storeReply,
+  storeReply:storeRelayReply,
   cancelSend:id=>engine.stop(id),
+  opencodeStart,
+  opencodeAwait,
+  opencodeCancel,
+  opencodeRecover,
   log:(event,msg)=>log(event,msg),
   settleMs:4000,
 });
 relay.ready().then(async()=>{
   if(relay.active())for(const peer of [relay.snapshot().supervisor,...relay.snapshot().workers]){
+    if(isOpenCodePeer(peer))continue;
     const a=await getAgent(peer.id);
     const tab=a&&await chromeAdapter.getTab(a.tabId);
     if(a&&(!tab||!sameConversation(tab.pendingUrl||tab.url||'',peer.url)))await updateAgent(a.id,{connection:'tab-closed'});
@@ -356,15 +434,25 @@ async function assertRelayFree(id){
 }
 async function prepareRelayTeam(supervisorUrl,workerUrls,existingSupervisor=null){
   if(!Array.isArray(workerUrls)||!workerUrls.length)throw Error('Enter at least one worker conversation link.');
-  const urls=[supervisorUrl,...workerUrls].map(classifyUrl);
-  if(urls.some(u=>!u.ok))throw Error('Enter valid conversation links.');
+  const supervisor=classifyUrl(supervisorUrl);
+  const entries=workerUrls.map(entry=>{
+    if(entry&&typeof entry==='object'&&entry.type==='opencode')return {opencode:true,descriptor:opencodeDescriptor(entry)};
+    const raw=typeof entry==='object'?entry?.url:entry;
+    return {opencode:false,u:classifyUrl(String(raw||''))};
+  });
+  if(!supervisor.ok||entries.some(e=>!e.opencode&&!e.u.ok))throw Error('Enter valid conversation links.');
+  const urls=[supervisor,...entries.filter(e=>!e.opencode).map(e=>e.u)];
   if(urls.some((u,i)=>urls.slice(0,i).some(v=>sameConversation(v,u))))throw Error('Choose distinct conversations.');
   if(urls.some(u=>u.targetId!==urls[0].targetId))throw Error('All chats must use the same supported adapter.');
   for(const u of urls.slice(1))assertChatProjectPair(urls[0].canonicalUrl,u.canonicalUrl);
   if(urls[0].targetId==='chatgpt'&&!(await getSettings()).liveEnabled)throw Error('Enable Live sends in Settings first.');
   const registry=await getAgents(), peers=[];
+  const allEntries=[{opencode:false,u:supervisor,supervisor:true},...entries];
+  let chatCount=0;
   // Validate the team and existing ownership before registering anything.
-  for(const u of existingSupervisor?urls.slice(1):urls){
+  for(const entry of (existingSupervisor?allEntries.slice(1):allEntries)){
+    if(entry.opencode)continue;
+    const u=entry.u;
     const adapter=adapterForTarget(u.targetId);
     if(!['unattendedSubmission','readResponse','agentCommunication'].every(c=>supports(adapter?.id,c)))throw Error('Unsupported conversation adapter.');
     if(!(await chromeAdapter.hasPermission(u.canonicalUrl)))throw Error('Grant site access in Settings first.');
@@ -374,17 +462,20 @@ async function prepareRelayTeam(supervisorUrl,workerUrls,existingSupervisor=null
     if(reg&&(reg.review||await relayConflict(reg.id)))throw Error('A selected chat has an active task, Auto Continue run or needs review.');
     const tabs=await chromeAdapter.findTabsByCanonicalUrl(u.canonicalUrl);
     if(tabs.length>1)throw Error('Close duplicate tabs for the selected conversation.');
-    peers.push({u,reg,tab:tabs[0]||null});
+    const name=!existingSupervisor&&chatCount===0?'Loop Supervisor':'Loop Worker';
+    chatCount++;
+    peers.push({entry,u,reg,tab:tabs[0]||null,name});
   }
-  const result=existingSupervisor?[existingSupervisor]:[];
-  for(let i=0;i<peers.length;i++){
-    const {u,reg}=peers[i];
-    const tab=peers[i].tab||await chromeAdapter.openConversation(u.canonicalUrl);
+  const built=new Map();
+  for(const peer of peers){
+    const {entry,u,reg,tab:found}=peer;
+    let tab=found;
+    if(!tab)tab=await chromeAdapter.openConversation(u.canonicalUrl);
     if(!tab||!sameConversation(tab.pendingUrl||tab.url||'',u))throw Error('Could not open the exact conversation.');
     if(tab.discarded||tab.frozen)throw Error('Open the discarded or frozen conversation first.');
     const actual=classifyUrl(tab.url||tab.pendingUrl||'');
     const loading=tab.status!=='complete'||!sameConversation(tab.url||'',u);
-    let a=reg||await addAgent({name:!existingSupervisor&&i===0?'Loop Supervisor':'Loop Worker',project:'Agent Loop',
+    let a=reg||await addAgent({name:peer.name,project:'Agent Loop',
       environment:'Test',url:u.canonicalUrl,tabId:tab.id,source:'agent-loop'});
     relayPreparing.add(a.id);
     if(await relayConflict(a.id))throw Error('A selected chat has an active task or submission.');
@@ -394,9 +485,14 @@ async function prepareRelayTeam(supervisorUrl,workerUrls,existingSupervisor=null
     // Same SQL outbox; enqueue the parent before any captured reply.
     a=await getAgent(a.id);
     if(!await enqueue('agent.upsert',agentPayload(a),'relay-agent:'+a.id+':'+crypto.randomUUID()))throw Error('agent-sync-queue-failed');
-    result.push({id:a.id,conversationId:a.conversationId,targetId:a.targetId,url:a.conversationUrl});
+    built.set(entry,{id:a.id,conversationId:a.conversationId,targetId:a.targetId,url:a.conversationUrl});
   }
-  for(const peer of result.slice(1))assertChatProjectPair(result[0].url,peer.url);
+  const result=existingSupervisor?[existingSupervisor]:[];
+  for(const entry of (existingSupervisor?entries:allEntries)){
+    if(entry.opencode)result.push({...entry.descriptor});
+    else result.push(built.get(entry));
+  }
+  for(const peer of result.slice(1))if(!isOpenCodePeer(peer))assertChatProjectPair(result[0].url,peer.url);
   return result;
 }
 
@@ -1178,6 +1274,9 @@ const handlers = {
     await storageGuard();return relay.supervisorMessage(text);
   },
   async relayStop(){return relay.stop();},
+  async opencodePickDirectory({start}={}){
+    return opencodeRequest('/opencode/pick-directory',{method:'POST',body:JSON.stringify(typeof start==='string'&&start.trim()?{start:start.trim()}:{})});
+  },
   async bindProjectChat({projectId,role,name,tabId,expectedUrl}) {
     const verify=async()=>{
       const tab=await chromeAdapter.getTab(tabId);
