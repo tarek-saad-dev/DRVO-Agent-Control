@@ -136,6 +136,16 @@ export async function start() {
       const sp = url.searchParams;
       // Native OpenCode CLI jobs: fixed local executable, validated prompt/model, durable receipts.
       // Only the paired extension role may call these routes (checked above and in auth.ts).
+      if (role === 'ext' && parts[0] === 'opencode' && parts[1] === 'pick-directory' && parts.length === 2) {
+        if (!isWrite) return send(405, { error: 'method-not-allowed' });
+        let body: any = {};
+        try {
+          const raw = await readBody(req, 32 * 1024);
+          if (raw.length) body = JSON.parse(raw.toString('utf8'));
+        } catch { return send(400, { error: 'invalid-opencode-directory-request' }); }
+        try { return send(200, await opencodeJobs.pickDirectory(body?.start), { 'Cache-Control': 'no-store' }); }
+        catch (error: any) { return send(error?.status || 500, { error: error?.message || 'opencode-directory-failed' }); }
+      }
       if (role === 'ext' && parts[0] === 'opencode' && parts[1] === 'jobs') {
         if (isWrite && parts.length === 2) {
           let body: any;

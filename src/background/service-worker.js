@@ -279,9 +279,13 @@ const pendingOperatorSends = new Map();
 const OPENCODE_MODEL = 'opencode/deepseek-v4.1-flash-free';
 const opencodeStarts = new Map();
 function isOpenCodePeer(peer){return peer?.targetId==='opencode'||peer?.type==='opencode';}
-function opencodeDescriptor(){
+function opencodeDescriptor(entry={}){
+  const projectDir=typeof entry.projectDir==='string'?entry.projectDir.trim():'';
+  if(!projectDir)throw Error('Choose a project directory for each OpenCode worker.');
+  const sessionId=typeof entry.sessionId==='string'&&entry.sessionId.trim()?entry.sessionId.trim():null;
   const id=crypto.randomUUID();
-  return {type:'opencode',targetId:'opencode',id,conversationId:'opencode:'+id,url:'opencode://worker/'+id,model:OPENCODE_MODEL};
+  return {type:'opencode',targetId:'opencode',id,conversationId:'opencode:'+id,url:'opencode://worker/'+id,
+    model:OPENCODE_MODEL,projectDir,sessionId};
 }
 async function opencodeRequest(path,options={}){
   const r=await bfetch(path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});
@@ -294,7 +298,16 @@ async function opencodeRequest(path,options={}){
 }
 async function opencodeStart(peer,prompt,attemptId){
   const start=(async()=>{
-    const job=await opencodeRequest('/opencode/jobs',{method:'POST',body:JSON.stringify({attemptId,prompt,model:peer.model||OPENCODE_MODEL})});
+    const body={attemptId,prompt,model:peer.model||OPENCODE_MODEL};
+    if(peer.projectDir)body.projectDir=peer.projectDir;
+    const sessionId=peer.lastJob?.sessionId||peer.sessionId||null;
+    if(sessionId)body.sessionId=sessionId;
+    let job;
+    try{job=await opencodeRequest('/opencode/jobs',{method:'POST',body:JSON.stringify(body)});}
+    catch(error){
+      if(error?.status===400||error?.status===409)return {status:'failed',code:error.message};
+      throw error;
+    }
     if(job?.status==='running'||job?.status==='completed')return {status:'accepted',jobId:job.id};
     return {status:'failed',code:job?.error||job?.status||'opencode-start-failed'};
   })();
@@ -420,7 +433,7 @@ async function prepareRelayTeam(supervisorUrl,workerUrls,existingSupervisor=null
   if(!Array.isArray(workerUrls)||!workerUrls.length)throw Error('Enter at least one worker conversation link.');
   const supervisor=classifyUrl(supervisorUrl);
   const entries=workerUrls.map(entry=>{
-    if(entry&&typeof entry==='object'&&entry.type==='opencode')return {opencode:true,descriptor:opencodeDescriptor()};
+    if(entry&&typeof entry==='object'&&entry.type==='opencode')return {opencode:true,descriptor:opencodeDescriptor(entry)};
     const raw=typeof entry==='object'?entry?.url:entry;
     return {opencode:false,u:classifyUrl(String(raw||''))};
   });
@@ -1258,6 +1271,9 @@ const handlers = {
     await storageGuard();return relay.supervisorMessage(text);
   },
   async relayStop(){return relay.stop();},
+  async opencodePickDirectory({start}={}){
+    return opencodeRequest('/opencode/pick-directory',{method:'POST',body:JSON.stringify(typeof start==='string'&&start.trim()?{start:start.trim()}:{})});
+  },
   async bindProjectChat({projectId,role,name,tabId,expectedUrl}) {
     const verify=async()=>{
       const tab=await chromeAdapter.getTab(tabId);

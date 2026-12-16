@@ -12,7 +12,8 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   const owns=id=>active()&&!!find(id);
   const canSend=id=>owns(id)&&find(id).phase==='sending';
   const valid=(r,p)=>run===r&&active()&&p.phase!=='blocked';
-  const lane=peer=>({...peer,lastUserTurnId:null,queue:[],phase:'idle',reason:null,generationSeen:false,submittedUserTurnId:null,inFlight:null,lastTurn:null,captured:null});
+  const lane=peer=>({...peer,lastUserTurnId:null,queue:[],phase:'idle',reason:null,generationSeen:false,submittedUserTurnId:null,inFlight:null,lastTurn:null,captured:null,
+    sessionId:peer?.sessionId||peer?.lastJob?.sessionId||null});
   const busy=p=>p.phase!=='idle'||p.queue.length>0;
   const roster=r=>r.workers.map(({id,url,phase,reason,queue})=>({workerId:id,url,phase,reason,queued:queue.length}));
   const legacyPeer=()=>run?.workers.length===1?(busy(run.supervisor)?run.supervisor:run.workers[0]):run?.supervisor;
@@ -450,7 +451,11 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       targets.add(r.supervisor);r.rounds++;
     }
     p.lastTurn=reply.turnKey;p.captured=null;p.inFlight=null;p.submittedUserTurnId=null;
-    if(reply.openCode)p.lastJob={jobId:reply.jobId||reply.turnKey,sessionId:reply.sessionId||null,tokens:reply.tokens||null,cost:reply.cost??null,model:reply.model||null,finishedAt:now()};
+    if(reply.openCode){
+      const sessionId=reply.sessionId||p.sessionId||null;
+      p.sessionId=sessionId;
+      p.lastJob={jobId:reply.jobId||reply.turnKey,sessionId,tokens:reply.tokens||null,cost:reply.cost??null,model:reply.model||null,finishedAt:now()};
+    }
     p.jobId=null;p.generationSeen=false;p.reason=null;p.phase=p.queue.length?'waiting-send':'idle';
     // Consume the captured turn and enqueue all destinations in one checkpoint.
     await persist();

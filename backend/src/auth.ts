@@ -37,7 +37,8 @@ export function allowed(role: Role, method: string, pathname: string): boolean {
   const parts = pathname.split('/').filter(Boolean);
   if (role === 'ext') {
     if (method === 'POST') return pathname === '/sync' || pathname === '/files' || pathname === '/updates/extension/job' ||
-      pathname === '/opencode/jobs' || /^\/opencode\/jobs\/[0-9a-f-]{36}\/cancel$/i.test(pathname);
+      pathname === '/opencode/jobs' || pathname === '/opencode/pick-directory' ||
+      /^\/opencode\/jobs\/[0-9a-f-]{36}\/cancel$/i.test(pathname);
     if (method === 'GET' && ['/updates/extension', '/updates/extension/job'].includes(pathname)) return true;
     if (method === 'GET' && /^\/opencode\/jobs\/[0-9a-f-]{36}$/i.test(pathname)) return true;
     if (method === 'GET' && pathname === '/evidence/github/commit') return true;

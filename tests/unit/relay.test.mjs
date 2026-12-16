@@ -367,7 +367,7 @@ function opencodeFixture(saved=null,opts={}){
     capture:async(id,afterUserTurnId)=>({afterUserTurnId,...replies[id]}),
     storeReply:async(id,r)=>stored.push([id,r]),seenReply:async()=>false,cancelSend:()=>{},
     newAttemptId:()=>opts.attemptId?opts.attemptId():(seq++===0?'attempt-supervisor':'attempt-opencode-'+seq),
-    opencodeStart:async(peer,prompt,attemptId)=>{starts.push([peer.id,prompt,attemptId]);return {status:'accepted',jobId:attemptId};},
+    opencodeStart:async(peer,prompt,attemptId)=>{starts.push([peer.id,prompt,attemptId,peer.lastJob?.sessionId||peer.sessionId||null]);return {status:'accepted',jobId:attemptId};},
     opencodeAwait:async(peer,jobId)=>{
       awaits.push([peer.id,jobId]);
       if(awaitImpl)return awaitImpl(peer,jobId);
@@ -402,6 +402,68 @@ test('ChatGPT Supervisor dispatches to a native OpenCode worker and relays one c
   assert.equal(snap.workers[0].lastJob.cost,0.012);assert.equal(snap.workers[0].lastJob.tokens.total,19);
   assert.equal(f.starts.length,1);
   await f.relay.stop();
+});
+
+test('OpenCode worker reuses its persisted session id for the next task assigned to that worker',async()=>{
+  let turn=0;
+  const f=opencodeFixture(null,{awaitImpl:async(peer,jobId)=>{
+    turn++;
+    return {id:jobId,status:'completed',reply:'Turn '+turn,sessionId:'ses_worker_session',
+      tokens:{input:2,output:1,reasoning:0,cache:{read:0,write:0},total:3},cost:0.001*turn,model:peer.model};
+  }});
+  await f.relay.start(f.sup,[f.oc]);
+  await f.relay.kick();
+  await f.answer('s',JSON.stringify({action:'dispatch',tasks:[{workerId:'oc1',text:'First native task'}]}),'s1');
+  assert.equal(f.starts.length,1);
+  assert.equal(f.starts[0][3],null);
+  assert.equal(f.state().workers[0].lastJob.sessionId,'ses_worker_session');
+  assert.equal(f.state().workers[0].sessionId,'ses_worker_session');
+  await f.answer('s',JSON.stringify({action:'dispatch',tasks:[{workerId:'oc1',text:'Second native task'}]}),'s2');
+  assert.equal(f.starts.length,2);
+  assert.deepEqual(f.starts.map(x=>x[1]),['First native task','Second native task']);
+  assert.equal(f.starts[1][3],'ses_worker_session');
+  assert.equal(f.awaits.length,2);
+  assert.ok(f.sent.some(([id,text])=>id==='s'&&text.includes('Worker oc1:\nTurn 1')));
+  assert.ok(f.sent.some(([id,text])=>id==='s'&&text.includes('Worker oc1:\nTurn 2')));
+  await f.relay.stop();
+  const saved=f.state();
+  assert.equal(saved.workers[0].sessionId,'ses_worker_session');
+  assert.equal(saved.workers[0].lastJob.sessionId,'ses_worker_session');
+});
+
+test('persisted session id is still reused after a relay restart',async()=>{
+  const idle=p=>({...p,phase:'idle',queue:[],reason:null,generationSeen:false,submittedUserTurnId:null,inFlight:null,lastTurn:null,captured:null});
+  const supervisor=idle({id:'s',conversationId:'supervisor',targetId:'mock',url:'mock:s',lastUserTurnId:'u1'});
+  supervisor.phase='waiting-response';supervisor.submittedUserTurnId='u1';supervisor.generationSeen=true;
+  const oc=idle({type:'opencode',targetId:'opencode',id:'oc1',conversationId:'opencode:oc1',url:'opencode://worker/oc1',
+    model:'opencode/deepseek-v4.1-flash-free',sessionId:'ses_persisted',lastJob:{sessionId:'ses_persisted',jobId:'old-job'}});
+  const f=opencodeFixture({status:'running',supervisor,workers:[oc],sends:1,rounds:0,workerRequests:[],protocolMode:true},{
+    awaitImpl:async(peer,jobId)=>({id:jobId,status:'completed',reply:'Resumed session reply',sessionId:'ses_persisted',
+      tokens:{input:2,output:1,reasoning:0,cache:{read:0,write:0},total:3},cost:0.001,model:peer.model}),
+  });
+  await f.relay.ready();
+  await f.relay.kick();
+  await f.answer('s',JSON.stringify({action:'dispatch',tasks:[{workerId:'oc1',text:'Task after restart'}]}),'s1');
+  assert.equal(f.starts.length,1);
+  assert.equal(f.starts[0][1],'Task after restart');
+  assert.equal(f.starts[0][3],'ses_persisted');
+  await f.relay.stop();
+});
+
+test('OpenCode rate-limit failure is reported explicitly and never retried or switched to another model',async()=>{
+  const f=opencodeFixture(null,{awaitImpl:async(peer,jobId)=>({
+    id:jobId,status:'failed',error:'opencode-rate-limited',reply:null,sessionId:'ses_rate_limited',model:peer.model,
+  })});
+  await f.relay.start(f.sup,[f.oc]);
+  await f.relay.kick();
+  await f.answer('s',JSON.stringify({action:'dispatch',tasks:[{workerId:'oc1',text:'Rate limited task'}]}),'s1');
+  const snap=f.relay.snapshot();
+  assert.equal(snap.status,'stopped');
+  assert.equal(snap.reason,'opencode-rate-limited');
+  assert.equal(f.starts.length,1);
+  assert.equal(f.awaits.length,1);
+  assert.equal(f.stored.filter(([id])=>id==='oc1').length,0);
+  assert.ok(!f.sent.some(([,text])=>text.includes('OpenCode result')));
 });
 
 test('OpenCode worker cancellation is awaited and late replies are never forwarded',async()=>{

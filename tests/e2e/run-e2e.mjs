@@ -799,7 +799,22 @@ async function main() {
       await loop.click('#action');await wait(async()=>{const r=await status();return r?.status==='running'&&r.supervisor.phase==='idle';},'restart kickoff complete');
       await loop.click('#action');await wait(async()=> (await status()).status==='stopped','Stop persisted');
       await loop.reload();await loop.waitForFunction(()=>document.getElementById('status').textContent==='Stopped'&&document.querySelectorAll('[data-worker]').length===4);
-      return {workers:4,rounds,manualDispatch:true,reconnectedTwice:true,completed:true,stopped:true};
+      await loop.click('#add-worker');
+      await loop.locator('.worker-type').last().selectOption('opencode');
+      const projectDir=path.join(root,'tests','mock');
+      const projectInput=loop.locator('[data-opencode-project]').last();
+      await projectInput.waitFor();
+      await projectInput.fill(projectDir);
+      await loop.waitForFunction(async expected=>{
+        const config=(await chrome.storage.local.get('agentLoop.links'))['agentLoop.links'];
+        return config?.workers?.some(w=>w.type==='opencode'&&w.projectDir===expected);
+      },projectDir);
+      await loop.reload();
+      await loop.waitForFunction(()=>document.querySelectorAll('.worker').length===5);
+      assert(await loop.locator('[data-opencode-project]').last().inputValue()===projectDir,'OpenCode project directory persisted');
+      const storedLinks=await loop.evaluate(async()=>(await chrome.storage.local.get('agentLoop.links'))['agentLoop.links']);
+      assert(storedLinks.workers.some(w=>w.type==='opencode'&&w.projectDir===projectDir),'OpenCode project directory stored per worker');
+      return {workers:4,rounds,manualDispatch:true,reconnectedTwice:true,completed:true,stopped:true,openCodeProjectPersisted:true};
     }finally{await msg('relayStop').catch(()=>{});await msg('setSettings',{patch:{liveEnabled:false}}).catch(()=>{});await loop.close().catch(()=>{});for(const p of context.pages())if(p.url().includes('/mock/c/relay-e2e-'))await p.close().catch(()=>{});}
   });
 
