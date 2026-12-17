@@ -32,7 +32,17 @@ test('failed job never automatically retries',async()=>{
   jobs.start(b);await new Promise(r=>setImmediate(r));assert.equal(jobs.status().state,'failed');jobs.start(b);assert.equal(count,1);
 });
 
-const {useCachedUpdateStatus}=require('../../backend/dist/update-center.js');
+const {mkdtemp,rm}=require('node:fs/promises');const {tmpdir}=require('node:os');const path=require('node:path');
+const {localUpdateCenter,useCachedUpdateStatus}=require('../../backend/dist/update-center.js');
+test('automatic update selection accepts the Windows backend and rejects unknown components',async()=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'drvo-auto-'));
+  try{
+    const center=localUpdateCenter(dir,1);
+    assert.deepEqual(await center.setAutomatic(['windows-backend','windows-bridge','workspace']),{ok:true});
+    await assert.rejects(center.setAutomatic(['extension']),/invalid-automatic-update-selection/);
+    await assert.rejects(center.setAutomatic(['vps-backend']),/invalid-automatic-update-selection/);
+  }finally{await rm(dir,{recursive:true,force:true});}
+});
 test('shared discovery cache is short and explicit refresh is rate bounded',()=>{
   assert.equal(useCachedUpdateStatus(44_999,false),true);
   assert.equal(useCachedUpdateStatus(45_000,false),false);

@@ -1,10 +1,10 @@
 # Test Report - DRVO Agent Control 0.6.1
 
-## Kilo CLI Worker and safe worktree cleanup candidate (v0.6.15 / backend 0.3.11)
+## Windows backend update activation fix candidate (v0.6.16 / backend 0.3.12)
 
-- Targeted local checks: backend build, `node --check` for server/service worker/UI, and `node --test tests/backend/opencode.test.mjs tests/unit/relay.test.mjs tests/unit/live-isolation.test.mjs` passed 49/49. Coverage includes the Kilo provider fixture (command, JSON events, explicit model, telemetry off, rate-limit prefix), mixed Supervisor with OpenCode and Kilo workers and reassignment after a Kilo rate limit, and safe cleanup that keeps dirty, unpublished-commit and active worktrees.
-- Live Windows validation: compiled backend probes with real OpenCode and Kilo CLIs completed at $0 cost (`DRVO_LIVE_OC_DIRECT_OK`, `DRVO_LIVE_KILO_DIRECT_OK`), and a mixed relay run with both real CLI workers forwarded both complete replies to the Supervisor. Raw `kilo run --format json --model kilo/upstage/solar-mini-4-5-free` also returned `DRVO_KILO_PROBE_OK` with 0 credentials and cost 0. Kilo docs state free models may log prompts, so validation used non-sensitive prompts only.
-- Outstanding: signed-in Chrome/real ChatGPT conversation validation still needs operator interaction; hosted CI and release publication are tracked separately.
+- Updater tests cover a staged backend that is not the running runtime (pending until `/health` reports the catalog version and commit), active backend no-op, automatic selection including `windows-backend`, and staging rename retry.
+- Host verification after install: `/health` reports the selected backend version and runtime commit; automatic policy includes `windows-backend`; previous backend remains in `current.json` for rollback; SQL schema and credentials untouched.
+
 
 ## v0.6.1 Auto Relay + auto-confirm (this branch)
 
@@ -691,44 +691,3 @@ First full regression: 20 browser reliability checks passed, 264 unit tests pass
 
 ### v0.6.7 candidate
 Live v0.6.6 log showed expected 6908 vs observed 6912 normalized chars and no click. New local browser tests exercise four added direction marks, severe truncation refusal, unchanged strict legacy path and existing-draft protection. No live send or CI result claimed yet.
-
-### Agent Loop v0.6.9 candidate
-New relay tests cover full multiline forwarding, alternating routing, verified generation/READY, duplicate suppression, stop, restart and the supervisor completion token. Existing Auto Continue implementation and policy are unchanged. Local mock/CI verification required before release; no live result claimed.
-
-Initial PR #47 CI: live-isolation static scan failed because it asserted four send sites and prohibited the newly authorized relay. The revised scan keeps an exact five-site inventory and asserts all original plus relay-specific guards; focused unit/browser checks reject stale replies and preserve rendered multiline code. Re-run pending.
-
-PR #47 full regression at 1b576f7: 271 unit passed (1 existing skip), browser reliability, conversation acceptance and 13 Auto Continue/Auto Pilot checks passed; E2E 27/28 failed the concurrent duplicate-send assertion. Cause: the new global mission-mode serialization queued manual sends instead of letting the existing engine reject in-flight duplicates. Correction removes send from that queue and reserves only the selected relay agents during setup. Existing duplicate test is unchanged. Full regression required again before merge.
-
-### v0.6.10 candidate
-Live v0.6.9 operator evidence: two verified messages, then a 23,535-character reply was represented as a pasted-text card (zero characters in composer); no third click. Added isolated regression cases for new text cards, attachment representation, host-normalized text, old draft cards, empty paste, legacy strict mode and uncertain outcome. Full CI and live retest required; no success claim yet.
-
-### v0.6.11 candidate
-Operator reports v0.6.10 stopped again with insert-mismatch, 33,817 original characters and zero normalized composer characters. Source inspection confirms the relay still required a recognized draft representation before Send. Replaced that dependency with Send readiness following one paste. Expanded isolated regressions for a completely unrecognized card, delayed Send activation, old opaque draft, no Send activation and an opaque draft retained after click. CI and live retest pending.
-
-### v0.6.12 candidate
-Operator's v0.6.11 logs verify four messages including a 36,432-character reply, then completed-reply-unavailable after the fourth. The generic error did not establish the exact DOM failure. Added a regression for stable turn correlation with changed message ID and delayed response, and event-driven waiting/recovery without repeat sends. Full CI and real conversation retest pending.
-
-PR regression revealed six Auto Continue timeouts. The new idle-turn observer called .join() on the existing string-valued assistant selector, throwing when generation stopped. Corrected selector normalization (array or string) and added a serialized-observer regression covering idle, generation start/end and late reply mount. No Auto Continue source or test expectation changed. Re-run required.
-
-The next run stopped at the new browser fixture before exercising the observer because headless Chromium did not expose window.chrome. Initialize the mock chrome object first; retain all assertions. Synced the non-overlapping CI handoff changes from main. Full regression remains required.
-
-### v0.6.13 candidate
-Operator screenshots show Restart & Apply closing Workspace and requiring the desktop CMD launcher. Existing E2E manually reopened the window, so it did not verify automatic reopening. Replaced that workaround with a requirement that the new Workspace page appear without manual navigation; assert new manifest, deployment health, retained storage, consumed pending record and one new workspace. Added unit checks for target/health/expiry/migration and same-profile focus/create. CI and operator Windows verification pending.
-
-### v0.6.14 candidate — integrated automatic extension update
-Reconciled automatic extension installation with the merged Workspace reopening path. Both manual and unattended packaged fixtures now require an actual automatically reopened Workspace, retained storage, consumed deployment intent, and exactly one install. The unattended fixture never clicks Install or Reload. CI and real-host release/install evidence are pending. No production or signer change.
-
-### Multi-worker engine candidate
-Added deterministic mock tests for three-worker routing, parallel dispatch while another worker is awaiting submission verification, idle worker, FIFO reassignment, result forwarding, and isolated uncertain-send recovery. Existing single-worker tests remain unchanged. First hosted run #744: 277 passed, 1 failed (old single-worker static guard signatures), 1 skipped. Updated the static assertions without weakening the live-send guards, added an independent sending-phase guard and staged-reply recovery / FIFO / premature completion test. All 12 relay test bodies passed in an isolated JavaScript run using the exact candidate source and deterministic mock timers (not the full Node suite). The existing full-regression CI step now also runs on engine changes without a release-version bump. Subsequent hosted CI is required; no live installation claimed.
-
-### Supervisor Communication Protocol candidate
-Engine-only protocol extension. Deterministic integration covers parallel dispatch/reassignment, idle worker, complete raw results, status, invalid command recovery, worker requests and additions, queued owner input, completion and interrupted verified capture. All 15 relay test bodies passed in isolated JavaScript with mock timers before the receipt recovery change; hosted CI and live installation are not claimed.
-
-### Runtime integration candidate
-22 relay test bodies passed in an isolated JavaScript fixture using deterministic mock timers, including 6 new cases for manual turns, reconnection, offline completion, receipt lookup and explicit oversize errors. Full hosted CI and real browser restart/live verification remain required.
-
-### Native OpenCode CLI worker candidate
-Added native OpenCode CLI jobs in the existing local backend (compiled TypeScript, ext-only authenticated routes, durable per-job JSON receipts, JSON-line event parsing for complete reply/session/tokens/cost, UUID idempotency, parallel jobs, process-tree cancellation, timeout/output bounds and restart interruption) and wired synthetic OpenCode lanes through the existing relay, supervisor protocol and minimal ChatGPT/OpenCode worker selector. Review fixes add per-worker selected project directories (UI field, persisted `agentLoop.links`, backend folder picker, validated absolute directory) and one stable isolated git worktree and branch per Worker (`%LOCALAPPDATA%\\DRVO\\opencode\\worktrees\\<workerId>`, branch `drvo/worker-<workerId>`) reused across tasks and backend restarts. Worktrees are never force-removed, so dirty files and unpublished commits are preserved. Workers and sessions stay bound to one project directory (backend rejects cross-project reuse; UI clears session/worker ids when the directory changes). The shared CLI job lifecycle lives in `backend/src/cli-jobs.ts`; `backend/src/opencode.ts` supplies only command, arguments, event parser and validation patterns so additional CLI providers can reuse it. Persisted session-id reuse via `--session`, and explicit `opencode-rate-limited` failure on rate-limit/quota/429 error events or stderr with no automatic retry or paid-model fallback remain. Targeted backend tests (`tests/backend/opencode.test.mjs`, 10 passing) and 30 relay tests cover parsing/persistence, directory selection, stable worktree/branch reuse and preservation across tasks/restarts, project/session binding, a second provider through the shared lifecycle, two-turn `--session` reuse, rate-limit failures, duplicate rejection, cancellation, failure/timeout/restart recovery and supervisor relay. Full local `npm test` passed (298 unit, 20 browser reliability, mock conversation acceptance, 13 Auto Continue, 29 main E2E, 7 release checks); hosted CI pending at this checkpoint. Real two-turn CLI test on this Windows node with the compiled backend job service and default model `opencode/deepseek-v4.1-flash-free` in a temporary project directory completed turn 1 (`READY`, session `ses_d80506a0dffeSyapZsmCP1FLUI`, total 3587 tokens, cost 0) and resumed the same session for turn 2 (`FLAMINGO42`, same requested/returned session id, total 33 tokens, cost 0); temporary probe directories were removed. No deployment or live ChatGPT conversation was used.
-
-### Agent Loop UI integration candidate
-PR #59 interface and local mock scenario integrated selectively into PR #60 without replacing its runtime. Coverage includes three workers, manual Supervisor dispatch, parallel reports, active-page reload, fourth worker, repeated exact-tab reconnect, completion and Stop. PR #59 run #752 failed the pre-existing browser reliability alert assertion; PR #60 run #753 passed Clean build. New combined CI and live Chrome evidence remain pending.

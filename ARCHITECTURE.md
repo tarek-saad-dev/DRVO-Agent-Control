@@ -508,3 +508,7 @@ The Agent Loop page uses the existing relayStatus, relayStart, relayAddWorkers a
 ### Kilo CLI Worker and safe worktree cleanup
 
 The shared CLI lifecycle also runs an optional Kilo CLI provider (`kilo.ts`) beside OpenCode, with `POST/GET /kilo/jobs`, `/kilo/pick-directory` and the same durable receipts, cancellation, restart and per-Worker stable worktree/branch rules. The default model is `kilo/upstage/solar-mini-4-5-free`; each row stores an explicit model, and Kilo CLI telemetry is off. Free models may log prompts, so the UI warns to use non-sensitive data only. ChatGPT, OpenCode and Kilo workers share one Supervisor team; a rate-limited or failed CLI worker becomes blocked without retry or paid fallback, and permitted work can be reassigned to another worker. `POST /<provider>/worktrees/cleanup` removes only unused clean worker worktrees whose branch has no commits missing from the project HEAD; dirty files, untracked files, unpublished commits and active jobs are never removed, and removal is never forced.
+
+### Backend automatic update activation
+
+The updater keeps a staged windows-backend pending while /health reports another version or runtime commit. Windows backend is selectable for unattended updates with the same signed catalog and schema gate. After staging, the backend runs the existing start.ps1 startup path in a detached helper after exit; start.ps1 verifies the selected runtime commit or uses the recorded rollback. Staging retries transient Windows rename locks.

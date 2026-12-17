@@ -55,6 +55,12 @@ test('unified signed catalog gates downloads, compatibility, and staged runtime 
   assert.throws(() => planUpdates({ ...eligible, nodeMajor: 24 }), /Node runtime/);
   assert.throws(() => planUpdates({ ...eligible, health: { ok: true, schemaVersion: 5 } }), /SQL schema/);
   assert.throws(() => planUpdates({ ...eligible, selected: ['vps-backend'] }), /different host/);
+  const backendRecord = { ...catalog.components['windows-backend'], tag: catalog.tag, schema: 6, commit: catalog.commit };
+  const backendState = { current: { 'windows-backend': backendRecord } };
+  assert.deepEqual(planUpdates({ ...eligible, state: backendState, selected: ['windows-backend'],
+    health: { ok: true, schemaVersion: 6, version: catalog.components['windows-backend'].version, runtimeCommit: 'b'.repeat(40) } }), ['windows-backend'], 'staged backend that is not the running runtime is still pending activation');
+  assert.deepEqual(planUpdates({ ...eligible, state: backendState, selected: ['windows-backend'],
+    health: { ok: true, schemaVersion: 6, version: catalog.components['windows-backend'].version, runtimeCommit: catalog.commit } }), [], 'active backend needs no reinstall');
   assert.throws(() => planUpdates({ ...eligible, state: { current: { extension: { tag: 'v1.1.0' } } } }), /Older release/);
 
   const server = createServer((req, res) => {
