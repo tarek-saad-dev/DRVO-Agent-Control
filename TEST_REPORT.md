@@ -1,6 +1,6 @@
 # Test Report - DRVO Agent Control 0.6.1
 
-## Freebuff Worker candidate (v0.6.16)
+## Freebuff Worker candidate (v0.6.17)
 
 - Added the `freebuff` live-browser target/adapter and `Freebuff` worker type in Agent Loop, mirroring ChatGPT behavior with Freebuff DOM selectors.
 - Unit: 303/303 passed (`npm run test:unit`), including URL policy, readiness, relay compatibility and capability tests.
