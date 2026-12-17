@@ -10,11 +10,19 @@ const SAFE_AUTOMATIC = ['windows-backend', 'windows-bridge', 'workspace'];
 const empty = () => ({ current: {}, previous: {} });
 const hashPattern = /^[0-9a-f]{64}$/;
 
-export function updatePaths(root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')) {
+function absoluteRoot(value, name = 'Extension installation root') {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || !path.isAbsolute(value.trim())) throw new Error(`${name} must be an absolute path.`);
+  return path.resolve(value.trim());
+}
+
+export function updatePaths(root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), extensionRoot = process.env.DRVO_EXTENSION_ROOT) {
   const data = process.env.DRVO_DATA_DIR || (process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'DRVO'));
   const vps = process.env.DRVO_UPDATE_HOST === 'vps';
+  const selectedExtensionRoot = typeof extensionRoot === 'object' && extensionRoot !== null
+    ? extensionRoot.extensionRoot : extensionRoot;
   return {
-    root, host: vps ? 'vps' : 'windows',
+    root, extensionRoot: absoluteRoot(selectedExtensionRoot) || root, host: vps ? 'vps' : 'windows',
     cache: process.env.DRVO_UPDATE_CACHE || (data && path.join(data, 'updates')),
     key: process.env.DRVO_UPDATE_PUBLIC_KEY || (data && path.join(data, 'release-signing', 'publisher-public.pem')),
     localPort: Number(process.env.DRVO_LOCAL_PORT || 47321),
@@ -89,6 +97,7 @@ async function verifyRollback(root, cache, prior, component, pem, fingerprint) {
 
 export async function updateCenter(command, component, options = updatePaths(), { chromeIdle = false } = {}) {
   const { root, host, cache, key, localPort, request, fingerprint } = options;
+  const extensionRoot = absoluteRoot(options.extensionRoot) || absoluteRoot(process.env.DRVO_EXTENSION_ROOT) || root;
   if (!cache || !key) throw new Error('Configure the updater cache and trusted public key path.');
   await mkdir(cache, { recursive: true, mode: 0o700 });
   const lockName = path.join(cache, 'update.lock');
@@ -116,11 +125,11 @@ export async function updateCenter(command, component, options = updatePaths(), 
     }
     const pem = await readFile(key);
     const health = host === 'windows' ? await readHealth(localPort) : null;
-    const deployer = new Deployer(root);
+    const deployer = new Deployer(extensionRoot);
     if (command === 'rollback') {
       if (!eligibility(host, component) || !Object.hasOwn(state.current, component)) throw new Error('No managed rollback for this component.');
       const prior = state.previous[component];
-      if (prior?.tag) await verifyRollback(root, cache, prior, component, pem, fingerprint);
+      if (prior?.tag) await verifyRollback(component === 'extension' ? extensionRoot : root, cache, prior, component, pem, fingerprint);
       if (component === 'extension') {
         if (!chromeIdle) throw new Error('Confirm Chrome is idle before staging rollback.');
         const record = deployer.installedRecord();
@@ -186,7 +195,7 @@ export async function updateCenter(command, component, options = updatePaths(), 
     for (const id of updates) {
       const { asset } = catalog.components[id];
       await downloadAsset(catalog.tag, asset, downloads, request);
-      await stageComponent({ root, cache, catalog, component: id, file: path.join(downloads, asset), pem });
+      await stageComponent({ root: id === 'extension' ? extensionRoot : root, cache, catalog, component: id, file: path.join(downloads, asset), pem });
       await copyFile(path.join(downloads, asset), path.join(approvedDir, asset));
     }
     if (updates.length) await copyFile(path.join(downloads, CATALOG_ASSET), path.join(approvedDir, CATALOG_ASSET));
