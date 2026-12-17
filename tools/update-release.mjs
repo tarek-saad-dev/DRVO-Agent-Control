@@ -176,8 +176,17 @@ export async function stageComponent({ root, cache, catalog, component, file, pe
       await mkdir(path.dirname(filename), { recursive: true });
       await writeFile(filename, Buffer.from(content, 'base64'), { flag: 'wx' });
     }
-    try { await rename(tmp, dest); }
-    catch (error) { if (!['EEXIST', 'ENOTEMPTY', 'EPERM'].includes(error.code)) throw error; }
+    let renamed = false, lastError;
+    for (let attempt = 0; attempt < 5 && !renamed; attempt++) {
+      try { await rename(tmp, dest); renamed = true; }
+      catch (error) {
+        if (['EEXIST', 'ENOTEMPTY'].includes(error.code)) break;
+        if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error;
+        lastError = error;
+        await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
+      }
+    }
+    if (!renamed && !(await lstat(dest).catch(() => null))?.isDirectory()) throw lastError || new Error('Staged component was not placed.');
     const expected = new Set(files.map(([name]) => name));
     async function checkTree(dir, prefix = '') {
       for (const item of await readdir(dir, { withFileTypes: true })) {

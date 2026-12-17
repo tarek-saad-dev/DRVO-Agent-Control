@@ -7,6 +7,7 @@ import path from 'node:path';
 import { loadConfig, Config } from './config';
 import { releaseReceiver } from './release-receiver';
 import { workspaceFile } from './runtime-files';
+import { spawn } from 'node:child_process';
 import { localUpdateCenter } from './update-center';
 import { createOpenCodeJobs } from './opencode';
 import { createKiloJobs } from './kilo';
@@ -75,7 +76,20 @@ export async function start() {
   const uiFile = () => workspaceFile(cfg.dataDir, path.join(__dirname, '..', 'ui', 'index.html'));
   const tokens = loadTokens(cfg.dataDir);
   const receiveRelease = releaseReceiver(cfg.dataDir);
-  const updates = localUpdateCenter(cfg.dataDir, cfg.port);
+  let restartScheduled = false;
+  const scheduleBackendRestart = () => {
+    if (restartScheduled) return;
+    restartScheduled = true;
+    const root = process.env.DRVO_SOURCE_ROOT || path.resolve(__dirname, '..', '..');
+    const startScript = path.join(root, 'backend', 'scripts', 'start.ps1');
+    const helper = `$deadline=(Get-Date).AddSeconds(15); while((Get-Date) -lt $deadline){ try { Get-Process -Id ${process.pid} -ErrorAction Stop | Out-Null } catch { break }; Start-Sleep -Milliseconds 200 }; & '${startScript.replace(/'/g, "''")}'`;
+    try {
+      spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-Command', helper],
+        { detached: true, stdio: 'ignore', windowsHide: true, env: process.env }).unref();
+    } catch { /* Keep serving if the host cannot launch the startup script. */ }
+    setTimeout(() => void shutdown(), 2500);
+  };
+  const updates = localUpdateCenter(cfg.dataDir, cfg.port, { onBackendActivated: scheduleBackendRestart });
   const opencodeJobs = createOpenCodeJobs({ dataDir: cfg.dataDir });
   const kiloJobs = createKiloJobs({ dataDir: cfg.dataDir });
   const cliJobs: Record<string, ReturnType<typeof createOpenCodeJobs>> = { opencode: opencodeJobs, kilo: kiloJobs };

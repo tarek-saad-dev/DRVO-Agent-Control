@@ -6,7 +6,7 @@ import { vpsHead, vpsSelect } from './vps-runtime.mjs';
 import { CATALOG_ASSET, COMPONENTS, COMMIT, downloadAsset, latestApproved, stageComponent, verifyCatalog } from './update-release.mjs';
 
 const RUNTIMES = ['windows-backend', 'windows-bridge', 'workspace'];
-const SAFE_AUTOMATIC = ['windows-bridge', 'workspace'];
+const SAFE_AUTOMATIC = ['windows-backend', 'windows-bridge', 'workspace'];
 const empty = () => ({ current: {}, previous: {} });
 const hashPattern = /^[0-9a-f]{64}$/;
 
@@ -44,6 +44,9 @@ function eligibility(host, component) {
   return host === 'vps' ? component === 'vps-backend' : component !== 'vps-backend';
 }
 
+const backendActive = (catalog, health) =>
+  health?.version === catalog.components['windows-backend'].version && health?.runtimeCommit === catalog.commit;
+
 const ref = (catalog, component) => ({
   ...catalog.components[component], tag: catalog.tag, schema: catalog.schema, commit: catalog.commit,
 });
@@ -63,7 +66,8 @@ export function planUpdates({ catalog, state, host, selected, health, nodeMajor,
       throw new Error('Older release cannot replace current code. Use explicit rollback.');
     }
   }
-  return selected.filter((component) => state.current[component]?.sha256 !== catalog.components[component].sha256);
+  return selected.filter((component) => state.current[component]?.sha256 !== catalog.components[component].sha256 ||
+    (component === 'windows-backend' && !backendActive(catalog, health)));
 }
 
 function recordActivation(state, component, next) {
@@ -151,7 +155,8 @@ export async function updateCenter(command, component, options = updatePaths(), 
                 : state.current[id]?.version ?? null,
           release: state.current[id]?.tag ?? null,
           available: catalog?.components[id].version ?? null, here: eligibility(host, id),
-          update: !!catalog && catalog.components[id].sha256 !== state.current[id]?.sha256,
+          update: !!catalog && (catalog.components[id].sha256 !== state.current[id]?.sha256 ||
+            id === 'windows-backend' && (health?.version !== catalog.components[id].version || health?.runtimeCommit !== catalog.commit)),
           activation: Object.hasOwn(state.current, id)
             ? id === 'windows-backend' && health?.runtimeCommit === state.current[id]?.commit ? 'running' : activation(id)
             : null,

@@ -739,15 +739,15 @@ function updatesView(refresh){
     });
     var all=h('button',{class:'primary',text:'تحديث جميع مكونات Windows',on:{click:function(){apply(all,'install','all');}}});
     all.disabled=!state.latest||!state.components.some(function(item){return item.here&&item.update;});app.appendChild(h('p',{},all,' ',status));
-    var bridge=h('input',{type:'checkbox'}), workspace=h('input',{type:'checkbox'}), saved=msgBox();
-    bridge.checked=(state.automatic||[]).includes('windows-bridge');workspace.checked=(state.automatic||[]).includes('workspace');
+    var backendAuto=h('input',{type:'checkbox'}), bridge=h('input',{type:'checkbox'}), workspace=h('input',{type:'checkbox'}), saved=msgBox();
+    backendAuto.checked=(state.automatic||[]).includes('windows-backend');bridge.checked=(state.automatic||[]).includes('windows-bridge');workspace.checked=(state.automatic||[]).includes('workspace');
     var save=h('button',{text:'حفظ',on:{click:function(){
       run(save,saved,function(){return post('/manage/update/automatic',{components:[
-        ...(bridge.checked?['windows-bridge']:[]),...(workspace.checked?['workspace']:[])
+        ...(backendAuto.checked?['windows-backend']:[]),...(bridge.checked?['windows-bridge']:[]),...(workspace.checked?['workspace']:[])
       ]});});
     }}});
     app.appendChild(h('div',{class:'panel'},h('h3',{text:'التثبيت التلقائي بعد التحقق'}),
-      h('label',{},bridge,' Bridge '),h('label',{},workspace,' Workspace '),save,' ',saved));
+      h('label',{},backendAuto,' Windows Backend '),h('label',{},bridge,' Bridge '),h('label',{},workspace,' Workspace '),save,' ',saved));
   }).catch(function(){output.textContent='تعذر فحص الإصدار المعتمد. تحقق من دخول GitHub ومفتاح التحقق المحلي.';});
 }
 function systemView(){
