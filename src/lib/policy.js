@@ -17,6 +17,14 @@ const ALL_TARGETS = [
     conversationPath: /^\/(?:g\/[^/]+\/)?c\/([A-Za-z0-9-]{8,})$/,
   },
   {
+    id: 'freebuff',
+    label: 'Freebuff',
+    live: true,
+    match: (u) => u.protocol === 'https:' && u.hostname === 'freebuff.com',
+    // Freebuff keeps the conversation id in ?thread=<id>; /?project=<project> does not change identity.
+    conversationQuery: { name: 'thread', pattern: /^[A-Za-z0-9_-]{1,120}$/ },
+  },
+  {
     id: 'mock',
     label: 'Local mock',
     live: false,
@@ -49,16 +57,37 @@ export function classifyUrl(raw) {
   const target = TARGETS.find((t) => t.match(u));
   if (!target) return { ok: false, reason: 'site-not-allowed' };
   const path = u.pathname.replace(/\/+$/, '');
-  const m = path.match(target.conversationPath);
-  if (!m) return { ok: false, reason: 'not-a-conversation', targetId: target.id };
+  let conversationId;
+  let pagePath = path;
+  if (target.conversationQuery) {
+    if (path !== '') return { ok: false, reason: 'not-a-conversation', targetId: target.id };
+    conversationId = u.searchParams.get(target.conversationQuery.name);
+    if (!conversationId || !target.conversationQuery.pattern.test(conversationId)) return { ok: false, reason: 'not-a-conversation', targetId: target.id };
+    pagePath = `/?${target.conversationQuery.name}=${conversationId}`;
+  } else {
+    const m = path.match(target.conversationPath);
+    if (!m) return { ok: false, reason: 'not-a-conversation', targetId: target.id };
+    conversationId = m[1];
+  }
   return {
     ok: true,
     targetId: target.id,
     live: target.live,
-    conversationId: m[1],
+    conversationId,
     path,
-    canonicalUrl: `${u.origin}${path}`,
+    pagePath,
+    canonicalUrl: `${u.origin}${pagePath}`,
   };
+}
+
+/** Path (+ normalized conversation query for targets such as Freebuff) that the page script must match. */
+export function pagePathForUrl(raw) {
+  try {
+    const c = classifyUrl(raw);
+    if (c.ok) return c.pagePath || c.path;
+    const u = new URL(raw);
+    return u.pathname.replace(/\/+$/, '');
+  } catch { return ''; }
 }
 
 /**

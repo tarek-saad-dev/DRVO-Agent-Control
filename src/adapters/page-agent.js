@@ -56,8 +56,52 @@ export const SELECTORS = {
   // Sidebar only. Live ChatGPT renders the maximum-length notice itself as <aside role="alert">.
   sidebar: 'nav, [role="navigation"], aside:not([role="alert"])',
   newChatButton: '^start (?:a )?new chat$',
+  busy: [],
   composerScopeLevels: 10, // live ChatGPT: send button is 5 levels up, composer root is a <fieldset> at 8
 };
+
+// Freebuff uses the same behavior as ChatGPT with its own DOM selectors.
+export const FREEBUFF_SELECTORS = {
+  composer: [
+    '[data-composer-input]',
+    'div.composer-input[role="textbox"]',
+  ],
+  composerExclude: '[data-freebuff-composer-exclude]',
+  composerEditable: ['true', 'plaintext-only'],
+  // The send control disappears while empty and can become Queue/Stop while a response runs.
+  sendButton: [
+    'button[aria-label="Send message"]',
+    'button.send-key.ready:not([aria-label="Queue message"]):not([aria-label="Send now"]):not([aria-label="Save message"]):not(.stop)',
+  ],
+  stopButton: [
+    'button[aria-label="Stop response"]',
+    'button[aria-label="Stopping response"]',
+    'button.send-key.stop',
+    'button.send-key.stopping',
+  ],
+  // aria-busy on the assistant article is the most reliable generating indicator.
+  busy: [
+    'article.msg.assistant[aria-busy="true"]',
+    'article[aria-label="Freebuff response"][aria-busy="true"]',
+  ],
+  idleControl: [],
+  draftAttachment: [],
+  userTurn: ['article.msg.user', 'article[aria-label="Your message"]'],
+  messageAny: 'article.msg.user, article.msg.assistant, [data-msg-id], [data-run-id]',
+  signedOut: ['button[data-testid="login-button"]', 'a[href*="/auth/login"]', 'a[href*="/login"]'],
+  banners: '.workspace-transcript-notice[role="alert"], [data-testid*="limit"]',
+  usageLimit: 'usage cap|usage limit|you.ve (?:hit|reached) (?:your|the) .*limit|limit (?:for|resets)',
+  conversationLimit: 'maximum (?:conversation )?length|conversation (?:is )?too long|reached the (?:maximum )?length',
+  assistantTurn: 'article.msg.assistant, article[aria-label="Freebuff response"]',
+  replyBody: '.run-answer .prose',
+  // Freebuff has no idle control: an empty, enabled composer with no stop/busy indicator is READY.
+  readyWithoutControl: true,
+  sidebar: 'nav, [role="navigation"], aside:not([role="alert"])',
+  newChatButton: '^start (?:a )?new chat$',
+  composerScopeLevels: 10,
+};
+
+export const selectorsForTarget = (targetId) => targetId === 'freebuff' ? FREEBUFF_SELECTORS : SELECTORS;
 
 /**
  * @param {'probe'|'submit'|'readiness'|'capture'|'rollover-collect'|'rollover-send'} mode
@@ -92,17 +136,23 @@ export async function pageAgent(mode, cfg) {
     return length;
   };
   const hasDraftText = (el) => draftTextLength(el) > 0;
+  const editableValues = S.composerEditable || ['true'];
   const composerDisabled = (el) =>
-    isTextarea(el) ? el.disabled || el.readOnly : el.getAttribute('contenteditable') !== 'true' || el.getAttribute('aria-disabled') === 'true';
+    isTextarea(el) ? el.disabled || el.readOnly : !editableValues.includes(el.getAttribute('contenteditable')) || el.getAttribute('aria-disabled') === 'true';
   const sendEnabled = (b) => !!b && !b.matches(':disabled') && b.getAttribute('aria-disabled') !== 'true';
   const userTurns = () => Math.max(0, ...S.userTurn.map((sel) => document.querySelectorAll(sel).length));
-  // Identity of each user turn: data-message-id (older markup) or data-turn-key (current, virtualized
-  // markup, where older turns are unmounted as new ones mount, so the turn count alone can stay flat).
+  // Identity of each user turn: data-message-id (older ChatGPT markup), data-turn-key (ChatGPT),
+  // data-msg-id / data-run-id (Freebuff), where older turns may be unmounted as new ones mount.
   const userTurnId = (el) => el.closest('[data-message-id]')?.getAttribute('data-message-id') ||
-      el.closest('[data-turn-key]')?.getAttribute('data-turn-key');
+      el.closest('[data-turn-key]')?.getAttribute('data-turn-key') ||
+      el.closest('[data-msg-id]')?.getAttribute('data-msg-id') ||
+      el.closest('[data-run-id]')?.getAttribute('data-run-id');
   const userTurnIds = () => [...document.querySelectorAll(S.userTurn.join(','))]
     .map(userTurnId).filter(Boolean);
-  const turnKeyOf = el => el?.closest('[data-turn-key]')?.getAttribute('data-turn-key');
+  const turnKeyOf = el => el?.closest('[data-turn-key]')?.getAttribute('data-turn-key') ||
+      el?.closest('[data-run-id]')?.getAttribute('data-run-id');
+  const responseInProgress = (composer) =>
+    (composer ? !!pickNear(S.stopButton, composer) : !!pick(S.stopButton)) || !!pick(S.busy || []);
   const userMarkers = () => [...document.querySelectorAll(S.userTurn.join(','))].filter(h => !h.closest(S.sidebar));
   // True if el sits inside the composer container: climb from the composer at most N levels,
   // never past a <form>/<fieldset>, and never into anything that holds main/body or chat messages.
@@ -120,8 +170,9 @@ export async function pageAgent(mode, cfg) {
     for (const sel of list) for (const el of document.querySelectorAll(sel)) if (visible(el) && nearComposer(el, composer)) return el;
     return null;
   };
+  const draftAttachmentSelector = S.draftAttachment.join(',') || '[data-drvo-no-match]';
   const draftAttachmentCount = (composer) => Math.max(
-    [...document.querySelectorAll(S.draftAttachment.join(','))].filter((el) => visible(el) && nearComposer(el, composer)).length,
+    [...document.querySelectorAll(draftAttachmentSelector)].filter((el) => visible(el) && nearComposer(el, composer)).length,
     [...document.querySelectorAll('input[type="file"]')].reduce((n, el) => n + (nearComposer(el, composer) ? el.files?.length || 0 : 0), 0),
   );
   const hasDraftAttachment = (composer) => draftAttachmentCount(composer) > 0;
@@ -134,7 +185,14 @@ export async function pageAgent(mode, cfg) {
     textbox: S.composer.find((selector) => composer.matches(selector)) || 'unknown',
     cleanedTextLength: draftTextLength(composer), attachmentCount: draftAttachmentCount(composer), detector, reason,
   });
-  const pathNow = () => location.pathname.replace(/\/+$/, '');
+  const pathNow = () => {
+    const p = location.pathname.replace(/\/+$/, '');
+    const q = String(cfg.expectedPath || '').split('?')[1];
+    if (!q) return p;
+    const expected = new URLSearchParams(q);
+    const current = new URLSearchParams(location.search);
+    return `${p || '/'}?${[...expected.keys()].map(k => `${k}=${current.get(k) ?? ''}`).join('&')}`;
+  };
   const states = {
     'wrong-page': 'CONVERSATION_MISMATCH',
     'input-unavailable': 'COMPOSER_NOT_FOUND',
@@ -161,7 +219,7 @@ export async function pageAgent(mode, cfg) {
   // turn wrappers: live ChatGPT renders the maximum-length notice inside the last [data-turn-key] turn.
   const inMessageContent = (el) => {
     for (let a = el; a && a !== document.body; a = a.parentElement) {
-      if (a.matches('[data-user-message-bubble], [data-message-author-role], [data-conversation-role], .markdown')) return true;
+      if (a.matches('[data-user-message-bubble], [data-message-author-role], [data-conversation-role], .markdown, .user-message-text, .run-answer .prose')) return true;
       if (a.previousElementSibling?.matches('[data-conversation-role="assistant"], [data-conversation-role="user"]')) return true;
     }
     return false;
@@ -190,7 +248,7 @@ export async function pageAgent(mode, cfg) {
     if (findLimitNotice()) return 'conversation-limit';
     // Only status/alert elements that are NOT inside a chat message.
     const texts = [...document.querySelectorAll(S.banners)]
-      .filter((el) => visible(el) && !el.closest(S.messageAny))
+      .filter((el) => visible(el) && (!el.closest(S.messageAny) || el.matches('.workspace-transcript-notice[role="alert"]')))
       .map((el) => (el.innerText || '').slice(0, 300));
     const joined = texts.join(' \n ');
     if (new RegExp(S.conversationLimit, 'i').test(joined)) return 'conversation-limit';
@@ -208,7 +266,7 @@ export async function pageAgent(mode, cfg) {
     if (!composer || composerDisabled(composer)) return fail('input-unavailable');
     if (hasDraftText(composer)) return fail('draft-present', false, { draft: draftEvidence(composer, 'preflight', 'composer-text') });
     if (hasDraftAttachment(composer) || hasPastedTextCard(composer)) return fail('draft-present', false, { nonTextDraft: true, draft: draftEvidence(composer, 'preflight', 'attachment') });
-    if (pickNear(S.stopButton, composer)) return fail('response-in-progress', false, { generating: true });
+    if (responseInProgress(composer)) return fail('response-in-progress', false, { generating: true });
     return { status: 'ok', composer };
   }
 
@@ -217,14 +275,17 @@ export async function pageAgent(mode, cfg) {
     const out = (status, reason = null, draft) => (cfg.detail ? { status, reason, ...(draft ? { draft } : {}), ...(cfg.turnIdentity && location.origin === cfg.expectedOrigin && pathNow() === cfg.expectedPath ? { latestUserTurnId: turnKeyOf(userMarkers().at(-1)) || (userMarkers().length ? userTurnId(userMarkers().at(-1)) : null) } : {}) } : status);
     if (location.origin !== cfg.expectedOrigin || pathNow() !== cfg.expectedPath) return out('UNKNOWN', 'wrong-page');
     if (document.readyState === 'loading') return out('NOT_READY', 'loading');
-    if (pick(S.stopButton.filter((selector) => selector !== 'button[aria-label="Stop"]'))) return out('NOT_READY', 'response-in-progress');
+    if (pick(S.stopButton.filter((selector) => selector !== 'button[aria-label="Stop"]')) || pick(S.busy || [])) return out('NOT_READY', 'response-in-progress');
     const check = preflight();
     if (check.code === 'input-unavailable') return pickComposer() ? out('NOT_READY', 'input-unavailable') : out('UNKNOWN', 'composer-not-found');
     if (check.status !== 'ok') return out('NOT_READY', check.code, check.evidence?.draft);
     const composer = check.composer;
     if (composer.closest('[aria-busy="true"]') ||
       pickNear(['[aria-busy="true"]'], composer)) return out('NOT_READY', 'busy');
-    // The empty live composer normally replaces Send with Start Voice. Missing
+    // Freebuff: the empty composer has no Send button and no idle control, so the
+    // verified empty/enabled/non-busy composer itself is READY.
+    if (S.readyWithoutControl) return out('READY');
+    // The empty live ChatGPT composer normally replaces Send with Start Voice. Missing
     // or unfamiliar controls do not establish readiness.
     const send = pickNear(S.sendButton, composer);
     if (sendEnabled(pickNear(S.idleControl, composer)) || sendEnabled(send)) return out('READY');
@@ -238,14 +299,26 @@ export async function pageAgent(mode, cfg) {
     // the composer. Also returns the turn's opaque identity so identical reply text in a NEW
     // turn is not mistaken for the same reply.
     if (location.origin !== cfg.expectedOrigin || pathNow() !== cfg.expectedPath) return fail('wrong-page');
-    if (pick(S.stopButton)) return fail('response-in-progress');
+    if (pick(S.stopButton) || pick(S.busy || [])) return fail('response-in-progress');
     if (document.readyState === 'loading') return fail('input-unavailable');
-    // Live markup: the assistant element wraps a .markdown body. Mock/heading markup:
+    // Live ChatGPT wraps a .markdown body; Freebuff uses .run-answer .prose. Mock/heading markup:
     // an H1-H6 label ("ChatGPT said:", often sr-only) followed by a text node in the turn wrapper.
+    const replyBodies = (h) => {
+      if (!S.replyBody) {
+        const el = h.querySelector('.markdown') || h;
+        return el && visible(el) ? [el] : [];
+      }
+      return [...h.querySelectorAll(S.replyBody)].filter(visible);
+    };
     const replyText = (h) => {
       let el = h;
       if (/^H[1-6]$/.test(h.tagName)) el = h.parentElement;
-      else el = h.querySelector('.markdown') || h;
+      else if (!S.replyBody) el = h.querySelector('.markdown') || h;
+      if (S.replyBody) {
+        const bodies = replyBodies(h);
+        if (!bodies.length) return '';
+        return bodies.map(b => b.innerText || '').join('\n\n').trim();
+      }
       if (!el || !visible(el)) return '';
       return (el.innerText || '')
         .split('\n').filter((l) => !/^\s*(You|ChatGPT) said:\s*$/i.test(l)).join('\n').trim();
@@ -256,7 +329,7 @@ export async function pageAgent(mode, cfg) {
     if (cfg.afterUserTurnId !== undefined) {
       const inspect = () => {
         if (location.origin !== cfg.expectedOrigin || pathNow() !== cfg.expectedPath) return fail('wrong-page');
-        if (pick(S.stopButton)) return fail('response-in-progress');
+        if (pick(S.stopButton) || pick(S.busy || [])) return fail('response-in-progress');
         const users = userMarkers();
         // Match either the stable turn wrapper or the message ID. An optimistic
         // message ID may change while the same turn is being rendered.
@@ -268,16 +341,23 @@ export async function pageAgent(mode, cfg) {
             !(turnKeyOf(anchor) && turnKeyOf(anchor) === turnKeyOf(lastUser))) return fail('reply-user-turn-mismatch');
         const last = [...document.querySelectorAll(S.assistantTurn)].filter(h => !h.closest(S.sidebar)).at(-1);
         if (!last || !(anchor.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING)) return fail('no-replies-found');
-        const el = /^H[1-6]$/.test(last.tagName) ? last.parentElement : last.querySelector('.markdown') || last;
-        if (!el || !visible(el)) return fail('no-replies-found');
-        let text = el.innerText || '';
-        // Remove only the actual heading, never matching lines inside code.
-        if (/^H[1-6]$/.test(last.tagName)) {
-          const heading = last.innerText || '';
-          if (heading && text.startsWith(heading)) text = text.slice(heading.length).replace(/^\r?\n/, '');
+        let text = '';
+        if (S.replyBody) {
+          const bodies = replyBodies(last);
+          if (!bodies.length) return fail('no-replies-found');
+          text = bodies.map(b => b.innerText || '').join('\n\n').trim();
+        } else {
+          const el = /^H[1-6]$/.test(last.tagName) ? last.parentElement : last.querySelector('.markdown') || last;
+          if (!el || !visible(el)) return fail('no-replies-found');
+          text = el.innerText || '';
+          // Remove only the actual heading, never matching lines inside code.
+          if (/^H[1-6]$/.test(last.tagName)) {
+            const heading = last.innerText || '';
+            if (heading && text.startsWith(heading)) text = text.slice(heading.length).replace(/^\r?\n/, '');
+          }
         }
         if (!text.trim()) return fail('no-replies-found');
-        const turnKey = turnKeyOf(last) || last.closest('[data-message-id]')?.getAttribute('data-message-id');
+        const turnKey = turnKeyOf(last) || last.closest('[data-message-id]')?.getAttribute('data-message-id') || userTurnId(anchor);
         if (!turnKey) return fail('reply-turn-identity-missing');
         const max = Math.max(1000, Math.min(200000, cfg.maxChars || 100000));
         return { status:'ok', clicked:false, text:text.slice(0,max), truncated:text.length>max, ...(text.length>max?{originalChars:text.length}:{}), turnKey, afterUserTurnId:cfg.afterUserTurnId };
@@ -295,7 +375,7 @@ export async function pageAgent(mode, cfg) {
       const text = replyText(turns[i]);
       if (!text) continue;
       const max = Math.max(1000, Math.min(200000, cfg.maxChars || 100000));
-      const turnKey = turns[i].closest('[data-turn-key]')?.getAttribute('data-turn-key') ||
+      const turnKey = turnKeyOf(turns[i]) ||
         turns[i].closest('[data-message-id]')?.getAttribute('data-message-id') ||
         `reply-turn-${turns.length}`;
       return { status: 'ok', clicked: false, text: text.slice(0, max), truncated: text.length > max, turnKey };
@@ -459,11 +539,11 @@ export async function pageAgent(mode, cfg) {
   if (!relayPaste && cfg.preparedMission === true && !cfg.newChat) {
     await waitFor(() => pathNow() !== cfg.expectedPath || pickComposer() !== composer ||
       composerDisabled(composer) || unexpectedAttachment() || userEdited ||
-      !!pickNear(S.stopButton, composer) || inserted(), 10000);
+      responseInProgress(composer) || inserted(), 10000);
     if (pathNow() !== cfg.expectedPath) return fail('wrong-page', false, { insertMethods });
     if (pickComposer() !== composer || composerDisabled(composer)) return fail('input-unavailable', false, { insertMethods });
     if (unexpectedAttachment()) return fail('draft-present', false, { insertMethods, draft: draftEvidence(composer, 'mission-insertion', 'attachment') });
-    if (pickNear(S.stopButton, composer)) return fail('response-in-progress', false, { insertMethods });
+    if (responseInProgress(composer)) return fail('response-in-progress', false, { insertMethods });
   }
   await wait(simpleMission ? 350 : 80);
   const insertedSnapshot = simpleMission ? composerText(composer) : null;
@@ -500,13 +580,13 @@ export async function pageAgent(mode, cfg) {
   // Send button usually enables a moment after input.
   let send = null;
   await waitFor(() => pathNow() !== cfg.expectedPath || pickComposer() !== composer ||
-    !!pickNear(S.stopButton, composer) || (relayPaste && userEdited) || sendEnabled((send = relayPaste ? relaySend(composer) : pickNear(S.sendButton, composer))), cfg.preparedMission === true ? 10000 : 5000);
+    responseInProgress(composer) || (relayPaste && userEdited) || sendEnabled((send = relayPaste ? relaySend(composer) : pickNear(S.sendButton, composer))), cfg.preparedMission === true ? 10000 : 5000);
   if (pathNow() !== cfg.expectedPath) return fail('wrong-page', false, { insertMethods });
   if (pickComposer() !== composer || composerDisabled(composer)) return fail('input-unavailable', false, { insertMethods });
   if ((relayPaste ? userEdited : simpleMission ? userEdited || !inserted() || composerText(composer) !== insertedSnapshot : !inserted()) || unexpectedAttachment()) {
     return fail('draft-present', false, { insertMethods, draft: draftEvidence(composer, 'submit-before-click', hasDraftAttachment(composer) ? 'attachment' : 'composer-changed') });
   }
-  if (pickNear(S.stopButton, composer)) {
+  if (responseInProgress(composer)) {
     const cleaned = relayPaste ? false : await clearOwnText();
     return fail('response-in-progress', false, { insertMethods, cleaned });
   }
@@ -531,7 +611,7 @@ export async function pageAgent(mode, cfg) {
       newUserTurnIdentity: idsBefore.size > 0 && !!lastId && !idsBefore.has(lastId),
       submittedUserTurnId: lastId && !idsBefore.has(lastId) ? (stableKey && !turnKeysBefore?.has(stableKey) ? stableKey : lastId) : null,
       composerCleared: !!c && !hasDraftContent(c) && (!relayPaste || !relaySend(c)),
-      generatingIndicator: !!(c && pickNear(S.stopButton, c)),
+      generatingIndicator: responseInProgress(c),
       pathUnchanged: pathNow() === cfg.expectedPath,
     };
   };

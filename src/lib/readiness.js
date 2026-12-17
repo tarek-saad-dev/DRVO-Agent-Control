@@ -1,5 +1,6 @@
 import { resolveBinding } from './binding.js';
-import { pageAgent, SELECTORS } from '../adapters/page-agent.js';
+import { pagePathForUrl } from './policy.js';
+import { pageAgent, selectorsForTarget } from '../adapters/page-agent.js';
 
 const STATES = ['READY', 'NOT_READY', 'UNKNOWN'];
 
@@ -22,7 +23,7 @@ export async function sampleReadiness(agentId, { adapter, getAgent, isBusy, turn
     if (!(await adapter.hasPermission(tab.url))) return r('UNKNOWN', 'permission-denied');
     const url = new URL(canonicalUrl);
     const result = await adapter.runInTab(tab.id, pageAgent, ['readiness', {
-      expectedPath: url.pathname, expectedOrigin: url.origin, selectors: SELECTORS, detail: true, ...(turnIdentity?{turnIdentity:true}:{}),
+      expectedPath: pagePathForUrl(canonicalUrl), expectedOrigin: url.origin, selectors: selectorsForTarget(agent.targetId), detail: true, ...(turnIdentity?{turnIdentity:true}:{}),
     }]);
     if (isBusy(agentId)) return r('NOT_READY', 'submission-in-progress');
     const current = await getAgent(agentId);

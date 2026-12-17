@@ -24,6 +24,21 @@ test('relays exact multiline reply both ways and stops on supervisor completion'
   f.replies.s={text:'DRVO_DONE',turnKey:'s2'};await f.fire();
   assert.equal(f.relay.snapshot().status,'completed');assert.equal(f.sent.length,3);
 });
+test('live browser workers can mix ChatGPT and Freebuff; mock stays incompatible',async()=>{
+  const supervisor={id:'s',conversationId:'s',targetId:'chatgpt',url:'https://chatgpt.com/c/00000000-0000-4000-8000-000000000001'};
+  const worker={id:'w',conversationId:'w',targetId:'freebuff',url:'https://freebuff.com/?thread=fb-thread-1'};
+  let state=null,seq=0;const timers=new Map();
+  const relay=createRelay({load:async()=>state,save:async r=>{state=structuredClone(r);},
+    agent:async id=>id==='s'?supervisor:worker,check:async()=>null,gate:async()=>({}),sample:async()=>({status:'READY'}),
+    send:async()=>({status:'verified',detail:{generatingIndicator:true,submittedUserTurnId:'u1'}}),
+    capture:async()=>null,storeReply:async()=>{},seenReply:async()=>false,cancelSend:()=>{},settleMs:4000,
+    schedule:fn=>{timers.set(++seq,fn);return seq;},unschedule:id=>timers.delete(id)});
+  await relay.start(supervisor,[worker]);await relay.kick();
+  assert.equal(relay.snapshot().status,'running');
+  await assert.rejects(()=>relay.addWorkers([{id:'m',conversationId:'m',targetId:'mock',url:'mock:m'}]),/distinct compatible/);
+  await relay.stop();
+});
+
 test('does not forward a repeated reply turn or resend after stop',async()=>{
   const f=fixture();await f.relay.start(supervisor,worker);await f.flush();
   f.replies.s={text:'order',turnKey:'s1'};await f.fire();

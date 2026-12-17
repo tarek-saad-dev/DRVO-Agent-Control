@@ -12,6 +12,7 @@
   "host_permissions": [
     "https://chatgpt.com/*",
     "https://chat.openai.com/*",
+    "https://freebuff.com/*",
     "http://127.0.0.1/*"
   ],
   "optional_host_permissions": [

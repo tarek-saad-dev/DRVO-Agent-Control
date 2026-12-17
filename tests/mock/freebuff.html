@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Freebuff fixture — DRVO test</title>
+<style>
+  body { font: 14px system-ui, sans-serif; background: #111; color: #eee; margin: 0; height: 100vh; display: flex; flex-direction: column; }
+  #thread-body { flex: 1; overflow: auto; padding: 16px; }
+  .composer { display: flex; gap: 8px; padding: 12px; border-top: 1px solid #333; }
+  .composer-input { white-space: pre-wrap; flex: 1; min-height: 24px; padding: 8px; background: #222; }
+  .composer-input:empty::before { content: 'Message Freebuff'; color: #777; }
+  button { border: 0; border-radius: 8px; padding: 8px; }
+  .msg.user { background: #264; padding: 8px; margin: 8px 0; }
+  .msg.assistant { padding: 8px; margin: 8px 0; background: #1b1b1b; }
+</style>
+</head>
+<body>
+<div id="root">
+  <div id="workspace-chat"><div class="threadview workspace-thread"><div class="thread-body" id="thread-body"></div></div></div>
+  <div class="composer-box">
+    <form class="composer workspace-composer" id="composer" onsubmit="return false">
+      <div class="composer-input" data-composer-input="" data-empty="true" data-max-length="200000" role="textbox" aria-label="Message Freebuff" aria-multiline="true" contenteditable="true"></div>
+      <span id="btn-slot"></span>
+    </form>
+  </div>
+</div>
+<script src="/freebuff.js"></script>
+</body>
+</html>
