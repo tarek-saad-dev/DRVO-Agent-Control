@@ -512,3 +512,7 @@ The shared CLI lifecycle also runs an optional Kilo CLI provider (`kilo.ts`) bes
 ### Backend automatic update activation
 
 The updater keeps a staged windows-backend pending while /health reports another version or runtime commit. Windows backend is selectable for unattended updates with the same signed catalog and schema gate. After staging, the backend runs the existing start.ps1 startup path in a detached helper after exit; start.ps1 verifies the selected runtime commit or uses the recorded rollback. Staging retries transient Windows rename locks.
+
+### Extension updates outside the backend source root
+
+The backend keeps `DRVO_SOURCE_ROOT` (the development/source checkout) separate from the extension deployment root. It passes `DRVO_EXTENSION_ROOT` to the existing updater; when unset, it discovers the verified `installed/` folder recorded by Chrome's own extension profile and falls back to the source root only for co-located installations. Extension staging, verification, deploy and rollback reuse that root's existing `deploy.json` configuration, preserving the loaded extension folder, extension identity, local Chrome settings, authentication storage and active jobs. No new deployment layout, permission, signer or backend restart is introduced.

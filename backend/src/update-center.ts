@@ -1,18 +1,94 @@
 import { execFile } from 'node:child_process';
-import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { access, mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { EXTENSION_ID } from './config';
 
 const run = promisify(execFile);
 const ids = ['extension', 'windows-backend', 'windows-bridge', 'workspace'];
 const unattended = ['windows-backend', 'windows-bridge', 'workspace'];
+
+export async function verifiedExtensionInstallation(root: string, extensionId = EXTENSION_ID) {
+  try {
+    const installed = path.join(path.resolve(root), 'installed');
+    const prefix = (installed.endsWith(path.sep) ? installed : installed + path.sep).toLowerCase();
+    const record = JSON.parse(await readFile(path.join(installed, 'deploy.json'), 'utf8'));
+    if (record?.format !== 'drvo-deploy/1' || record?.extensionId !== extensionId ||
+        typeof record.version !== 'string' || !record.files || typeof record.files !== 'object' || Array.isArray(record.files)) return null;
+    const manifest = JSON.parse(await readFile(path.join(installed, 'manifest.json'), 'utf8'));
+    if (manifest?.version !== record.version) return null;
+    const files = Object.entries(record.files);
+    if (!files.length || !Object.hasOwn(record.files, 'manifest.json')) return null;
+    for (const [name, digest] of files) {
+      if (typeof name !== 'string' || !name || typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest)) return null;
+      const file = path.resolve(installed, name);
+      if (!file.toLowerCase().startsWith(prefix)) return null;
+      const body = await readFile(file);
+      if (createHash('sha256').update(body).digest('hex') !== digest) return null;
+    }
+    return {
+      version: record.version,
+      deployedAt: typeof record.deployedAt === 'string' ? record.deployedAt : null,
+      previousVersion: typeof record.previousVersion === 'string' ? record.previousVersion : null,
+    };
+  } catch { return null; }
+}
+
+async function chromeProfileInstallations(chromeUserData: string, extensionId: string) {
+  const found = new Map<string, { root: string; at: number }>();
+  const profiles = await readdir(chromeUserData, { withFileTypes: true }).catch(() => []);
+  for (const profile of profiles) {
+    if (!profile.isDirectory()) continue;
+    for (const name of ['Secure Preferences', 'Preferences']) {
+      const raw = await readFile(path.join(chromeUserData, profile.name, name), 'utf8').catch(() => '');
+      if (!raw.includes(extensionId)) continue;
+      let pref: any;
+      try { pref = JSON.parse(raw); } catch { continue; }
+      const loaded = pref?.extensions?.settings?.[extensionId]?.path;
+      if (typeof loaded !== 'string' || !path.isAbsolute(loaded)) continue;
+      const resolved = path.resolve(loaded);
+      const root = path.basename(resolved).toLowerCase() === 'installed' ? path.dirname(resolved) : resolved;
+      if (path.resolve(root, 'installed').toLowerCase() !== resolved.toLowerCase()) continue;
+      const record = await verifiedExtensionInstallation(root, extensionId);
+      if (!record) continue;
+      const key = root.toLowerCase();
+      const at = Date.parse(record.deployedAt || '') || 0;
+      const existing = found.get(key);
+      if (!existing || at > existing.at) found.set(key, { root, at });
+    }
+  }
+  return [...found.values()].sort((a, b) => b.at - a.at).map(({ root }) => root);
+}
+
+// The backend source checkout and the folder Chrome loaded as an unpacked
+// extension may be different checkouts. Prefer an explicit deployment root,
+// then the verified extension folder recorded in Chrome's own profile, and
+// only fall back to the backend source root for co-located installations.
+export async function resolveExtensionRoot({ sourceRoot, env = process.env, extensionId = EXTENSION_ID,
+  chromeUserData }: { sourceRoot: string; env?: NodeJS.ProcessEnv; extensionId?: string; chromeUserData?: string; }) {
+  const source = path.resolve(sourceRoot);
+  const explicit = env.DRVO_EXTENSION_ROOT?.trim();
+  if (explicit) {
+    if (!path.isAbsolute(explicit)) throw Object.assign(new Error('Extension installation root must be an absolute path.'), { status: 500 });
+    const resolved = path.resolve(explicit);
+    return path.basename(resolved).toLowerCase() === 'installed' ? path.dirname(resolved) : resolved;
+  }
+  const userData = chromeUserData || env.DRVO_CHROME_USER_DATA ||
+    (env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'Google', 'Chrome', 'User Data') : null);
+  if (userData && path.isAbsolute(userData)) {
+    const discovered = await chromeProfileInstallations(userData, extensionId);
+    if (discovered.length) return discovered[0];
+  }
+  return source;
+}
 
 // Keep one short shared cache for visible clients; the existing 15-minute
 // automatic installation cadence is independent. Explicit refresh is bounded.
 export function useCachedUpdateStatus(age: number, force: boolean) {
   return age >= 0 && age < (force ? 10_000 : 45_000);
 }
-export function localUpdateCenter(dataDir: string, port: number, hooks: { onBackendActivated?: () => void } = {}) {
+export function localUpdateCenter(dataDir: string, port: number, hooks: { onBackendActivated?: () => void; extensionRoot?: string } = {}) {
   const cache = process.env.DRVO_UPDATE_CACHE || path.join(dataDir, 'updates');
   const root = process.env.DRVO_SOURCE_ROOT || path.resolve(__dirname, '..', '..');
   const script = process.env.DRVO_UPDATER_ENTRY || path.join(root, 'tools', 'update-center.mjs');
@@ -31,10 +107,18 @@ export function localUpdateCenter(dataDir: string, port: number, hooks: { onBack
 
   async function invoke(args: string[]) {
     if (running) throw Object.assign(new Error('update-busy'), { status: 409 });
-    running = run(process.execPath, [script, ...args], {
-      cwd: root, windowsHide: true, timeout: 480_000, maxBuffer: 24 * 1024,
-      env: { ...process.env, DRVO_DATA_DIR: dataDir, DRVO_LOCAL_PORT: String(port), DRVO_UPDATE_HOST: 'windows', DRVO_SOURCE_ROOT: root },
-    }).then(({ stdout }) => JSON.parse(stdout)).catch((error) => {
+    const execute = async () => {
+      const extensionRoot = hooks.extensionRoot
+        ? await resolveExtensionRoot({ sourceRoot: root, env: { ...process.env, DRVO_EXTENSION_ROOT: hooks.extensionRoot } })
+        : await resolveExtensionRoot({ sourceRoot: root });
+      const { stdout } = await run(process.execPath, [script, ...args], {
+        cwd: root, windowsHide: true, timeout: 480_000, maxBuffer: 24 * 1024,
+        env: { ...process.env, DRVO_DATA_DIR: dataDir, DRVO_LOCAL_PORT: String(port), DRVO_UPDATE_HOST: 'windows',
+          DRVO_SOURCE_ROOT: root, DRVO_EXTENSION_ROOT: extensionRoot },
+      });
+      return JSON.parse(stdout);
+    };
+    running = execute().catch((error) => {
       const lines = typeof error.stderr === 'string' ? error.stderr.trim().split(/\r?\n/).filter(Boolean) : [];
       let reason = lines.length ? lines[lines.length - 1].trim() : '';
       if (reason.startsWith('Error: ')) reason = reason.slice(7);
