@@ -1,5 +1,13 @@
 # Test Report - DRVO Agent Control 0.6.1
 
+## Freebuff Worker candidate (v0.6.17)
+
+- Added the `freebuff` live-browser target/adapter and `Freebuff` worker type in Agent Loop, mirroring ChatGPT behavior with Freebuff DOM selectors.
+- Unit: 303/303 passed (`npm run test:unit`), including URL policy, readiness, relay compatibility and capability tests.
+- E2E: the new Freebuff Agent Loop case passed alone and after the existing Agent Loop UI case; all 29 existing E2E cases passed in the full run before this case, and the paired Agent Loop run passed 2/2.
+- Auto Continue owner-lock verification passed; the full `test:autocontinue` command did not finish within the timeout after 8 passing cases.
+- No live signed-in Freebuff session was tested; DOM behavior was verified against the local Freebuff fixture.
+
 ## Windows backend update activation fix candidate (v0.6.16 / backend 0.3.12)
 
 - Updater tests cover a staged backend that is not the running runtime (pending until `/health` reports the catalog version and commit), active backend no-op, automatic selection including `windows-backend`, and staging rename retry.

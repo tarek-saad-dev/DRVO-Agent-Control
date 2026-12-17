@@ -1,10 +1,10 @@
 // Command Engine — one-shot, single submission per command. No retries, no loops.
-import { ERRORS, checkSubmissionPolicy, isLiveTarget, classifyUrl } from './policy.js';
+import { ERRORS, checkSubmissionPolicy, isLiveTarget, classifyUrl, pagePathForUrl } from './policy.js';
 import { resolveBinding, connectionFromCode } from './binding.js';
 import { getAgent, updateAgent, replaceConversation } from './registry.js';
 import { getSettings, setInflight } from './store.js';
 import { log } from './logger.js';
-import { pageAgent, SELECTORS } from '../adapters/page-agent.js';
+import { pageAgent, selectorsForTarget } from '../adapters/page-agent.js';
 import { AdapterError } from '../adapters/browser-adapter.js';
 
 
@@ -97,7 +97,7 @@ async function submitOnce(agentId, command, { liveConfirmed = false, preparedMis
     if (r.abort) throw new Halt('stopped');
 
     await setPhase(agentId, 'preflight');
-    const probe = await adapter.runInTab(tab.id, pageAgent, ['probe', { expectedPath: new URL(agent.conversationUrl).pathname, selectors: SELECTORS }]);
+    const probe = await adapter.runInTab(tab.id, pageAgent, ['probe', { expectedPath: pagePathForUrl(agent.conversationUrl), selectors: selectorsForTarget(agent.targetId) }]);
     if (probe.status !== 'ok') throw new Halt(probe.code, probe.evidence);
     await log('tab.validated', `TAB_READY · COMPOSER_READY · Conversation ${agent.conversationId} validated in tab ${tab.id}`, { agentId, data: probe.evidence });
 
@@ -121,12 +121,12 @@ async function submitOnce(agentId, command, { liveConfirmed = false, preparedMis
     publishRuntime();
 
     const out = await adapter.runInTab(tab.id, pageAgent, ['submit', {
-      expectedPath: new URL(agent.conversationUrl).pathname,
+      expectedPath: pagePathForUrl(agent.conversationUrl),
       command,
       preparedMission,
       singleLineMission: preparedMission === true && singleLineMission === true,
       relayPaste: preparedMission === true && relayPaste === true && singleLineMission !== true,
-      selectors: SELECTORS,
+      selectors: selectorsForTarget(agent.targetId),
       verifyTimeoutMs: isLiveTarget(agent.targetId) ? Math.max(20_000, Math.min(25_000, settings.verifyTimeoutMs)) : settings.verifyTimeoutMs,
     }]);
     clicked = !!out.clicked;
@@ -199,7 +199,7 @@ export async function rollover(agentId, { buildText, maxReplies = 5, settleTimeo
     const oldPath = new URL(agent.conversationUrl).pathname;
 
     await setPhase(agentId, 'preflight');
-    const got = await adapter.runInTab(tab.id, pageAgent, ['rollover-collect', { expectedPath: oldPath, selectors: SELECTORS, maxReplies }]);
+    const got = await adapter.runInTab(tab.id, pageAgent, ['rollover-collect', { expectedPath: oldPath, selectors: selectorsForTarget(agent.targetId), maxReplies }]);
     if (got.status !== 'ok') throw new Halt(got.code || 'script-error', got);
     record({ kind: 'replies', agentId, conversationId: agent.conversationId, conversationUrl: agent.conversationUrl, replies: got.replies, at: Date.now() });
     await log('rollover.collected', `Conversation is full. Copied the last ${got.replies.length} replies and pressed "Start new chat".`, { agentId });
@@ -218,7 +218,7 @@ export async function rollover(agentId, { buildText, maxReplies = 5, settleTimeo
     r.phase = 'submitting';
     publishRuntime();
     const out = await adapter.runInTab(tab.id, pageAgent, ['rollover-send', {
-      oldPath, command, carriedDraft, selectors: SELECTORS, pageTimeoutMs: settleTimeoutMs, verifyTimeoutMs: 30_000,
+      oldPath, command, carriedDraft, selectors: selectorsForTarget(agent.targetId), pageTimeoutMs: settleTimeoutMs, verifyTimeoutMs: 30_000,
     }]);
     clicked = !!out.clicked;
     if (clicked) await log('submission.attempted', 'INPUT_INSERTED · SEND_ATTEMPTED · Send clicked once (new chat)', { agentId });

@@ -117,7 +117,7 @@ test('static scan: engine.submit has exactly five call sites, all guarded', () =
   assert.match(relay,/send:async\(id,command,attemptId\)=>\{\s*await storageGuard\(\);\s*if\(!relay\.owns\(id\)\|\|!relay\.canSend\(id\)\)/);
   assert.match(relay,/await relayConflict\(id\)/);
   assert.match(relay,/supports\(adapter\?\.id,c\)/);
-  assert.match(relay,/a\.targetId==='chatgpt'&&!\(await getSettings\(\)\)\.liveEnabled/);
+  assert.match(relay,/isLiveTarget\(a\.targetId\)&&!\(await getSettings\(\)\)\.liveEnabled/);
   assert.match(relay,/if\(!relay\.owns\(id\)\|\|!relay\.canSend\(id\)\)return \{status:'stopped',code:'operator'\};\s*\/\/[^\n]*\n\s*return engine\.submit\(id,command,\{liveConfirmed:true,preparedMission:true,relayPaste:true,relayAttemptId:attemptId\},chromeAdapter\);/);
   assert.doesNotMatch(relay,/singleLineMission|operatorPacket|dispatchUnitSend/);
   assert.match(sw,/async relayStart\(\{supervisorUrl,workerUrl,workerUrls\}\)\{\s*await relay\.ready\(\);if\(relay\.active\(\)\)throw Error/);

@@ -1,6 +1,6 @@
 // UI Controller — renders state from storage; all writes go through the service worker.
 import { usesPlanPacket } from '../orchestrator/mission-plan.js';
-import { classifyUrl, sameConversation, ERRORS, DEFAULT_SETTINGS } from '../lib/policy.js';
+import { classifyUrl, sameConversation, ERRORS, DEFAULT_SETTINGS, isLiveTarget } from '../lib/policy.js';
 import { chatProjectRelation, chatProjectLabel } from '../lib/chat-project.js';
 import { AC_DEFAULTS, AC_LIMITS, STOP_TEXT } from '../lib/auto-continue.js';
 import { AUTOPILOT_DEFAULTS, AUTOPILOT_LIMITS } from '../lib/auto-pilot.js';
@@ -13,6 +13,8 @@ import { AUTO_UPDATE_KEY } from '../lib/inline-update.js';
 import { workspaceAgentGroups, workspaceGroupOptions, workspaceGroupLabel } from '../lib/workspace-groups.js';
 
 const $ = (id) => document.getElementById(id);
+const LIVE_ORIGINS = ['https://chatgpt.com/*', 'https://freebuff.com/*'];
+const targetLabel = (targetId) => targetId === 'chatgpt' ? 'ChatGPT' : targetId === 'freebuff' ? 'Freebuff' : 'Local mock';
 $('version').textContent = `v${chrome.runtime.getManifest().version}`; // shown at once; deploy details follow
 const isWorkspace = new URLSearchParams(location.search).get('view') === 'workspace';
 if (isWorkspace) { document.body.classList.add('workspace'); document.title = 'DRVO Agent Control — Workspace'; }
@@ -137,7 +139,7 @@ function renderAgentItems(list, missions, dashboards) {
         title: promptClass === 'unknown' ? 'Inspect the bound conversation directly. Status updates automatically when the page UI changes.' : 'Automatic read-only check. Never authorizes a send.',
       }, promptLabel) : null,
       a.review ? el('div', { class: 'review small', 'data-testid': 'agent-review' }, a.review.reason) : null,
-      el('div', { class: 'meta' }, `${workspaceGroupLabel(a)} · ${a.targetId === 'chatgpt' ? 'ChatGPT' : 'Local mock'}${state.orch?.agents[a.id] && state.orch.agents[a.id].session !== 'retired' ? ` · ${state.orch.agents[a.id].role} · ${state.orch.agentStates?.[a.id] || ''}` : ''} · ${a.conversationUrl}`),
+      el('div', { class: 'meta' }, `${workspaceGroupLabel(a)} · ${targetLabel(a.targetId)}${state.orch?.agents[a.id] && state.orch.agents[a.id].session !== 'retired' ? ` · ${state.orch.agents[a.id].role} · ${state.orch.agentStates?.[a.id] || ''}` : ''} · ${a.conversationUrl}`),
       supervisorSummary(a.id),
       renderSupervisionCard(a.id, missions, dashboards[a.id]),
       reason ? el('div', { class: 'block-reason', 'data-testid': 'block-reason' }, reason) : null,
@@ -643,12 +645,12 @@ async function renderTabs() {
   const registered = state.agents.map(a=>a.conversationUrl);
   list.replaceChildren();
   const candidates = tabs.map((t) => ({ t, c: classifyUrl(t.url || '') })).filter((x) => x.c.ok);
-  if (!candidates.length) list.append(el('li', { class: 'muted small' }, 'No conversation tabs open (chatgpt.com/c/… or the local mock).'));
+  if (!candidates.length) list.append(el('li', { class: 'muted small' }, 'No conversation tabs open (ChatGPT, Freebuff or the local mock).'));
   for (const { t, c } of candidates) {
     const taken = registered.some(url=>sameConversation(c,url));
     list.append(el('li', { class: 'tabitem', 'data-testid': 'tab-item', dataset: { tabId: String(t.id) } },
       el('div', null, t.title || c.canonicalUrl),
-      el('div', { class: 'meta' }, `${c.live ? 'ChatGPT' : 'Local mock'} · tab ${t.id} · ${c.canonicalUrl}`),
+      el('div', { class: 'meta' }, `${targetLabel(c.targetId)} · tab ${t.id} · ${c.canonicalUrl}`),
       el('div', { class: 'row', style: 'margin:0' },
         el('button', { class: 'ghost', disabled: taken, 'data-testid': 'use-tab', onclick: () => startAdd(t, c) }, taken ? 'Already an agent' : 'Add as agent'))));
   }
@@ -898,7 +900,7 @@ function renderController() {
   const phase = rt?.phase || 'idle';
   $('phase').textContent = phase === 'armed' ? 'armed — Stop to cancel' : phase;
   $('phase').className = `pill${phase !== 'idle' ? ' busy' : ''}`;
-  const live = a?.targetId === 'chatgpt';
+  const live = isLiveTarget(a?.targetId);
   $('live-confirm-row').hidden = !live;
   const loaded=state.taskRef && state.orch?.tasks[state.taskRef.unitId];
   const structured=!!(loaded && state.orch?.tasks[loaded.rootId]?.mission && ['work','review','plan'].includes(loaded.kind));
@@ -909,7 +911,7 @@ function renderController() {
   $('btn-stop').disabled = !a || phase === 'idle' || phase === 'submitting';
   const cmd = $('cmd').value.trim();
   $('preview').hidden = !(a && cmd);
-  if (a && cmd) $('preview').textContent = `→ ${a.name} (${a.conversationId}${live ? ', LIVE ChatGPT' : ', local mock'})${state.taskRef ? ` · task step ${state.taskRef.unitId}` : ''}:\n${cmd}`;
+  if (a && cmd) $('preview').textContent = `→ ${a.name} (${a.conversationId}${live ? `, LIVE ${targetLabel(a.targetId)}` : ', local mock'})${state.taskRef ? ` · task step ${state.taskRef.unitId}` : ''}:\n${cmd}`;
 }
 
 function renderSyncWarning() {
@@ -925,7 +927,7 @@ function renderSettings() {
   renderSyncWarning();
   $('live-enabled').checked = !!state.settings.liveEnabled;
   $('live-enabled').disabled = !state.livePerm && !state.settings.liveEnabled;
-  $('perm-state').textContent = state.livePerm ? 'ChatGPT site access: granted' : 'ChatGPT site access: not granted';
+  $('perm-state').textContent = state.livePerm ? 'ChatGPT & Freebuff site access: granted' : 'ChatGPT & Freebuff site access: not granted';
   $('btn-grant').hidden = state.livePerm;
   // Global live-send status is prominent in the header in BOTH views (workspace renderHeader mirrors this).
   const on = !!state.settings.liveEnabled;
@@ -1192,14 +1194,14 @@ $('live-autoconfirm').addEventListener('change', (e) => {
 $('btn-grant').addEventListener('click', async () => {
   // Must run in the page on a user gesture; Chrome shows its own permission prompt.
   try {
-    const ok = await chrome.permissions.request({ origins: ['https://chatgpt.com/*'] });
-    setStatus(ok ? 'ChatGPT site access granted.' : 'Permission denied by user.', ok ? 'ok' : 'warn');
+    const ok = await chrome.permissions.request({ origins: LIVE_ORIGINS });
+    setStatus(ok ? 'ChatGPT & Freebuff site access granted.' : 'Permission denied by user.', ok ? 'ok' : 'warn');
   } catch (e) { showErr(e); }
   await refreshPerm();
 });
 
 async function refreshPerm() {
-  state.livePerm = await chrome.permissions.contains({ origins: ['https://chatgpt.com/*'] });
+  state.livePerm = await chrome.permissions.contains({ origins: LIVE_ORIGINS });
   renderSettings();
 }
 

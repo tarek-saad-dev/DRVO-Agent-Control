@@ -32,6 +32,25 @@ test('readiness queries only the exact bound conversation and fails closed on mi
   assert.equal(await isReadyForNextPrompt(agent.id, deps), 'UNKNOWN');
 });
 
+test('Freebuff readiness uses the normalized thread path and Freebuff selectors', async () => {
+  const { sampleReadiness } = await import('../../src/lib/readiness.js');
+  const fbUrl = 'https://freebuff.com/?thread=fb-thread_1&project=p';
+  const fb = { id: 'fb', targetId: 'freebuff', tabId: 11, conversationUrl: 'https://freebuff.com/?thread=fb-thread_1' };
+  const tab = { id: 11, url: fbUrl, status: 'complete' };
+  const adapter = {
+    getTab: async () => tab, findTabsByCanonicalUrl: async () => [], hasPermission: async () => true,
+    runInTab: async (id, fn, [mode, cfg]) => {
+      assert.equal(mode, 'readiness');
+      assert.equal(cfg.expectedPath, '/?thread=fb-thread_1');
+      assert.equal(cfg.expectedOrigin, 'https://freebuff.com');
+      assert.ok(cfg.selectors.composer.includes('[data-composer-input]'));
+      assert.equal(cfg.selectors.replyBody, '.run-answer .prose');
+      return 'READY';
+    },
+  };
+  assert.deepEqual(await sampleReadiness(fb.id, { adapter, getAgent: async () => fb, isBusy: () => false }), { status: 'READY', reason: null });
+});
+
 test('v0.2.5: sampleReadiness returns fixed reason codes (no page text)', async () => {
   const { sampleReadiness } = await import('../../src/lib/readiness.js');
   const tab = { id: 10, url, status: 'complete' };

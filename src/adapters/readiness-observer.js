@@ -6,7 +6,14 @@
 /** Attach (or replace) a single observer in this document. Returns immediately. */
 export function attachReadinessObserver(cfg) {
   const KEY = '__drvoReadinessObserver';
-  const pathNow = () => location.pathname.replace(/\/+$/, '');
+  const pathNow = () => {
+    const p = location.pathname.replace(/\/+$/, '');
+    const q = String(cfg.expectedPath || '').split('?')[1];
+    if (!q) return p;
+    const expected = new URLSearchParams(q);
+    const current = new URLSearchParams(location.search);
+    return `${p || '/'}?${[...expected.keys()].map(k => `${k}=${current.get(k) ?? ''}`).join('&')}`;
+  };
   const visible = (el) => !!el && !el.closest('[hidden], [inert], [aria-hidden="true"]') &&
     el.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true });
   const pick = (list, accept = () => true) => {
@@ -18,19 +25,20 @@ export function attachReadinessObserver(cfg) {
   const fingerprint = (S) => {
     const composer = pick(S.composer, (el) => !el.closest(S.composerExclude));
     const text = composer ? (composer.tagName === 'TEXTAREA' ? composer.value : composer.innerText || '') : '';
+    const editableValues = S.composerEditable || ['true'];
     const disabled = composer
       ? (composer.tagName === 'TEXTAREA'
         ? composer.disabled || composer.readOnly
-        : composer.getAttribute('contenteditable') !== 'true' || composer.getAttribute('aria-disabled') === 'true')
+        : !editableValues.includes(composer.getAttribute('contenteditable')) || composer.getAttribute('aria-disabled') === 'true')
       : true;
-    const stop = pick(S.stopButton.filter((selector) => selector !== 'button[aria-label="Stop"]'));
+    const stop = pick(S.stopButton.filter((selector) => selector !== 'button[aria-label="Stop"]')) || pick(S.busy || []);
     const send = pick(S.sendButton);
     const idle = pick(S.idleControl);
     const alerts = document.querySelectorAll(S.banners).length;
-    const attachments = document.querySelectorAll(S.draftAttachment.join(',')).length;
+    const attachments = document.querySelectorAll(S.draftAttachment.join(',') || '[data-drvo-no-match]').length;
     const files = [...document.querySelectorAll('input[type="file"]')].reduce((n, input) => n + (input.files?.length || 0), 0);
     const latest = list => [...document.querySelectorAll(Array.isArray(list) ? list.join(',') : list)].filter(el=>!el.closest(S.sidebar)).at(-1);
-    const identity = el => el ? [el.closest('[data-turn-key]')?.getAttribute('data-turn-key'),el.closest('[data-message-id]')?.getAttribute('data-message-id'),el.childElementCount,visible(el)].join(':') : '';
+    const identity = el => el ? [el.closest('[data-turn-key]')?.getAttribute('data-turn-key'),el.closest('[data-message-id]')?.getAttribute('data-message-id'),el.closest('[data-msg-id]')?.getAttribute('data-msg-id'),el.closest('[data-run-id]')?.getAttribute('data-run-id'),el.getAttribute('aria-busy')||el.closest('[aria-busy]')?.getAttribute('aria-busy'),el.childElementCount,visible(el)].join(':') : '';
     const turns = stop ? '' : [identity(latest(S.userTurn)),identity(latest(S.assistantTurn))].join('|');
     return [pathNow(), document.readyState, !!composer, text.length, /[^\s\p{Default_Ignorable_Code_Point}]/u.test(text),
       disabled, !!stop, !!send && !send.disabled && send.getAttribute('aria-disabled') !== 'true', !!idle, alerts, attachments, files, turns].join('|');
@@ -69,7 +77,7 @@ export function attachReadinessObserver(cfg) {
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: ['aria-label', 'aria-disabled', 'disabled', 'hidden', 'contenteditable', 'data-testid', 'aria-busy', 'aria-hidden', 'data-turn-key', 'data-message-id', 'data-conversation-role', 'data-message-author-role'],
+    attributeFilter: ['aria-label', 'aria-disabled', 'disabled', 'hidden', 'contenteditable', 'data-testid', 'aria-busy', 'aria-hidden', 'data-turn-key', 'data-message-id', 'data-msg-id', 'data-run-id', 'data-empty', 'data-conversation-role', 'data-message-author-role'],
   });
   const onGone = () => disconnect();
   window.addEventListener('pagehide', onGone);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyUrl, checkSubmissionPolicy, permissionPatternFor, DEFAULT_SETTINGS, LIMITS, canOrchestrate, canReadResponseText } from '../../src/lib/policy.js';
+import { classifyUrl, sameConversation, pagePathForUrl, isLiveTarget, checkSubmissionPolicy, permissionPatternFor, DEFAULT_SETTINGS, LIMITS, canOrchestrate, canReadResponseText } from '../../src/lib/policy.js';
 
 test('classifies ChatGPT conversation URLs', () => {
   const c = classifyUrl('https://chatgpt.com/c/6751a2b3-1111-2222-3333-444455556666?model=x#y');
@@ -11,6 +11,28 @@ test('classifies ChatGPT conversation URLs', () => {
   const g = classifyUrl('https://chatgpt.com/g/g-p-abc123-project/c/6751a2b3-1111-2222-3333-444455556666/');
   assert.equal(g.ok, true);
   assert.equal(g.conversationId, '6751a2b3-1111-2222-3333-444455556666');
+});
+
+test('classifies Freebuff conversation URLs by ?thread, ignores project/query/hash', () => {
+  const c = classifyUrl('https://freebuff.com/?thread=abc_DEF-123&project=my-project#bottom');
+  assert.equal(c.ok, true);
+  assert.equal(c.targetId, 'freebuff');
+  assert.equal(c.live, true);
+  assert.equal(c.conversationId, 'abc_DEF-123');
+  assert.equal(c.canonicalUrl, 'https://freebuff.com/?thread=abc_DEF-123');
+  assert.equal(c.pagePath, '/?thread=abc_DEF-123');
+  assert.equal(pagePathForUrl(c.canonicalUrl), '/?thread=abc_DEF-123');
+  assert.equal(pagePathForUrl('https://freebuff.com/?project=p&thread=abc_DEF-123'), '/?thread=abc_DEF-123');
+  assert.ok(sameConversation(c, 'https://freebuff.com/?thread=abc_DEF-123&project=other'));
+  assert.ok(!sameConversation(c, 'https://freebuff.com/?thread=other'));
+  assert.ok(!sameConversation(c, 'https://chatgpt.com/c/abc_DEF-123'));
+  assert.equal(isLiveTarget('freebuff'), true);
+  for (const bad of ['https://freebuff.com/', 'https://freebuff.com/?thread=', 'https://freebuff.com/?thread=bad!.id', 'https://freebuff.com/chat?thread=abc', 'http://freebuff.com/?thread=abc', 'https://freebuff.com.evil.example/?thread=abc']) {
+    const r = classifyUrl(bad);
+    assert.equal(r.ok, false, bad);
+    assert.equal(r.reason, bad.startsWith('http://') || bad.includes('evil') ? 'site-not-allowed' : 'not-a-conversation', bad);
+  }
+  assert.equal(pagePathForUrl('https://chatgpt.com/c/6751a2b3-1111-2222-3333-444455556666'), '/c/6751a2b3-1111-2222-3333-444455556666');
 });
 
 test('rejects non-conversation and foreign URLs', () => {

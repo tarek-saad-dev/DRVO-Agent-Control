@@ -28,7 +28,7 @@ function addRow(url='',type='chatgpt',projectDir='',sessionId=null,workerId=null
 function reconcile(){
   if(!running())return false;let changed=false;
   if(state.supervisor?.url&&$('supervisor').value!==state.supervisor.url){$('supervisor').value=state.supervisor.url;changed=true;}
-  for(const p of peers())if(!isOC(p)&&!rows.some(r=>!isCliType(r.type)&&sameConversation(r.url,p.url))){addRow(p.url);changed=true;}
+  for(const p of peers())if(!isOC(p)&&!rows.some(r=>!isCliType(r.type)&&sameConversation(r.url,p.url))){addRow(p.url,p.targetId==='freebuff'?'freebuff':'chatgpt');changed=true;}
   const cliRows=rows.filter(r=>isCliType(r.type)),cliPeers=peers().filter(isOC),liveIds=new Set(cliPeers.map(p=>p.id));
   for(const r of cliRows)if(r.peerId&&!liveIds.has(r.peerId)){r.peerId=null;changed=true;}
   for(const p of cliPeers){
@@ -52,7 +52,7 @@ function paintRows(){const root=$('workers');root.replaceChildren();rows.forEach
   const heading=document.createElement('div');heading.className='worker-heading';
   const label=document.createElement('label');label.htmlFor=(cli?'project-':'worker-')+r.key;label.textContent='Worker '+(i+1);
   const type=document.createElement('select');type.className='worker-type';type.id='worker-type-'+r.key;type.dataset.workerType=r.key;type.setAttribute('aria-label',label.textContent+' type');
-  for(const [value,text] of [['chatgpt','ChatGPT'],['opencode','OpenCode'],['kilo','Kilo']]){const option=document.createElement('option');option.value=value;option.textContent=text;type.append(option);}
+  for(const [value,text] of [['chatgpt','ChatGPT'],['freebuff','Freebuff'],['opencode','OpenCode'],['kilo','Kilo']]){const option=document.createElement('option');option.value=value;option.textContent=text;type.append(option);}
   type.value=r.type||'chatgpt';
   type.onchange=()=>{r.type=type.value;r.sessionId=null;r.workerId=null;if(isCliType(r.type)&&!r.model)r.model=DEFAULT_MODELS[r.type];if(!running())r.peerId=null;paintRows();save();render();};
   const badge=document.createElement('span');badge.className='worker-state';badge.id='state-'+r.key;
@@ -108,8 +108,8 @@ chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes
 (async()=>{try{const data=await chrome.storage.local.get([KEY,'settings']);enabled=!!data.settings?.liveEnabled;state=await call('relayStatus');const config=data[KEY];
   $('supervisor').value=config?.supervisorUrl||state?.supervisor?.url||'';
   const stored=config?.workers|| (config?.workerUrls||[]).map(url=>({type:'chatgpt',url}));
-  if(stored.length)for(const w of stored){const type=isCliType(w.type)?w.type:'chatgpt';addRow(type==='chatgpt'?String(w.url||''):'',type,isCliType(type)?String(w.projectDir||''):'',isCliType(type)&&typeof w.sessionId==='string'?w.sessionId:null,isCliType(type)&&typeof w.workerId==='string'?w.workerId:null,isCliType(type)&&typeof w.model==='string'?w.model:null);}
-  else for(const p of peers()){const type=isOC(p)?providerOf(p):'chatgpt';addRow(isOC(p)?'':p.url,type,isOC(p)?String(p.projectDir||''):'',isOC(p)&&typeof p.sessionId==='string'?p.sessionId:null,isOC(p)&&typeof p.id==='string'?p.id:null,isOC(p)&&typeof p.model==='string'?p.model:null);}
+  if(stored.length)for(const w of stored){const type=isCliType(w.type)?w.type:(w.type==='freebuff'?'freebuff':'chatgpt');addRow(isCliType(type)?'':String(w.url||''),type,isCliType(type)?String(w.projectDir||''):'',isCliType(type)&&typeof w.sessionId==='string'?w.sessionId:null,isCliType(type)&&typeof w.workerId==='string'?w.workerId:null,isCliType(type)&&typeof w.model==='string'?w.model:null);}
+  else for(const p of peers()){const type=isOC(p)?providerOf(p):(p.targetId==='freebuff'?'freebuff':'chatgpt');addRow(isOC(p)?'':p.url,type,isOC(p)?String(p.projectDir||''):'',isOC(p)&&typeof p.sessionId==='string'?p.sessionId:null,isOC(p)&&typeof p.id==='string'?p.id:null,isOC(p)&&typeof p.model==='string'?p.model:null);}
   if(!rows.length)addRow();
   const changed=reconcile();loaded=true;paintRows();if(changed)save();render();void refresh().catch(showError);
 }catch(e){showError(e);}})();

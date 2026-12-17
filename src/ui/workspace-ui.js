@@ -3,6 +3,7 @@
 // through the service worker. One project is shown at a time — information is never mixed.
 import { ADAPTERS, CAPABILITIES, capabilityCell } from '../adapters/capabilities.js';
 import { STOP_TEXT } from '../lib/auto-continue.js';
+import { isLiveTarget } from '../lib/policy.js';
 import { initProjectOnboarding } from './project-onboarding-ui.js';
 import { workflowCandidates, buildWorkflowSpec } from '../lib/workflow-setup.js';
 import { workflowAction } from '../lib/workflow-action.js';
@@ -417,7 +418,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     node.hidden=false;
     const team=Object.values(s.agents).filter(a=>a.projectId===p.id&&a.session!=='retired');
     const registry=new Map(state.agents.map(a=>[a.id,a]));
-    const live=team.filter(a=>registry.get(a.id)?.targetId==='chatgpt');
+    const live=team.filter(a=>isLiveTarget(registry.get(a.id)?.targetId));
     const enabled=live.filter(a=>state.autopilot?.config?.[a.id]?.enabled).length;
     const ready=live.filter(a=>registry.get(a.id)?.connection==='connected').length;
     const tasks=Object.values(s.tasks).filter(t=>t.id===t.rootId&&!t.parentTaskId&&t.projectId===p.id&&['work','group'].includes(t.kind)&&!['accepted','cancelled'].includes(s.rootStatus[t.id]));
@@ -451,7 +452,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
       return el('div',{class:'project-member-status'},
         el('span',{class:'small muted'},s.agentStates[a.id]||'Unknown'),
         reg?el('span',{class:'small muted'},'Chat: '+(AGENT_CONN_LABEL[reg.connection]||'unknown')):null,
-        reg?.targetId==='chatgpt'?el('span',{class:'pill'},cfg?.enabled?'Auto Pilot on':'Auto Pilot off'):null,
+        isLiveTarget(reg?.targetId)?el('span',{class:'pill'},cfg?.enabled?'Auto Pilot on':'Auto Pilot off'):null,
         rt?.lastError?el('span',{class:'small warn-text'},'Auto Pilot: '+rt.lastError):null);
     };
     const worker=(a)=>el('div',{class:'cockpit-member','data-testid':'cockpit-team-worker','data-worker-id':a.id},
@@ -525,7 +526,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     const sel = $('assign-agent');
     const keep = sel.value;
     const candidates = state.agents.filter((r) => { const o = s?.agents[r.id]; return !o || o.session === 'retired' || o.projectId !== selProject; });
-    sel.replaceChildren(...candidates.map((r) => el('option', { value: r.id }, `${r.name} · ${r.targetId === 'chatgpt' ? 'ChatGPT' : 'mock'}${s?.agents[r.id]?.projectId ? ` (in ${s.projects[s.agents[r.id].projectId]?.name})` : ''}`)));
+          sel.replaceChildren(...candidates.map((r) => el('option', { value: r.id }, `${r.name} · ${r.targetId === 'chatgpt' ? 'ChatGPT' : r.targetId === 'freebuff' ? 'Freebuff' : 'mock'}${s?.agents[r.id]?.projectId ? ` (in ${s.projects[s.agents[r.id].projectId]?.name})` : ''}`)));
     if (candidates.some((c) => c.id === keep)) sel.value = keep;
     $('assign-submit').disabled = !selProject || !candidates.length;
   }

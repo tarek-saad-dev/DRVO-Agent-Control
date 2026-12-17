@@ -5,7 +5,7 @@
 // each instruction with its task, the operator confirms every live send (Phase 01 engine), and
 // results / reviews are entered by the operator. ChatGPT output is never read.
 import { autoContinueSendPolicy } from '../lib/auto-continue-policy.js';
-import { classifyUrl, sameConversation, LIMITS } from '../lib/policy.js';
+import { classifyUrl, sameConversation, LIMITS, isLiveTarget, pagePathForUrl } from '../lib/policy.js';
 import { assertChatProjectPair, visibleChatProject } from '../lib/chat-project.js';
 import { validateProjectChatBinding } from '../lib/project-onboarding.js';
 import { buildWorkflowSpec } from '../lib/workflow-setup.js';
@@ -34,7 +34,7 @@ import { createAutoContinue, rolloverText, ROLLOVER_REPLIES } from '../lib/auto-
 import { createAutoPilot, AUTOPILOT_LIMITS } from '../lib/auto-pilot.js';
 import { createRelay } from '../lib/relay.js';
 import { agentPayload } from '../lib/sync.js';
-import { pageAgent, SELECTORS } from '../adapters/page-agent.js';
+import { pageAgent, selectorsForTarget } from '../adapters/page-agent.js';
 
 chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 chrome.runtime.onInstalled.addListener(async ({ reason, previousVersion }) => {
@@ -136,12 +136,14 @@ getAgents().then(() => readinessMonitor.sync()).catch(() => {});
 const AC_CONFIG_KEY = 'autoContinue';          // local: per-agent settings (enabled, prompt, max cycles)
 const AC_MARKER_KEY = 'autoContinueActive';    // local: agents with an active run (detects browser restarts)
 const AC_RUNS_KEY = 'autoContinueRuns';        // session: run state (survives worker restarts, not browser restarts)
-const autoContinue = createAutoContinue({
-  runtimeVersion: chrome.runtime.getManifest().version,
-  getAgent,
-  modeFor: (agent) => (supports(adapterForTarget(agent.targetId)?.id, 'unattendedSubmission') ? 'continue' : 'prepare'),
-  ...autoContinueSendPolicy({
-    getAgent, getSettings, checkStorage: storageGuard,
+// Freebuff follows the same Auto Continue/Agent Loop rules as ChatGPT; the signed policy file
+// is not modified, so the target is presented to it through this bounded helper.
+const autoContinueLiveAgent = async (id) => {
+  const a = await getAgent(id);
+  return a?.targetId === 'freebuff' ? { ...a, targetId: 'chatgpt' } : a;
+};
+const autoContinuePolicy = autoContinueSendPolicy({
+    getAgent: autoContinueLiveAgent, getSettings, checkStorage: storageGuard,
     canContinue: (agent) => supports(adapterForTarget(agent.targetId)?.id, 'unattendedSubmission'),
     submit: async (agentId, prompt, authorization) => {
       const r = await engine.submit(agentId, prompt, authorization, chromeAdapter);
@@ -152,7 +154,12 @@ const autoContinue = createAutoContinue({
     },
     afterSend: () => runUpdateCheck('after-send'),
     liveIntervalMs: LIMITS.liveMinIntervalMs,
-  }),
+});
+const autoContinue = createAutoContinue({
+  runtimeVersion: chrome.runtime.getManifest().version,
+  getAgent: autoContinueLiveAgent,
+  modeFor: (agent) => (supports(adapterForTarget(agent.targetId)?.id, 'unattendedSubmission') ? 'continue' : 'prepare'),
+  ...autoContinuePolicy,
   resample: (agentId) => readinessMonitor.sampleNow(agentId),
   // v0.2.9: the conversation is full → copy its last replies into a new chat and follow it.
   rollover: async (agentId, prompt) => {
@@ -162,7 +169,7 @@ const autoContinue = createAutoContinue({
     if (r.status === 'verified') await syncReadiness(await getAgent(agentId));
     return r;
   },
-  settleMs: (agent) => (agent?.targetId === 'chatgpt' ? 4000 : 700),
+  settleMs: (agent) => (['chatgpt', 'freebuff'].includes(agent?.targetId) ? 4000 : 700),
   store: {
     loadConfig: async () => (await chrome.storage.local.get(AC_CONFIG_KEY))[AC_CONFIG_KEY] || {},
     saveConfig: (c) => chrome.storage.local.set({ [AC_CONFIG_KEY]: c }),
@@ -196,7 +203,7 @@ async function captureLastReply(agentId, afterUserTurnId) {
   if (!bound.ok) return afterUserTurnId === undefined ? null : {code:bound.code};
   const url = new URL(bound.canonicalUrl);
   const out = await chromeAdapter.runInTab(bound.tab.id, pageAgent, ['capture', {
-    expectedPath: url.pathname, expectedOrigin: url.origin, selectors: SELECTORS,
+    expectedPath: pagePathForUrl(bound.canonicalUrl), expectedOrigin: url.origin, selectors: selectorsForTarget(agent.targetId),
     maxChars: AUTOPILOT_LIMITS.replyMaxChars,
     ...(afterUserTurnId === undefined ? {} : { afterUserTurnId, waitForReplyMs:12000 }),
   }]);
@@ -232,7 +239,7 @@ const autoPilot = createAutoPilot({
   },
   isBusy: engine.isBusy,
   resample: (agentId) => readinessMonitor.sampleNow(agentId),
-  settleMs: (agent) => (agent?.targetId === 'chatgpt' ? 4000 : 700),
+  settleMs: (agent) => (['chatgpt', 'freebuff'].includes(agent?.targetId) ? 4000 : 700),
   capture: captureLastReply,
   // The orchestrator is the only router: Auto Pilot sends the unit the engine prepared and
   // feeds the captured reply back through operatorPacket — never peer-to-peer forwarding.
@@ -385,13 +392,13 @@ const relay = createRelay({
     if(await currentUpdateHold()||inlineUpdateAction)return 'update-pending';
     if(isCliProvider(a.targetId))return null;
     if(await relayConflict(peer.id))return 'agent-used-by-another-workflow';
-    if(a.targetId==='chatgpt'&&!(await getSettings()).liveEnabled)return 'live-disabled';
+    if(isLiveTarget(a.targetId)&&!(await getSettings()).liveEnabled)return 'live-disabled';
     const b=await resolveBinding(a,chromeAdapter);
     if(b.ok&&!sameConversation(b.canonicalUrl,peer.url))return 'binding-changed';
     return b.ok?null:b.code==='tab-loading'?null:b.code;
   },
   gate:async a=>{
-    if(a.targetId!=='chatgpt')return {};
+    if(!isLiveTarget(a.targetId))return {};
     const waitMs=LIMITS.liveMinIntervalMs-(Date.now()-(a.lastLiveSubmitAt||0));
     return waitMs>0?{reason:'live-rate-limited',waitMs}:{};
   },
@@ -411,7 +418,7 @@ const relay = createRelay({
     if(!a||a.review||await relayConflict(id))return {status:'rejected',code:'agent-used-by-another-workflow'};
     const adapter=adapterForTarget(a.targetId);
     if(!['unattendedSubmission','readResponse','agentCommunication'].every(c=>supports(adapter?.id,c)))return {status:'rejected',code:'capability-changed'};
-    if(a.targetId==='chatgpt'&&!(await getSettings()).liveEnabled)return {status:'rejected',code:'live-disabled'};
+    if(isLiveTarget(a.targetId)&&!(await getSettings()).liveEnabled)return {status:'rejected',code:'live-disabled'};
     if(await currentUpdateHold()||inlineUpdateAction)return {status:'rejected',code:'update-pending'};
     if(!relay.owns(id)||!relay.canSend(id))return {status:'stopped',code:'operator'};
     // Same engine, same verification and long-message bound; never flatten a reply.
@@ -421,7 +428,7 @@ const relay = createRelay({
     if(!stillActive()||engine.isBusy(peer.id))return false;
     const a=await getAgent(peer.id);
     if(!a||a.review||a.conversationId!==peer.conversationId||a.targetId!==peer.targetId||!sameConversation(a.conversationUrl,peer.url))return false;
-    if(a.targetId==='chatgpt'&&!(await getSettings()).liveEnabled)return false;
+    if(isLiveTarget(a.targetId)&&!(await getSettings()).liveEnabled)return false;
     if(!stillActive())return false;
     await restoreAgentTab(peer.id,{activate:false,stillActive});return stillActive();
   },
@@ -463,9 +470,10 @@ async function prepareRelayTeam(supervisorUrl,workerUrls,existingSupervisor=null
   if(!supervisor.ok||entries.some(e=>!e.opencode&&!e.u.ok))throw Error('Enter valid conversation links.');
   const urls=[supervisor,...entries.filter(e=>!e.opencode).map(e=>e.u)];
   if(urls.some((u,i)=>urls.slice(0,i).some(v=>sameConversation(v,u))))throw Error('Choose distinct conversations.');
-  if(urls.some(u=>u.targetId!==urls[0].targetId))throw Error('All chats must use the same supported adapter.');
+  const family=u=>['chatgpt','freebuff'].includes(u.targetId)?'live-web':u.targetId;
+  if(urls.some(u=>family(u)!==family(urls[0])))throw Error('All chats must use the same supported adapter.');
   for(const u of urls.slice(1))assertChatProjectPair(urls[0].canonicalUrl,u.canonicalUrl);
-  if(urls[0].targetId==='chatgpt'&&!(await getSettings()).liveEnabled)throw Error('Enable Live sends in Settings first.');
+  if(isLiveTarget(urls[0].targetId)&&!(await getSettings()).liveEnabled)throw Error('Enable Live sends in Settings first.');
   const registry=await getAgents(), peers=[];
   const allEntries=[{opencode:false,u:supervisor,supervisor:true},...entries];
   let chatCount=0;

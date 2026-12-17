@@ -1,8 +1,8 @@
-import { classifyUrl, sameConversation } from './policy.js';
+import { classifyUrl, sameConversation, pagePathForUrl } from './policy.js';
 import { resolveBinding, connectionFromCode } from './binding.js';
 import { sampleReadiness } from './readiness.js';
 import { attachReadinessObserver, detachReadinessObserver } from '../adapters/readiness-observer.js';
-import { SELECTORS } from '../adapters/page-agent.js';
+import { selectorsForTarget } from '../adapters/page-agent.js';
 
 export const HINT_TYPE = 'readiness.hint';
 const SESSION_KEY = 'promptReadiness';
@@ -121,8 +121,9 @@ export function createReadinessMonitor({
 
   async function injectObserver(session, url) {
     try {
+      const targetId = session.targetId || classifyUrl(session.conversationUrl).targetId;
       await adapter.runInTab(session.tabId, attachReadinessObserver, [{
-        token: session.token, expectedPath: url.pathname, expectedOrigin: url.origin, selectors: SELECTORS,
+        token: session.token, expectedPath: pagePathForUrl(session.conversationUrl), expectedOrigin: url.origin, selectors: selectorsForTarget(targetId),
       }]);
       return true;
     } catch {
@@ -154,8 +155,9 @@ export function createReadinessMonitor({
       tabId: bound.tab.id,
       conversationUrl: bound.canonicalUrl,
       conversationId: classifyUrl(bound.canonicalUrl).conversationId,
+      targetId: agent.targetId,
       origin: url.origin,
-      path: url.pathname,
+      path: pagePathForUrl(bound.canonicalUrl),
       generation,
       status: 'UNKNOWN',
       at: Date.now(),

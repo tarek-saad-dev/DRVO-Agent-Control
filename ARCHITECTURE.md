@@ -105,7 +105,7 @@ The local fixture exposes monotonic accepted, started, and finished markers plus
 
 The observer provides a conversation readiness signal, while the scheduler still controls task acceptance, dependencies, pause, stop, approvals and project isolation. Its persisted pre-dispatch checkpoint prevents automatic resends on restart. An ambiguous or interrupted response moves the task to review. Simulated task results come from the fixture's separate scheduler-result field. The observer does not read response bodies. Transition logs carry IDs, states, reasons and timestamps within existing retention limits. Agent Monitor shows the latest observation and session cycle count.
 
-The Chrome ChatGPT adapter retains operator-assisted response-state confirmation and has no autonomous observer or dispatch route. The production release channel excludes the local mock route.
+The Chrome ChatGPT adapter retains operator-assisted response-state confirmation and has no autonomous observer or dispatch route. A parallel `chrome-freebuff` adapter uses the same confirmed-send and readiness behavior for `https://freebuff.com/?thread=<id>` conversations, with Freebuff-specific DOM selectors and turn identities (`data-msg-id` / `data-run-id` / `aria-busy`). Its capability declarations match ChatGPT, including Auto Prepare and bounded last-reply capture. ChatGPT and Freebuff browser lanes can share an Agent Loop team; the production release channel excludes the local mock route.
 
 
 

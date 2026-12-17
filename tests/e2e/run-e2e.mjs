@@ -60,8 +60,14 @@ async function register(canonicalUrl, name, project = 'Phase01') {
   await panel.fill('[data-testid=add-name]', name);
   await panel.fill('[data-testid=add-project]', project);
   await panel.click('[data-testid=add-submit]');
-  await panel.waitForFunction(async n => (await chrome.storage.local.get('agents')).agents?.some(a=>a.name===n),name);
-  const agent=await agentByName(name);
+  const deadline = Date.now() + 15000;
+  let agent = null;
+  while (Date.now() < deadline) {
+    agent = await agentByName(name);
+    if (agent) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  if (!agent) throw new Error('Agent registration timed out: ' + name);
   await panel.locator(`[data-testid=agent][data-agent-id="${agent.id}"]`).waitFor();
   return agent;
 }
@@ -97,6 +103,7 @@ async function lastLog(agentId) {
 function assert(cond, what) { if (!cond) throw new Error(`Assertion failed: ${what}`); }
 
 async function t(name, fn) {
+  if (process.env.DRVO_E2E_FILTER && !name.includes(process.env.DRVO_E2E_FILTER)) return;
   const started = Date.now();
   try {
     const evidence = await fn();
@@ -830,6 +837,64 @@ async function main() {
       assert(await loop.locator('[data-cli-model]').last().inputValue()==='kilo/z-ai/glm-5.3:free','Kilo model persisted');
       return {workers:4,rounds,manualDispatch:true,reconnectedTwice:true,completed:true,stopped:true,openCodeProjectPersisted:true,kiloModelPersisted:true};
     }finally{await msg('relayStop').catch(()=>{});await msg('setSettings',{patch:{liveEnabled:false}}).catch(()=>{});await loop.close().catch(()=>{});for(const p of context.pages())if(p.url().includes('/mock/c/relay-e2e-'))await p.close().catch(()=>{});}
+  });
+
+  await t('Freebuff Agent Loop: Freebuff DOM selectors, readiness, verified sends, reply capture and completion', async () => {
+    await context.route('https://freebuff.com/**', async (route) => {
+      const u = new URL(route.request().url());
+      if (u.pathname === '/freebuff.js') return route.fulfill({ contentType: 'text/javascript', body: await readFile(path.join(root, 'tests/mock/freebuff.js')) });
+      return route.fulfill({ contentType: 'text/html', body: await readFile(path.join(root, 'tests/mock/freebuff.html')) });
+    });
+    const supUrl = 'https://freebuff.com/?thread=fb-supervisor-e2e';
+    const workerUrl = 'https://freebuff.com/?thread=fb-worker-e2e';
+    const openFb = async (url) => {
+      const p = await context.newPage();
+      await p.goto(url);
+      await p.waitForSelector('[data-composer-input]');
+      return p;
+    };
+    const supPage = await openFb(supUrl + '&project=test');
+    const workerPage = await openFb(workerUrl);
+    const S = await register(supUrl, 'FB Supervisor');
+    const W = await register(workerUrl, 'FB Worker');
+    assert(S.targetId === 'freebuff' && W.targetId === 'freebuff', 'Freebuff URL classified as freebuff target');
+    assert(S.conversationUrl === supUrl && W.conversationUrl === workerUrl, 'canonical Freebuff ?thread= URLs bound');
+    for (const id of [S.id, W.id]) {
+      await panel.waitForFunction((agentId) => document.querySelector(`[data-agent-id="${agentId}"] [data-testid=prompt-readiness]`)?.textContent === 'Ready', id, { timeout: 20000 });
+    }
+    assert(/Freebuff/.test(await panel.textContent(`[data-agent-id="${S.id}"]`)), 'Freebuff target label shown');
+    const waitUntil = async (fn, label, timeout = 90000) => {
+      const end = Date.now() + timeout;
+      while (Date.now() < end) { if (await fn()) return; await new Promise(r => setTimeout(r, 100)); }
+      throw Error('Timed out: ' + label + ' ' + JSON.stringify((await msg('relayStatus')).data));
+    };
+    await msg('setSettings', { patch: { liveEnabled: true, liveAutoConfirm: true } });
+    // Start from one clean worker row, independent of links left by earlier Agent Loop tests.
+    await panel.evaluate(() => chrome.storage.local.set({ 'agentLoop.links': { supervisorUrl: '', workers: [{ type: 'chatgpt', url: '' }], workerUrls: [] } }));
+    const loop = await context.newPage();
+    await loop.goto('chrome-extension://' + extId + '/src/ui/agent-loop.html');
+    await loop.fill('#supervisor', supUrl);
+    await loop.locator('.worker-type').first().selectOption('freebuff');
+    await loop.locator('[data-worker]').first().fill(workerUrl);
+    await waitUntil(async () => (await storage())['agentLoop.links']?.workers?.some(w => w.type === 'freebuff' && w.url.startsWith('https://freebuff.com/')), 'Freebuff worker type saved');
+    await loop.reload();
+    await loop.waitForFunction(() => document.querySelector('.worker-type')?.value === 'freebuff');
+    assert(await loop.locator('.worker-type').first().inputValue() === 'freebuff', 'Freebuff worker type persisted');
+    await loop.click('#action');
+    await waitUntil(async () => (await msg('relayStatus')).data?.status === 'completed', 'Freebuff relay completion');
+    const status = (await msg('relayStatus')).data;
+    assert(status && status.status === 'completed' && status.sends === 3, `relay completed with 3 sends: ${JSON.stringify({ status: status.status, sends: status.sends, reason: status.reason })}`);
+    const local = await storage();
+    assert((local.agentReplies?.[W.id] || []).some(r => /Freebuff worker done/.test(r.text)), 'Freebuff worker prose captured');
+    assert((local.agentReplies?.[S.id] || []).some(r => /DRVO_DONE/.test(r.text)), 'Freebuff supervisor final reply captured');
+    const supSent = await supPage.evaluate(() => window.__fb.submitted);
+    const workerSent = await workerPage.evaluate(() => window.__fb.submitted);
+    assert(supSent.length === 2 && workerSent.length === 1 && workerSent[0] === 'Freebuff task', `Freebuff fixture sends: sup=${JSON.stringify(supSent)} worker=${JSON.stringify(workerSent)}`);
+    await msg('relayStop').catch(() => {});
+    await msg('setSettings', { patch: { liveEnabled: false, liveAutoConfirm: true } }).catch(() => {});
+    await loop.close(); await supPage.close(); await workerPage.close();
+    await context.unroute('https://freebuff.com/**');
+    return { sends: status.sends, supervisorSends: supSent.length, workerSends: workerSent.length, completed: true };
   });
 
   // ---------------- resource measurements
