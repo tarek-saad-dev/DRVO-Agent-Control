@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "DRVO Agent Control",
-  "version": "0.6.22",
+  "version": "0.7.0",
   "description": "Manage existing ChatGPT conversations as agents: projects, tasks, verified progress; manual confirmation and bounded Auto Continue.",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -48,4 +48,3 @@
   },
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtDX1E85H7uYYxHm1fQ8deYAeWkBN1FFlw6TRIvW2PXwD7Eq99EH7oRpRJq0jg0hERRHr8+0PJ3y1TZCY8Rp3JaTk4Epwog1K5Iw999GFTOMbXEm1RI712O3vJ0OkC0pkRRbc8RWFJ54zCDmeSuhX4mkxSMRcY63OMJwuve7kZHFHR7tQ4WPeLkeHWA+JIhkb/awYG/AnMlK1252VYXinTodYL20Xt0EJBnoTUUL4eH839yXGXW2G1XMCSm9SUpRQKpvG2iLbD1QJvhPhqlLJrzuz9tPrFlej+PqnDDS5SQ3pVr1p69sGkXpBRpcEDoyNu6eRdx5u/cUrCf/Vw36qiwIDAQAB"
 }
-

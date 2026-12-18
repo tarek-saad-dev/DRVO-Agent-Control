@@ -1,9 +1,17 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DRVO — Agent Loop</title><link rel="stylesheet" href="agent-loop.css"></head>
-<body><main><header><span class="brand">DRVO</span><span class="label">AGENT CONTROL</span></header>
-<div class="heading"><h1>Agent Loop</h1><span id="enabled" class="pill">Checking…</span></div>
+<body><main><a class="back" id="back-dashboard" href="agent-loops.html" hidden>← All Tasks</a><header><span class="brand">DRVO</span><span class="label">AGENT CONTROL</span></header>
+<div class="heading"><h1 id="task-title">Agent Loop</h1><span id="enabled" class="pill">Checking…</span></div>
+<section id="task-meta" class="meta" hidden>
+<label for="task-name">Task name</label><input type="text" id="task-name" maxlength="120" autocomplete="off">
+<label for="task-business">Business</label><select id="task-business"></select><input type="text" id="task-business-custom" placeholder="Custom business name" maxlength="80" autocomplete="off" hidden>
+<label for="task-priority">Priority</label><select id="task-priority"><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></select>
+<label for="task-notes">Notes</label><textarea id="task-notes" rows="4" maxlength="20000" placeholder="Notes save automatically"></textarea>
+<div class="meta-actions"><button type="button" class="small" id="duplicate-task">Duplicate Task</button><button type="button" class="small danger" id="archive-task">Archive Task</button></div>
+</section>
 <form id="loop"><label for="supervisor">Supervisor chat</label><div class="line"><input type="url" id="supervisor" required disabled placeholder="Paste Supervisor chat URL" autocomplete="off"><button type="button" id="open-supervisor" class="small">Open</button></div>
 <div id="workers"></div><button type="button" class="secondary" id="add-worker" disabled>+ Add Worker</button><button id="action" type="submit" disabled>Start</button></form>
 <section aria-live="polite"><span class="label">CURRENT STATUS</span><h2 id="status">Stopped</h2><p id="detail">Loading…</p><p id="requests" hidden></p><p id="error" role="alert" hidden></p></section>
+<section id="activity" hidden aria-live="polite"><span class="label">ACTIVITY LOG</span><ul id="activity-log"></ul></section>
 <p class="note">Paste links, Start, and talk directly in the Supervisor chat. Stop anytime. OpenCode and Kilo free models may log prompts; use non-sensitive data only.</p>
 </main><script type="module" src="agent-loop-ui.js"></script></body></html>
