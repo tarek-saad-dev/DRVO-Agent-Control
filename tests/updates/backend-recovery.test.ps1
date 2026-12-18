@@ -16,4 +16,21 @@ foreach ($name in @('start.ps1','autostart.ps1','watchdog.ps1')) {
   [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root "backend/scripts/$name"),[ref]$tokens,[ref]$errors)
   if ($errors.Count) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }
 }
-'PASS backend recovery decision and Windows script syntax'
+$autostart = Get-Content -Raw -LiteralPath (Join-Path $root 'backend/scripts/autostart.ps1')
+$entryLine = ($autostart -split "`r?`n" | Where-Object { $_ -match '^\$entry\s*=' } | Select-Object -First 1)
+$taskArgs = ($autostart -split "`r?`n" | Where-Object { $_ -match '^\$arguments\s*=' } | Select-Object -First 1)
+if ($entryLine -notmatch 'updater-entry\.mjs') { throw 'Recovery entry must use updater-entry.mjs.' }
+if ($taskArgs -notmatch '\$entry' -or $taskArgs -notmatch 'recover-backend windows-backend') {
+  throw 'Recovery task must run the signed updater entry.'
+}
+if ($taskArgs -match '-ExecutionPolicy|-File\b') {
+  throw 'Recovery task must not invoke a PowerShell script or override execution policy.'
+}
+$watchdog = Get-Content -Raw -LiteralPath (Join-Path $root 'backend/scripts/watchdog.ps1')
+if ($watchdog -match "start\.ps1") { throw 'Watchdog must not invoke start.ps1 as a child script.' }
+if ($watchdog -notmatch 'updater-entry\.mjs') { throw 'Watchdog must delegate to the signed updater entry.' }
+$start = Get-Content -Raw -LiteralPath (Join-Path $root 'backend/scripts/start.ps1')
+if ($start -notmatch 'updater-entry\.mjs' -or $start -notmatch 'start-backend') {
+  throw 'start.ps1 must delegate to the signed updater entry.'
+}
+'PASS backend recovery decision, signed entry delegation and Windows script syntax'
