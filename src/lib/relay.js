@@ -8,6 +8,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   const isOpenCode=p=>['opencode','kilo'].includes(p?.targetId)||['opencode','kilo'].includes(p?.type);
   const cliId=p=>(p?.targetId==='kilo'||p?.type==='kilo')?'kilo':'opencode';
   const active=()=>run?.status==='running';
+  const isPaused=()=>!!run?.paused;
   const peers=()=>run?[run.supervisor,...run.workers]:[];
   const find=id=>peers().find(p=>p.id===id);
   const owns=id=>active()&&!!find(id);
@@ -86,6 +87,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     }else run=saved;
     run.workerRequests??=[];
     run.protocolMode??=run.workers.length>1;
+    run.paused=!!run.paused;
     if(active()){
       for(const p of peers()){
         if(!active())break;
@@ -118,6 +120,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   }
   function later(r,p,ms,fn){
     clear(p.id);
+    if(isPaused())return;
     const token=schedule(()=>{
       if(timers.get(p.id)!==token)return;
       timers.delete(p.id);
@@ -138,7 +141,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     return a;
   }
   function wake(p,fn){
-    if(!p||!active()||p.phase==='blocked'||(p.phase==='idle'&&!fn))return Promise.resolve();
+    if(!p||!active()||isPaused()||p.phase==='blocked'||(p.phase==='idle'&&!fn))return Promise.resolve();
     if(jobs.has(p.id))return jobs.get(p.id);
     const r=run;
     const job=Promise.resolve().then(()=>valid(r,p)?(fn?fn():step(r,p)):undefined)
@@ -170,8 +173,22 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       return snapshot();
     }catch(e){run=null;throw e;}finally{starting=false;}
   }
-  const transient=new Set(['response-in-progress','tab-loading','not-monitored','observer-detached','engine-busy','submission-in-progress']);
-  const terminal=new Set(['usage-limit','conversation-limit','signed-out','network-offline','needs-review','draft-present','tab-closed','tab-discarded','url-changed']);
+  const transient=new Set(['response-in-progress','tab-loading','not-monitored','observer-detached','engine-busy','submission-in-progress','composer-not-found','idle-control-missing','input-unavailable','inspection-failed','network-offline']);
+  // These are temporary conditions: retry with bounded backoff before asking the operator.
+  const recoverable=new Set(['response-in-progress','tab-loading','not-monitored','observer-detached','engine-busy','submission-in-progress','composer-not-found','idle-control-missing','input-unavailable','inspection-failed','network-offline','url-changed','tab-closed']);
+  const terminal=new Set(['usage-limit','conversation-limit','signed-out','needs-review','draft-present','tab-discarded']);
+  const RECOVERY_MAX=12;
+  async function recoverLater(r,p,reason){
+    if(!valid(r,p)||isPaused())return;
+    p.recoveryAttempts=(p.recoveryAttempts||0)+1;
+    if(p.recoveryAttempts>RECOVERY_MAX){await fail(r,p,reason||'recovery-exhausted');return;}
+    const changed=p.reason!==reason;
+    p.reason=reason||p.reason;
+    await persist();
+    if(changed)await log('relay.recovering',p.id+': '+p.reason+'; automatic retry '+p.recoveryAttempts+'/'+RECOVERY_MAX);
+    p.recoveryScheduled=true;
+    later(r,p,Math.min(30000,2000*Math.min(p.recoveryAttempts,8)),()=>{p.recoveryScheduled=false;return step(r,p);});
+  }
   const captureWait=new Set(['no-replies-found','reply-user-turn-unavailable','reply-turn-identity-missing','response-in-progress','input-unavailable','tab-loading']);
   // A DOM turn can expose both an optimistic message ID and a stable wrapper ID.
   // Retain bounded opaque identities only; old viewport samples must not become owner turns.
@@ -189,13 +206,13 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     p.inFlight=p.queue.shift();r.sends++;
     rememberTurn(p,detail.submittedUserTurnId,detail.submittedUserTurnAliases||[],detail.previousUserTurnIds||[]);
     p.submittedUserTurnId=detail.submittedUserTurnId;p.phase='waiting-response';
-    p.generationSeen=!!detail.generatingIndicator;p.reason=null;p.attemptId=null;
+    p.generationSeen=!!detail.generatingIndicator;p.reason=null;p.attemptId=null;p.recoveryAttempts=0;
   }
   function acceptOpenCode(r,p,detail){
     p.inFlight=p.queue.shift();r.sends++;
     const jobId=detail.jobId;
     p.jobId=jobId;p.submittedUserTurnId=jobId;p.lastUserTurnId=jobId;p.phase='waiting-response';
-    p.generationSeen=true;p.reason=null;p.attemptId=null;
+    p.generationSeen=true;p.reason=null;p.attemptId=null;p.recoveryAttempts=0;
   }
   // Only opaque user/assistant turn identities and the existing latest-reply capture are used.
   // A new turn observed after our known baseline may be the owner's manual message.
@@ -245,7 +262,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     await persist();
     return true;
   }
-  async function reconnectPeer(r,p){
+  async function reconnectPeer(r,p,{soft=false}={}){
     if(!valid(r,p)||p.phase==='sending')return false;
     if(connections.has(p.id))return connections.get(p.id);
     const job=(async()=>{
@@ -253,8 +270,11 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       let ok=false;
       try{ok=await reconnect(p,()=>valid(r,p));}catch{}
       if(!valid(r,p))return false;
-      if(!ok){await fail(r,p,'tab-closed; automatic reconnect unavailable');return false;}
-      p.reason=null;await persist();await log('relay.reconnected',p.id);
+      if(!ok){
+        if(soft){p.reason='reconnecting';await persist();return false;}
+        await fail(r,p,'tab-closed; automatic reconnect unavailable');return false;
+      }
+      p.reason=null;p.recoveryAttempts=0;await persist();await log('relay.reconnected',p.id);
       return true;
     })();
     connections.set(p.id,job);
@@ -267,21 +287,30 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     }
   }
   async function step(r,p){
-    if(!valid(r,p)||timers.has(p.id)||connections.has(p.id))return;
+    if(!valid(r,p)||isPaused()||timers.has(p.id)||connections.has(p.id))return;
     if(p.phase==='storing'){await deliver(r,p);return;}
     const a=await bound(r,p);if(!a)return;
     if(isOpenCode(p)){await opencodeStep(r,p,a);return;}
     if(a.connection==='tab-closed'){await resumePeer(r,p);return;}
     if(p.phase==='waiting-send'){
       const problem=await check(r,p,a);if(!valid(r,p))return;
-      if(problem){if(problem==='tab-closed')await resumePeer(r,p);else await fail(r,p,problem);return;}
+      if(problem){
+        if(problem==='tab-closed'){await resumePeer(r,p);return;}
+        if(recoverable.has(problem)){
+          if(p.phase!=='sending'&&await reconnectPeer(r,p,{soft:true})){if(valid(r,p))await step(r,p);return;}
+          await recoverLater(r,p,problem);return;
+        }
+        await fail(r,p,problem);return;
+      }
       const s=await freshSample(p.id);if(!valid(r,p))return;
       if(await manualTurn(r,p,s)){await observe(r,p,s);return;}
       if(s?.reason==='tab-closed'){await resumePeer(r,p);return;}
       if(s?.status!=='READY'){
+        if(recoverable.has(s?.reason)&&!(p===r.supervisor&&s?.reason==='draft-present')){await recoverLater(r,p,s?.reason||'not-ready');return;}
         if(!transient.has(s?.reason)&&!(p===r.supervisor&&s?.reason==='draft-present'))await fail(r,p,s?.reason||'not-ready');
         return;
       }
+      p.recoveryAttempts=0;
       const g=await gate(a);if(!valid(r,p))return;
       if(g?.reason){
         if(g.waitMs){later(r,p,g.waitMs,()=>step(r,p));return;}
@@ -358,7 +387,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     p.phase='storing';await persist();if(valid(r,p))await deliver(r,p);
   }
   async function observe(r,p,s){
-    if(!valid(r,p)||p.phase!=='waiting-response')return;
+    if(!valid(r,p)||isPaused()||p.phase!=='waiting-response')return;
     if(isOpenCode(p)){await observeOpenCode(r,p);return;}
     await manualTurn(r,p,s);
     if(p===r.supervisor&&historicalTurn(p,s)){clear(p.id);return;}
@@ -370,9 +399,11 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     }
     if(s?.status!=='READY'){
       clear(p.id);
+      if(recoverable.has(s?.reason)&&!(p===r.supervisor&&s?.reason==='draft-present')){await recoverLater(r,p,s?.reason||'not-ready');return;}
       if(terminal.has(s?.reason)&&!(p===r.supervisor&&s?.reason==='draft-present'))await fail(r,p,s.reason);
       return;
     }
+    p.recoveryAttempts=0;
     if(!p.generationSeen||timers.has(p.id))return;
     later(r,p,settleMs,()=>captureReady(r,p));
   }
@@ -383,7 +414,11 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     if(p===r.supervisor&&historicalTurn(p,s))return;
     if(s?.status!=='READY'){await observe(r,p,s);return;}
     const problem=await check(r,p,a);if(!valid(r,p))return;
-    if(problem){if(problem==='tab-closed')await resumePeer(r,p);else await fail(r,p,problem);return;}
+    if(problem){
+      if(problem==='tab-closed'){await resumePeer(r,p);return;}
+      if(recoverable.has(problem)){if(await reconnectPeer(r,p,{soft:true})&&valid(r,p)){await step(r,p);return;}await recoverLater(r,p,problem);return;}
+      await fail(r,p,problem);return;
+    }
     p.phase='capturing';await persist();if(!valid(r,p))return;
     let reply;
     try{reply=await capture(p.id,p.submittedUserTurnId);}catch(error){
@@ -516,7 +551,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       enqueue(r.supervisor,r.protocolMode||r.workers.length>1?'Worker '+p.id+':\n'+text:text,p.id);
       targets.add(r.supervisor);r.rounds++;
     }
-    p.lastTurn=reply.turnKey;p.assistantTurnId=reply.turnKey;p.manualTurnPending=false;p.captured=null;p.inFlight=null;p.submittedUserTurnId=null;
+    p.lastTurn=reply.turnKey;p.assistantTurnId=reply.turnKey;p.manualTurnPending=false;p.captured=null;p.inFlight=null;p.submittedUserTurnId=null;p.recoveryAttempts=0;
     if(reply.openCode){
       const sessionId=reply.sessionId||p.sessionId||null;
       p.sessionId=sessionId;
@@ -538,6 +573,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   async function onSample(id,s){
     if(sampling.has(id))return;
     await ready;
+    if(isPaused())return;
     const p=find(id);
     if(!owns(id)||p.phase==='blocked'||jobs.has(id)||connections.has(id))return;
     if(isOpenCode(p)){
@@ -545,6 +581,8 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       if(p.phase==='waiting-send'&&s?.status==='READY'&&!timers.has(id))return wake(p);
       return;
     }
+    // A fresh READY sample supersedes a scheduled temporary-failure retry for a queued send.
+    if(s?.status==='READY'&&p.recoveryScheduled&&(p.phase==='waiting-send'||(p===run.supervisor&&p.phase==='idle'))){clear(id);p.recoveryScheduled=false;}
     // Observer callbacks can arrive after the DOM has advanced. Verify any apparent
     // Supervisor turn change with a fresh read before it can replace the send anchor.
     const checkedSample=async()=>p===run.supervisor&&s?.latestUserTurnId&&s.latestUserTurnId!==p.lastUserTurnId?freshSample(id):s;
@@ -559,6 +597,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   }
   async function kick(){
     await ready;
+    if(!active()||isPaused())return;
     await Promise.all(peers().map(async p=>{
       if(!valid(run,p))return;
       if(isOpenCode(p))return wake(p);
@@ -571,16 +610,35 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     while(jobs.size)await Promise.all([...jobs.values()]);
   }
   async function stop(reason='Stopped by you'){await ready;return active()?finish(run,reason):snapshot();}
+  async function pause(){
+    await ready;if(!active()||isPaused())return snapshot();
+    run.paused=true;
+    for(const p of peers())clear(p.id);
+    await persist();await log('relay.paused','Agent Loop paused');
+    return snapshot();
+  }
+  async function resume(){
+    await ready;if(!active()||!isPaused())return snapshot();
+    run.paused=false;
+    await persist();await log('relay.resumed','Agent Loop resumed');
+    void kick();
+    return snapshot();
+  }
   async function onAgentChanged(id){
-    await ready;if(!owns(id))return;
+    await ready;if(!owns(id)||isPaused())return;
     const r=run,p=find(id),a=await bound(r,p);
     if(isOpenCode(p)){if(a&&!connections.has(id)){await jobs.get(id);if(valid(r,p))void wake(p);}return;}
     if(a?.connection==='tab-closed'){
       if(p.phase!=='sending'&&await reconnectPeer(r,p)){await jobs.get(id);if(valid(r,p))void wake(p);}
+      else if(p.phase!=='sending')await recoverLater(r,p,'tab-closed');
       return;
     }
-    if(a&&['url-changed','ambiguous'].includes(a.connection))await fail(r,p,a.connection);
+    if(a?.connection==='url-changed'){
+      if(p.phase!=='sending'&&await reconnectPeer(r,p,{soft:true})){await jobs.get(id);if(valid(r,p))void wake(p);return;}
+      await recoverLater(r,p,'url-changed');return;
+    }
+    if(a?.connection==='ambiguous')await fail(r,p,'ambiguous');
     else if(a?.connection==='connected'&&!connections.has(id)){await jobs.get(id);if(valid(r,p))void wake(p);}
   }
-  return {ready:()=>ready,start,addWorkers,supervisorMessage,stop,kick,onSample,onAgentChanged,owns,canSend,active,snapshot};
+  return {ready:()=>ready,start,addWorkers,supervisorMessage,stop,pause,resume,kick,onSample,onAgentChanged,owns,canSend,active,paused:isPaused,snapshot};
 }

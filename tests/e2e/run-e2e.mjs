@@ -839,6 +839,95 @@ async function main() {
     }finally{await msg('relayStop').catch(()=>{});await msg('setSettings',{patch:{liveEnabled:false}}).catch(()=>{});await loop.close().catch(()=>{});for(const p of context.pages())if(p.url().includes('/mock/c/relay-e2e-'))await p.close().catch(()=>{});}
   });
 
+  await t('Agent Loops dashboard: create tasks, filters, notes, duplicate/archive and independent run controls', async () => {
+    const mockIds=['lt-a-sup','lt-a-w','lt-b-sup','lt-b-w'];
+    const pages=await Promise.all(mockIds.map(id=>openMock(id)));
+    const dash=await context.newPage();
+    const waitFor=async(fn,label)=>{const end=Date.now()+45000;while(Date.now()<end){if(await fn())return;await new Promise(r=>setTimeout(r,100));}throw Error('Timed out: '+label+' '+JSON.stringify((await msg('agentTasksList')).data));};
+    try {
+      await msg('setSettings',{patch:{liveEnabled:true}});
+      await dash.goto('chrome-extension://'+extId+'/src/ui/agent-loops.html');
+      await dash.waitForFunction(()=>!!document.getElementById('new-task'));
+      await dash.click('#new-task');
+      await dash.waitForURL(/agent-loop\.html\?task=/);
+      await dash.waitForFunction(()=>!document.getElementById('task-meta').hidden&&!document.getElementById('supervisor').disabled);
+      await dash.fill('#task-name','Salon outreach');
+      await dash.selectOption('#task-business','Cut Salon');
+      await dash.selectOption('#task-priority','high');
+      await dash.fill('#task-notes','Remember the launch offer');
+      await dash.fill('#supervisor',M('lt-a-sup'));
+      await dash.locator('[data-worker]').first().fill(M('lt-a-w'));
+      await waitFor(async()=>{const t=(await msg('agentTasksList')).data.find(x=>x.name==='Salon outreach');return t?.business==='Cut Salon'&&t?.priority==='high'&&t?.notes==='Remember the launch offer'&&t?.links?.supervisorUrl===M('lt-a-sup');},'task A saved');
+      const taskA=(await msg('agentTasksList')).data.find(x=>x.name==='Salon outreach');
+      await dash.goto('chrome-extension://'+extId+'/src/ui/agent-loops.html');
+      await dash.waitForFunction(id=>!!document.querySelector(`.card[data-task-id="${id}"]`),taskA.id);
+      await dash.click('#new-task');
+      await dash.waitForURL(/agent-loop\.html\?task=/);
+      await dash.waitForFunction(()=>!document.getElementById('task-meta').hidden&&!document.getElementById('supervisor').disabled);
+      await dash.fill('#task-name','DRVO patch');
+      await dash.fill('#supervisor',M('lt-b-sup'));
+      await dash.locator('[data-worker]').first().fill(M('lt-b-w'));
+      await waitFor(async()=>{const t=(await msg('agentTasksList')).data.find(x=>x.name==='DRVO patch');return t?.supervisorUrl===M('lt-b-sup')&&t?.links?.workers?.[0]?.url===M('lt-b-w');},'task B saved');
+      const taskB=(await msg('agentTasksList')).data.find(x=>x.name==='DRVO patch');
+      await dash.goto('chrome-extension://'+extId+'/src/ui/agent-loops.html');
+      await dash.waitForFunction(ids=>ids.every(id=>!!document.querySelector(`.card[data-task-id="${id}"]`)),[taskA.id,taskB.id]);
+      const cardA=dash.locator(`.card[data-task-id="${taskA.id}"]`);
+      assert((await cardA.locator('[data-field=name]').textContent())==='Salon outreach','task name shown');
+      assert((await cardA.textContent()).includes('Cut Salon'),'business shown');
+      assert((await cardA.locator('[data-field=priority]').textContent())==='high','priority shown');
+      assert((await cardA.locator('[data-field=workers]').textContent())==='1','worker count shown');
+      assert(/^\d+:\d\d$/.test(await cardA.locator('[data-field=elapsed]').textContent()),'elapsed shown');
+      assert((await cardA.locator('[data-field=last-activity]').textContent()).length>0,'last activity shown');
+      await dash.selectOption('#business-filter','Cut Salon');
+      await dash.waitForFunction(id=>document.querySelectorAll('.card').length===1&&!!document.querySelector(`.card[data-task-id="${id}"]`),taskA.id);
+      await dash.selectOption('#business-filter','');
+      await dash.fill('#search','DRVO patch');
+      await dash.waitForFunction(()=>document.querySelectorAll('.card').length===1&&document.querySelector('.card h2').textContent==='DRVO patch');
+      await dash.fill('#search','');
+      await dash.click('.tab[data-tab=completed]');
+      await dash.waitForFunction(()=>document.getElementById('empty').hidden===false&&document.querySelectorAll('.card').length===0);
+      await dash.click('.tab[data-tab=all]');
+      await dash.waitForFunction(ids=>ids.every(id=>!!document.querySelector(`.card[data-task-id="${id}"]`)),[taskA.id,taskB.id]);
+      await cardA.locator('[data-action=start]').click();
+      await waitFor(async()=>{const t=(await msg('agentTasksList')).data.find(x=>x.id===taskA.id);return t?.status==='running';},'task A running');
+      await dash.waitForFunction(id=>document.querySelector(`.card[data-task-id="${id}"]`)?.dataset.status==='running',taskA.id);
+      assert((await msg('agentTasksList')).data.find(x=>x.id===taskB.id)?.status==='idle','task B stays idle');
+      await dash.locator(`.card[data-task-id="${taskA.id}"] [data-action=pause]`).click();
+      await waitFor(async()=> (await msg('agentTasksList')).data.find(x=>x.id===taskA.id)?.status==='paused','task A paused');
+      await dash.locator(`.card[data-task-id="${taskA.id}"] [data-action=resume]`).click();
+      await waitFor(async()=> (await msg('agentTasksList')).data.find(x=>x.id===taskA.id)?.status==='running','task A resumed');
+      await dash.locator(`.card[data-task-id="${taskA.id}"] [data-action=stop]`).click();
+      await waitFor(async()=> (await msg('agentTasksList')).data.find(x=>x.id===taskA.id)?.status==='stopped','task A stopped');
+      await dash.locator(`.card[data-task-id="${taskA.id}"] [data-action=open]`).click();
+      await dash.waitForURL(url=>url.pathname.endsWith('agent-loop.html')&&url.searchParams.get('task')===taskA.id);
+      await dash.waitForFunction(()=>document.getElementById('task-name')?.value==='Salon outreach'&&document.getElementById('task-notes')?.value==='Remember the launch offer');
+      assert(await dash.inputValue('#task-business')==='Cut Salon','task business restored');
+      assert(await dash.inputValue('#task-priority')==='high','task priority restored');
+      await dash.waitForFunction(()=>document.querySelectorAll('#activity-log li').length>1);
+      await dash.click('#duplicate-task');
+      await dash.waitForURL(url=>url.pathname.endsWith('agent-loop.html')&&url.searchParams.get('task')!==taskA.id);
+      const dupId=new URL(dash.url()).searchParams.get('task');
+      await dash.waitForFunction(()=>document.getElementById('task-name')?.value==='Salon outreach (copy)');
+      await dash.click('#archive-task');
+      await dash.waitForURL(/agent-loops\.html/);
+      await dash.waitForFunction(([dupId,idA,idB])=>{const cards=[...document.querySelectorAll('.card')].map(c=>c.dataset.taskId);return !cards.includes(dupId)&&cards.includes(idA)&&cards.includes(idB);},[dupId,taskA.id,taskB.id]);
+      await dash.locator(`.card[data-task-id="${taskB.id}"] [data-action=open]`).click();
+      await dash.waitForURL(url=>url.pathname.endsWith('agent-loop.html')&&url.searchParams.get('task')===taskB.id);
+      await dash.waitForFunction(()=>document.getElementById('task-name')?.value==='DRVO patch');
+      await dash.click('#archive-task');
+      await dash.waitForURL(/agent-loops\.html/);
+      await dash.waitForFunction(ids=>{const cards=[...document.querySelectorAll('.card')].map(c=>c.dataset.taskId);return cards.includes(ids[0])&&!cards.includes(ids[1]);},[taskA.id,taskB.id]);
+      await dash.screenshot({path:path.join(evidenceDir,'agent-loops-dashboard.png')});
+      return {tasksCreated:2,filters:true,notes:true,pauseResumeStop:true,duplicate:true,archived:true};
+    } finally {
+      const list=(await msg('agentTasksList',{includeArchived:true})).data||[];
+      for(const task of list){try{await msg('agentTaskStop',{taskId:task.id});}catch{}}
+      await msg('setSettings',{patch:{liveEnabled:false}}).catch(()=>{});
+      await dash.close().catch(()=>{});
+      for(const p of pages)await p.close().catch(()=>{});
+    }
+  });
+
   await t('Freebuff Agent Loop: Freebuff DOM selectors, readiness, verified sends, reply capture and completion', async () => {
     await context.route('https://freebuff.com/**', async (route) => {
       const u = new URL(route.request().url());

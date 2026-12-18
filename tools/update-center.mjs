@@ -2,6 +2,7 @@ import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFil
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Deployer } from './deploy.mjs';
+import { recoverBackend, startBackend } from './backend-recovery.mjs';
 import { vpsHead, vpsSelect } from './vps-runtime.mjs';
 import { CATALOG_ASSET, COMPONENTS, COMMIT, downloadAsset, latestApproved, stageComponent, verifyCatalog } from './update-release.mjs';
 
@@ -41,6 +42,8 @@ export async function acquireUpdateLock(lockName) {
   }
   throw new Error(LOCK_BUSY);
 }
+
+export { recoverBackend, startBackend };
 
 export function updatePaths(root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')) {
   const data = process.env.DRVO_DATA_DIR || (process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'DRVO'));
@@ -276,7 +279,10 @@ function activation(id) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const [command, component, ...flags] = process.argv.slice(2);
-    console.log(JSON.stringify(await updateCenter(command, component, updatePaths(), { chromeIdle: flags.includes('--chrome-idle') })));
+    const paths = updatePaths();
+    if (command === 'recover-backend') console.log(JSON.stringify(await recoverBackend(paths)));
+    else if (command === 'start-backend') console.log(JSON.stringify(await startBackend(paths, { recovery: flags.includes('--recovery') })));
+    else console.log(JSON.stringify(await updateCenter(command, component, paths, { chromeIdle: flags.includes('--chrome-idle') })));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

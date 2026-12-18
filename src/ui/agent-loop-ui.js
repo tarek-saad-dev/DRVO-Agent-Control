@@ -1,9 +1,12 @@
 import {classifyUrl,sameConversation} from '../lib/policy.js';
 const $=id=>document.getElementById(id);
 const KEY='agentLoop.links';
+const TASKS_KEY='agentLoop.tasks.v1';
+const BUSINESSES=['DRVO Tech','Cut Salon','Creative Marketing','Hawai','Personal'];
 const CLI_TYPES=['opencode','kilo'];
 const DEFAULT_MODELS={opencode:'opencode/deepseek-v4.1-flash-free',kilo:'kilo/upstage/solar-mini-4-5-free'};
-let state=null,busy=false,loaded=false,enabled=false,rows=[],writeTail=Promise.resolve(),refreshToken=0;
+const taskId=new URLSearchParams(location.search).get('task')||null;
+let state=null,busy=false,loaded=false,enabled=false,rows=[],writeTail=Promise.resolve(),refreshToken=0,taskMeta=null;
 const running=()=>state?.status==='running';
 const peers=()=>state?.workers|| (state?.worker?[state.worker]:[]);
 const isCliType=t=>CLI_TYPES.includes(t);
@@ -15,9 +18,13 @@ function workerEntry(r){
   if(isCliType(r.type)){const entry={type:r.type,projectDir:String(r.projectDir||'').trim(),model:String(r.model||DEFAULT_MODELS[r.type]||'').trim()};if(r.sessionId)entry.sessionId=r.sessionId;if(r.workerId)entry.workerId=r.workerId;return entry;}
   return r.url.trim();
 }
-function save(){if(!loaded)return;const value={supervisorUrl:$('supervisor').value,workers:rows.map(r=>isCliType(r.type)
+function linksValue(){return {supervisorUrl:$('supervisor').value,workers:rows.map(r=>isCliType(r.type)
   ? {type:r.type,url:'',projectDir:r.projectDir||'',model:r.model||DEFAULT_MODELS[r.type],...(r.sessionId?{sessionId:r.sessionId}:{}),...(r.workerId?{workerId:r.workerId}:{})}
-  : {type:r.type||'chatgpt',url:r.url}),workerUrls:rows.filter(r=>!isCliType(r.type)&&r.url).map(r=>r.url)};writeTail=writeTail.catch(()=>{}).then(()=>chrome.storage.local.set({[KEY]:value}));writeTail.catch(showError);}
+  : {type:r.type||'chatgpt',url:r.url}),workerUrls:rows.filter(r=>!isCliType(r.type)&&r.url).map(r=>r.url)};}
+function save(){if(!loaded)return;if(taskId&&running())return;const value=linksValue();writeTail=writeTail.catch(()=>{}).then(()=>taskId
+  ? call('agentTaskUpdate',{taskId,patch:{supervisorUrl:value.supervisorUrl,workers:value.workers}})
+  : chrome.storage.local.set({[KEY]:value}));writeTail.catch(showError);}
+function saveMeta(patch){if(!loaded||!taskId)return;writeTail=writeTail.catch(()=>{}).then(()=>call('agentTaskUpdate',{taskId,patch}));writeTail.catch(showError);}
 function showError(e){$('error').hidden=false;$('error').textContent=String(e?.message||e);}
 function clearError(){$('error').hidden=true;}
 async function open(url){const c=classifyUrl(url.trim());if(!c.ok)throw Error('Enter a valid conversation URL.');const tabs=(await chrome.tabs.query({})).filter(t=>sameConversation(t.pendingUrl||t.url||'',c.canonicalUrl));if(tabs.length===1){await chrome.tabs.update(tabs[0].id,{active:true});if(tabs[0].windowId!=null)await chrome.windows.update(tabs[0].windowId,{focused:true});}else if(!tabs.length)await chrome.tabs.create({url:c.canonicalUrl});else throw Error('Multiple matching tabs; choose the existing conversation.');}
@@ -96,20 +103,82 @@ function render(){
     const remove=document.querySelector('[data-remove="'+r.key+'"]');if(remove)remove.disabled=busy||!!p;
   }
   const req=active?(state.workerRequests||[]):[];$('requests').hidden=!req.length;$('requests').textContent=req.length?'Workers Requested: '+req.map(x=>x.count+(x.reason?' — '+x.reason:'')).join(' · '):'';
-  $('status').textContent=active?(req.length?'Workers Requested':state.supervisor?.reason?.startsWith('reconnect')?'Reconnecting':state.supervisor?.phase==='blocked'?'Needs review':state.supervisor?.phase==='idle'?'Running':'Reviewing'):state?.status==='completed'?'Completed':state?'Stopped':'Ready';
+  $('status').textContent=active?(req.length?'Workers Requested':state.supervisor?.reason?.startsWith('reconnect')?'Reconnecting':state.supervisor?.phase==='blocked'?'Needs review':state.supervisor?.phase==='idle'?'Running':'Reviewing'):state?.status==='completed'?'Completed':state?.paused?'Paused':state?'Stopped':'Ready';
   $('detail').textContent=active?peers().length+' workers · '+(state.rounds||0)+' replies · '+(state.sends||0)+' verified sends'+(state.reason?' · '+state.reason:''):rows.filter(r=>isCliType(r.type)||classifyUrl(r.url.trim()).ok).length+' workers · '+(enabled?'Ready to start':'Enable Live sends in Settings')+(state?.reason?' · '+state.reason:'');
 }
-async function refresh(){if(!loaded||busy)return;const token=++refreshToken;const next=await call('relayStatus');if(token!==refreshToken||busy)return;state=next;if(reconcile()){paintRows();save();}render();}
+async function refresh(){if(!loaded||busy)return;const token=++refreshToken;const next=await call('relayStatus',taskId?{taskId}:undefined);if(token!==refreshToken||busy)return;state=next;if(reconcile()){paintRows();save();}render();}
 async function action(fn){if(busy||!loaded)return;busy=true;++refreshToken;clearError();render();try{await writeTail;state=await fn();reconcile();paintRows();save();await writeTail;}catch(e){showError(e);}finally{busy=false;render();void refresh().catch(showError);}}
 $('supervisor').oninput=()=>{save();render();};$('open-supervisor').onclick=()=>open($('supervisor').value).catch(showError);
-$('add-worker').onclick=()=>{if(running()){const pending=rows.filter(r=>isCliType(r.type)?!r.peerId:(r.url.trim()&&!match(r.url)));if(pending.length){void action(()=>call('relayAddWorkers',{workerUrls:pending.map(workerEntry)}));return;}}addRow();paintRows();save();render();const last=rows.at(-1);document.querySelector(isCliType(last.type)?'[data-opencode-project="'+last.key+'"]':'[data-worker="'+last.key+'"]')?.focus();};
-$('loop').onsubmit=e=>{e.preventDefault();const workers=rows.filter(r=>isCliType(r.type)||r.url.trim()).map(workerEntry);void action(()=>running()?call('relayStop'):call('relayStart',{supervisorUrl:$('supervisor').value.trim(),workerUrls:workers}));};
-chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes['agentLoop.v2'])void refresh().catch(showError);if(area==='local'&&changes.settings){enabled=!!changes.settings.newValue?.liveEnabled;render();}});
-(async()=>{try{const data=await chrome.storage.local.get([KEY,'settings']);enabled=!!data.settings?.liveEnabled;state=await call('relayStatus');const config=data[KEY];
-  $('supervisor').value=config?.supervisorUrl||state?.supervisor?.url||'';
-  const stored=config?.workers|| (config?.workerUrls||[]).map(url=>({type:'chatgpt',url}));
-  if(stored.length)for(const w of stored){const type=isCliType(w.type)?w.type:(w.type==='freebuff'?'freebuff':'chatgpt');addRow(isCliType(type)?'':String(w.url||''),type,isCliType(type)?String(w.projectDir||''):'',isCliType(type)&&typeof w.sessionId==='string'?w.sessionId:null,isCliType(type)&&typeof w.workerId==='string'?w.workerId:null,isCliType(type)&&typeof w.model==='string'?w.model:null);}
-  else for(const p of peers()){const type=isOC(p)?providerOf(p):(p.targetId==='freebuff'?'freebuff':'chatgpt');addRow(isOC(p)?'':p.url,type,isOC(p)?String(p.projectDir||''):'',isOC(p)&&typeof p.sessionId==='string'?p.sessionId:null,isOC(p)&&typeof p.id==='string'?p.id:null,isOC(p)&&typeof p.model==='string'?p.model:null);}
-  if(!rows.length)addRow();
-  const changed=reconcile();loaded=true;paintRows();if(changed)save();render();void refresh().catch(showError);
-}catch(e){showError(e);}})();
+$('add-worker').onclick=()=>{if(running()){const pending=rows.filter(r=>isCliType(r.type)?!r.peerId:(r.url.trim()&&!match(r.url)));if(pending.length){void action(()=>call('relayAddWorkers',{workerUrls:pending.map(workerEntry),...(taskId?{taskId}:{})}));return;}}addRow();paintRows();save();render();const last=rows.at(-1);document.querySelector(isCliType(last.type)?'[data-opencode-project="'+last.key+'"]':'[data-worker="'+last.key+'"]')?.focus();};
+$('loop').onsubmit=e=>{e.preventDefault();const workers=rows.filter(r=>isCliType(r.type)||r.url.trim()).map(workerEntry);void action(()=>running()?call('relayStop',taskId?{taskId}:undefined):call('relayStart',{supervisorUrl:$('supervisor').value.trim(),workerUrls:workers,...(taskId?{taskId}:{})}));};
+
+// ---------- task details (task mode only) ----------
+function fillBusinessOptions(value){
+  const select=$('task-business');
+  const names=[...BUSINESSES];if(!names.includes(value))names.push(value);
+  select.replaceChildren();
+  for(const name of names){const o=document.createElement('option');o.value=name;o.textContent=name;select.append(o);}
+  select.append(Object.assign(document.createElement('option'),{value:'__custom__',textContent:'Custom…'}));
+  if(BUSINESSES.includes(value)){select.value=value;$('task-business-custom').hidden=true;}
+  else{select.value='__custom__';$('task-business-custom').hidden=false;$('task-business-custom').value=value||'';}
+}
+function renderLog(task){
+  const list=$('activity-log');if(!list)return;list.replaceChildren();
+  for(const entry of task?.log||[]){
+    const li=document.createElement('li');
+    const when=new Date(entry.at).toLocaleTimeString();li.textContent=when+' · '+entry.msg;list.append(li);
+  }
+  if(!(task?.log||[]).length){const li=document.createElement('li');li.textContent='No activity yet.';list.append(li);}
+}
+async function refreshTaskDetails(){if(!taskId||!loaded)return;try{const task=await call('agentTaskGet',{taskId});if(!task)return;taskMeta=task;$('task-title').textContent=task.name;renderLog(task);}catch{}}
+if(taskId){
+  $('back-dashboard').hidden=false;
+  $('task-meta').hidden=false;
+  $('activity').hidden=false;
+  $('task-title').textContent='Task';
+  $('task-name').oninput=()=>{const name=$('task-name').value;saveMeta({name});if(name.trim())$('task-title').textContent=name;};
+  $('task-business').onchange=()=>{
+    const select=$('task-business');
+    if(select.value==='__custom__'){$('task-business-custom').hidden=false;$('task-business-custom').focus();if($('task-business-custom').value.trim())saveMeta({business:$('task-business-custom').value.trim()});}
+    else{$('task-business-custom').hidden=true;saveMeta({business:select.value});}
+  };
+  $('task-business-custom').oninput=()=>{const v=$('task-business-custom').value.trim();if(v)saveMeta({business:v});};
+  $('task-priority').onchange=()=>saveMeta({priority:$('task-priority').value});
+  $('task-notes').oninput=()=>saveMeta({notes:$('task-notes').value});
+  $('duplicate-task').onclick=async()=>{if(busy)return;busy=true;clearError();try{await writeTail;const copy=await call('agentTaskDuplicate',{taskId});location.href='agent-loop.html?task='+encodeURIComponent(copy.id);}catch(e){showError(e);busy=false;}};
+  $('archive-task').onclick=async()=>{if(busy)return;busy=true;clearError();try{await writeTail;await call('agentTaskArchive',{taskId});location.href='agent-loops.html';}catch(e){showError(e);busy=false;}};
+  chrome.storage.onChanged.addListener((changes,area)=>{
+    if(area!=='local')return;
+    if(changes['settings']) {enabled=!!changes.settings.newValue?.liveEnabled;render();}
+    if(changes[TASKS_KEY]){void refreshTaskDetails();}
+    else if(Object.keys(changes).some(k=>k.startsWith('agentLoop.run.')))void refresh().catch(showError);
+  });
+  (async()=>{try{
+    const data=await chrome.storage.local.get(['settings']);enabled=!!data.settings?.liveEnabled;
+    const task=await call('agentTaskGet',{taskId});
+    if(!task)throw Error('Task not found.');
+    taskMeta=task;
+    $('task-title').textContent=task.name;$('task-name').value=task.name;
+    fillBusinessOptions(task.business||BUSINESSES[0]);
+    $('task-priority').value=['low','normal','high'].includes(task.priority)?task.priority:'normal';
+    $('task-notes').value=task.notes||'';
+    renderLog(task);
+    $('supervisor').value=task.links?.supervisorUrl||'';
+    const stored=task.links?.workers||[];
+    if(stored.length)for(const w of stored){const type=isCliType(w.type)?w.type:(w.type==='freebuff'?'freebuff':'chatgpt');addRow(isCliType(type)?'':String(w.url||''),type,isCliType(type)?String(w.projectDir||''):'',isCliType(type)&&typeof w.sessionId==='string'?w.sessionId:null,isCliType(type)&&typeof w.workerId==='string'?w.workerId:null,isCliType(type)&&typeof w.model==='string'?w.model:null);}
+    if(!rows.length)addRow();
+    state=await call('relayStatus',{taskId});
+    const changed=reconcile();loaded=true;paintRows();if(changed)save();render();void refresh().catch(showError);
+  }catch(e){showError(e);}})();
+}else{
+  chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes['agentLoop.v2'])void refresh().catch(showError);if(area==='local'&&changes.settings){enabled=!!changes.settings.newValue?.liveEnabled;render();}});
+  chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&Object.keys(changes).some(k=>k.startsWith('agentLoop.run.')))void refresh().catch(showError);});
+  (async()=>{try{const data=await chrome.storage.local.get([KEY,'settings']);enabled=!!data.settings?.liveEnabled;state=await call('relayStatus');const config=data[KEY];
+    $('supervisor').value=config?.supervisorUrl||state?.supervisor?.url||'';
+    const stored=config?.workers|| (config?.workerUrls||[]).map(url=>({type:'chatgpt',url}));
+    if(stored.length)for(const w of stored){const type=isCliType(w.type)?w.type:(w.type==='freebuff'?'freebuff':'chatgpt');addRow(isCliType(type)?'':String(w.url||''),type,isCliType(type)?String(w.projectDir||''):'',isCliType(type)&&typeof w.sessionId==='string'?w.sessionId:null,isCliType(type)&&typeof w.workerId==='string'?w.workerId:null,isCliType(type)&&typeof w.model==='string'?w.model:null);}
+    else for(const p of peers()){const type=isOC(p)?providerOf(p):(p.targetId==='freebuff'?'freebuff':'chatgpt');addRow(isOC(p)?'':p.url,type,isOC(p)?String(p.projectDir||''):'',isOC(p)&&typeof p.sessionId==='string'?p.sessionId:null,isOC(p)&&typeof p.id==='string'?p.id:null,isOC(p)&&typeof p.model==='string'?p.model:null);}
+    if(!rows.length)addRow();
+    const changed=reconcile();loaded=true;paintRows();if(changed)save();render();void refresh().catch(showError);
+  }catch(e){showError(e);}})();
+}

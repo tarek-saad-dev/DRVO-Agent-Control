@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DRVO — Agent Loops</title><link rel="stylesheet" href="agent-loop.css"></head>
+<body><main class="dashboard">
+<header><span class="brand">DRVO</span><span class="label">AGENT CONTROL</span></header>
+<div class="heading"><h1>Agent Loops</h1><button type="button" id="new-task">+ New Task</button></div>
+<nav class="tabs" id="tabs" aria-label="Task status filter">
+  <button type="button" class="tab" data-tab="all" aria-pressed="true">All Tasks</button>
+  <button type="button" class="tab" data-tab="running" aria-pressed="false">Running</button>
+  <button type="button" class="tab" data-tab="paused" aria-pressed="false">Paused</button>
+  <button type="button" class="tab" data-tab="completed" aria-pressed="false">Completed</button>
+  <button type="button" class="tab" data-tab="needs-attention" aria-pressed="false">Needs Attention</button>
+</nav>
+<div class="filters">
+  <input type="search" id="search" placeholder="Search tasks, businesses or notes" aria-label="Search tasks" autocomplete="off">
+  <select id="business-filter" aria-label="Filter by business"><option value="">All businesses</option></select>
+</div>
+<p id="error" role="alert" hidden></p>
+<section id="tasks" class="cards" aria-live="polite"></section>
+<p id="empty" class="note" hidden>No tasks match these filters.</p>
+<p class="note">Each task runs its own Supervisor and workers. Open a task to edit its team, notes and activity.</p>
+</main><script type="module" src="agent-loops-ui.js"></script></body></html>
