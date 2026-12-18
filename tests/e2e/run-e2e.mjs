@@ -846,6 +846,7 @@ async function main() {
     const waitFor=async(fn,label)=>{const end=Date.now()+45000;while(Date.now()<end){if(await fn())return;await new Promise(r=>setTimeout(r,100));}throw Error('Timed out: '+label+' '+JSON.stringify((await msg('agentTasksList')).data));};
     try {
       await msg('setSettings',{patch:{liveEnabled:true}});
+      for(const old of ((await msg('agentTasksList')).data||[])){await msg('agentTaskArchive',{taskId:old.id}).catch(()=>{});}
       await dash.goto('chrome-extension://'+extId+'/src/ui/agent-loops.html');
       await dash.waitForFunction(()=>!!document.getElementById('new-task'));
       await dash.click('#new-task');
