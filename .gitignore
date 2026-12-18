@@ -16,7 +16,9 @@ _tmp-repo-url.txt
 
 # Redundant local release zips and versioned unpacked copies
 # Source + tools/build-release.mjs are canonical; operators build locally.
+# Production release/ holds verified signed packages only; dev builds go to build/.
 release/
+build/
 *.zip
 
 # Test evidence, screenshots, local run logs (may contain UI of real chats)

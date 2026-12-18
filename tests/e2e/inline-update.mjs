@@ -9,7 +9,7 @@ import {tmpdir} from 'node:os';
 import {chromium} from 'playwright';
 const version=JSON.parse(await readFile('manifest.json','utf8')).version;
 const next=version.split('.').map(Number); next[2]++; const nextVersion=next.join('.');
-const built=path.resolve('release','DRVO-Agent-Control-'+version);
+const built=path.resolve('build','DRVO-Agent-Control-'+version);
 const temp=await mkdtemp(path.join(tmpdir(),'drvo-inline-update-'));
 const root=path.join(temp,'extension'),profile=path.join(temp,'profile');
 let context,server;

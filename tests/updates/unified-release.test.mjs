@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { createServer } from 'node:http';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { CATALOG_ASSET, packageComponent, signCatalog, stageComponent, verifyCatalog } from '../../tools/update-release.mjs';
 import { planUpdates, updateCenter } from '../../tools/update-center.mjs';
+import { Deployer } from '../../tools/deploy.mjs';
 
 const sha = (file) => createHash('sha256').update(file).digest('hex');
 const commit = 'a'.repeat(40);
@@ -92,6 +94,26 @@ test('unified signed catalog gates downloads, compatibility, and staged runtime 
   assert.equal((await updateCenter('rollback', 'workspace', options)).version, null);
   assert.equal(JSON.parse(await readFile(path.join(cache, 'current.json'))).current.workspace, undefined);
   assert.equal(await readFile(path.join(root, 'local-data', 'credentials.json'), 'utf8'), 'private-fixture');
+
+  // A local development build of the same version lives in build/ and never blocks or
+  // replaces the signed package staged into the production release/ store.
+  const prior = '0.9.0';
+  const priorDir = path.join(root, 'release', 'DRVO-Agent-Control-' + prior);
+  const priorManifest = { ...manifest, version: prior };
+  await file(path.relative(root, priorDir) + '/manifest.json', JSON.stringify(priorManifest));
+  await file(path.relative(root, priorDir) + '/src/build-info.js', "export const CHANNEL = 'release';");
+  await file('release/SHA256SUMS.txt', [['manifest.json', priorManifest], ['src/build-info.js', "export const CHANNEL = 'release';"]]
+    .map(([name, body]) => sha(Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))) + '  DRVO-Agent-Control-' + prior + '/' + name).join(String.fromCharCode(10)));
+  new Deployer(root).deploy(prior);
+  const devBuild = path.join(root, 'build', 'DRVO-Agent-Control-' + version);
+  await mkdir(devBuild, { recursive: true });
+  await writeFile(path.join(devBuild, 'dev-only.js'), 'local development build');
+  const installedExtension = await updateCenter('install', 'extension', options, { chromeIdle: true });
+  assert.equal(installedExtension.updated[0].id, 'extension');
+  assert.equal(JSON.parse(await readFile(path.join(root, 'installed', 'manifest.json'), 'utf8')).version, version);
+  assert.equal(existsSync(path.join(root, 'installed', 'dev-only.js')), false, 'local build file never reaches installed/');
+  assert.equal(JSON.parse(await readFile(path.join(cache, 'current.json'))).current.extension.tag, tag);
+  assert.equal(await readFile(path.join(devBuild, 'dev-only.js'), 'utf8'), 'local development build');
 
   const asset = path.join(out, catalog.components.workspace.asset);
   const opts = { root, cache: path.join(root, 'cache'), catalog, component: 'workspace', file: asset, pem };

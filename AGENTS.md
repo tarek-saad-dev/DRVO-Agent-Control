@@ -47,7 +47,7 @@ These rules apply to every human or AI agent (Cursor, Claude, Codex, …) workin
 
 ## Release
 - Test-only targets and permissions must be gated by `CHANNEL` (`src/build-info.js`); the release build sets `'release'` and strips them. `tests/unit/live-isolation.test.mjs` must stay green.
-- Ship only `release/…` from `npm run build:release` (runtime-only; the build verifies imports and manifest references and rejects dev artefacts). Never add launcher flags that alter profiles, security or debugging.
+- `npm run build:release` writes development builds under `build/` only (runtime-only; the build verifies imports and manifest references and rejects dev artefacts). `release/` is the production store, written only by verified signed packages (updater staging); local builds never write there. Never add launcher flags that alter profiles, security or debugging.
 
 ## Orchestration (Phase 02)
 - `LIVE_ORCHESTRATION_ENABLED` stays `false`. The engine dispatches automatically ONLY to agents whose adapter declares `autonomousExecution` (local mocks) and only through transports declaring `simulated: true`. The service worker has no route for `chrome-chatgpt`; `#runTask` refuses non-autonomous adapters as a second guard.
@@ -61,7 +61,7 @@ These rules apply to every human or AI agent (Cursor, Claude, Codex, …) workin
 
 ## Storage and rollback
 - v0.1.0 must keep working on a profile used by v0.2: never change the meaning of v0.1.0 keys (`agents`, `settings`, `log`, `inflight`, `seedApplied`, `profileInstanceId`, `orchestratorCheckpoint`). Add fields or new keys (`orchestrator.v2`, `history.v2`, `historyRetention`) instead. The v0.1 checkpoint key is read for migration only.
-- `npm run build:release` never deletes earlier `release/` versions (they are the rollback copies); `test:release` verifies upgrade, rollback and re-upgrade.
+- `npm run build:release` never deletes earlier `build/` versions; `release/` keeps verified signed versions as rollback copies, and `test:release` verifies upgrade, rollback and re-upgrade.
 
 ## Live verification
 - Live runs only on conversations whose agent environment is *Test*, and only with the user's explicit authorization for that single message.
