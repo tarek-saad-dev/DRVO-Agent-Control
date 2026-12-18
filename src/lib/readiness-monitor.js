@@ -59,7 +59,7 @@ export function createReadinessMonitor({
     const status = typeof raw === 'string' ? raw : raw?.status;
     const reason = typeof raw === 'string' ? null : raw?.reason ?? null;
     return ['READY', 'NOT_READY', 'UNKNOWN'].includes(status)
-      ? { status, reason, ...(reason === 'draft-present' && raw?.draft ? { draft: raw.draft } : {}), ...(typeof raw?.latestUserTurnId==='string'?{latestUserTurnId:raw.latestUserTurnId}:{}) }
+      ? { status, reason, ...(reason === 'draft-present' && raw?.draft ? { draft: raw.draft } : {}), ...(typeof raw?.latestUserTurnId==='string'?{latestUserTurnId:raw.latestUserTurnId,...(Array.isArray(raw.latestUserTurnAliases)?{latestUserTurnAliases:raw.latestUserTurnAliases.filter(id=>typeof id==='string'&&id.length>0&&id.length<=512).slice(0,4)}:{})}:{}) }
       : { status: 'UNKNOWN', reason: 'unrecognized' };
   };
   const notify = (agentId, result) => {

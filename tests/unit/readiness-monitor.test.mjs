@@ -239,3 +239,17 @@ test('v0.2.5: an orphan hint (worker restarted, token unknown) triggers the re-a
   await new Promise((r) => setImmediate(r));
   assert.equal(seen.at(-1), 'observer-detached');
 });
+
+test('relay observer preserves opaque turn aliases through sampling and notification',async()=>{
+  const agent=makeAgent('a1',10,URL_A);
+  const adapter=makeAdapter(new Map([[10,{id:10,url:URL_A,status:'complete'}]]));
+  const seen=[];
+  const monitor=createReadinessMonitor({adapter,getAgents:async()=>[agent],getAgent:async()=>agent,isBusy:()=>false,
+    publish:async()=>{},turnIdentity:()=>true, sample:async()=>({status:'READY',latestUserTurnId:'stable',latestUserTurnAliases:['stable','optimistic',null]}),
+    onSample:(id,s)=>seen.push(s)});
+  await monitor.attach(agent);
+  const result=await monitor.sampleNow(agent.id);
+  assert.deepEqual(result.latestUserTurnAliases,['stable','optimistic']);
+  assert.deepEqual(seen.at(-1).latestUserTurnAliases,['stable','optimistic']);
+  await monitor.detach(agent.id);
+});

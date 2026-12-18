@@ -714,3 +714,6 @@ Live v0.6.6 log showed expected 6908 vs observed 6912 normalized chars and no cl
 
 ### v0.6.20 — updater contention regression
 Four focused local tests passed using Node 24 and the actual backend TypeScript module with a temporary updater child process: manual extension installation waits for discovery; failure releases the queue; concurrent checks share a single invocation; and the bounded queue rejects excess commands while earlier commands complete. The first two tests failed before the fix. Full Windows/repository CI and installed-runtime acceptance are required separately; no live Windows update was performed by these tests.
+
+### v0.6.21 — false manual-turn regression
+Live v0.6.20 reported two Supervisor manual-turn events followed by reply-already-captured without operator input. Three focused regression cases reproduced the relay failure modes before the fix (identity alias change, historical turn remount, stale readiness notification); two more cover readiness alias transport. Focused Node tests passed 48/48. Browser fixture assertions cover verified-send evidence and stable-key aliases; full browser/release CI and live Freebuff/ChatGPT validation remain pending. The exact live DOM transition has not been observed.

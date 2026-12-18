@@ -642,3 +642,41 @@ test('restart marks an OpenCode send without a backend receipt as blocked and ne
   assert.equal(f.cancels.length,1);
   await f.relay.stop();
 });
+
+
+test('Supervisor alias change after a captured reply stays idle without rereading the reply',async()=>{
+  const f=runtimeFixture();await f.relay.start(f.sup,f.workers.slice(0,1));await f.relay.kick();
+  f.samples.s={status:'READY',latestUserTurnId:'u1',latestUserTurnAliases:['u1','wrapper-1']};
+  await f.answer('s','DRVO_WAIT','s1');
+  f.samples.s={status:'READY',latestUserTurnId:'wrapper-1',latestUserTurnAliases:['u1','wrapper-1']};
+  await f.relay.onSample('s',f.samples.s);await f.fire();
+  assert.equal(f.relay.snapshot().supervisor.phase,'idle');
+  assert.deepEqual(f.captured,[['s','u1']]);
+  assert.equal(f.stored.length,1);
+  await f.relay.stop();
+});
+test('historical Supervisor marker from before verified submission does not supersede its anchor',async()=>{
+  const f=runtimeFixture(null,{send:async()=>({status:'verified',detail:{submittedUserTurnId:'current-u',submittedUserTurnAliases:['current-u','current-wrapper'],previousUserTurnIds:['old-u','old-wrapper'],generatingIndicator:true}})});
+  await f.relay.start(f.sup,f.workers.slice(0,1));await f.relay.kick();
+  f.samples.s={status:'READY',latestUserTurnId:'old-wrapper',latestUserTurnAliases:['old-u','old-wrapper']};
+  f.replies.s={text:'Historical response',turnKey:'historic'};
+  await f.relay.onSample('s',f.samples.s);await f.fire();
+  assert.equal(f.relay.snapshot().supervisor.phase,'waiting-response');
+  assert.deepEqual(f.captured,[]);
+  f.samples.s={status:'READY',latestUserTurnId:'current-wrapper',latestUserTurnAliases:['current-u','current-wrapper']};
+  await f.answer('s','DRVO_WAIT','current-r');
+  assert.equal(f.relay.snapshot().supervisor.phase,'idle');
+  assert.equal(f.stored.length,1);
+  assert.equal(f.stored[0][1].turnKey,'current-r');
+  await f.relay.stop();
+});
+test('stale notification cannot override a freshly sampled Supervisor turn',async()=>{
+  const f=runtimeFixture();await f.relay.start(f.sup,f.workers.slice(0,1));await f.relay.kick();
+  f.samples.s={status:'READY',latestUserTurnId:'u1'};
+  await f.answer('s','DRVO_WAIT','s1');
+  await f.relay.onSample('s',{status:'READY',latestUserTurnId:'stale-old'});
+  await f.fire();
+  assert.equal(f.relay.snapshot().supervisor.phase,'idle');
+  assert.deepEqual(f.captured,[['s','u1']]);
+  await f.relay.stop();
+});

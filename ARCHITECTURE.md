@@ -515,3 +515,6 @@ The updater keeps a staged windows-backend pending while /health reports another
 
 ### Local updater request serialization (v0.6.20)
 The Windows backend serializes updater discovery, automatic runs, manual install/rollback and paired extension jobs in one bounded FIFO (four outstanding commands, including the running command). Discovery retains its existing shared promise/cache. A failure releases the queue; excess requests fail explicitly with `update-queue-full`. The updater's cross-process lock, signed package verification, component allowlist, Chrome idle confirmation and rollback rules remain authoritative. The paired extension job still accepts one job identity at a time without automatic replay.
+
+### Relay turn identity reconciliation (v0.6.21)
+Relay readiness and verified sends carry bounded opaque turn aliases. The relay retains up to 64 previously observed opaque user-turn IDs per lane, reconciles aliases of the current user turn, ignores previously observed historical turns, and resamples a potentially changed Supervisor turn before treating it as operator input. Reply fingerprints and verified-send/unknown-outcome guards remain unchanged. No transcript text is added to readiness or identity history.

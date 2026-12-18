@@ -173,9 +173,21 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   const transient=new Set(['response-in-progress','tab-loading','not-monitored','observer-detached','engine-busy','submission-in-progress']);
   const terminal=new Set(['usage-limit','conversation-limit','signed-out','network-offline','needs-review','draft-present','tab-closed','tab-discarded','url-changed']);
   const captureWait=new Set(['no-replies-found','reply-user-turn-unavailable','reply-turn-identity-missing','response-in-progress','input-unavailable','tab-loading']);
+  // A DOM turn can expose both an optimistic message ID and a stable wrapper ID.
+  // Retain bounded opaque identities only; old viewport samples must not become owner turns.
+  const turnIds=(...groups)=>[...new Set(groups.flat().filter(x=>typeof x==='string'&&x.length>0&&x.length<=512))].slice(-64);
+  const currentIds=p=>turnIds(p.lastUserTurnId,p.lastUserTurnAliases||[]);
+  const sampleIds=s=>turnIds(s?.latestUserTurnId,Array.isArray(s?.latestUserTurnAliases)?s.latestUserTurnAliases:[]);
+  const overlaps=(a,b)=>a.some(x=>b.includes(x));
+  const historicalTurn=(p,s)=>sampleIds(s).length&&!overlaps(currentIds(p),sampleIds(s))&&overlaps(p.previousUserTurnIds||[],sampleIds(s));
+  function rememberTurn(p,id,aliases=[],previous=[]){
+    p.previousUserTurnIds=turnIds(p.previousUserTurnIds||[],currentIds(p),previous);
+    p.lastUserTurnId=id;p.lastUserTurnAliases=turnIds(id,aliases);
+  }
   function acceptVerified(r,p,detail){
     p.inFlight=p.queue.shift();r.sends++;
-    p.submittedUserTurnId=detail.submittedUserTurnId;p.lastUserTurnId=detail.submittedUserTurnId;p.phase='waiting-response';
+    rememberTurn(p,detail.submittedUserTurnId,detail.submittedUserTurnAliases||[],detail.previousUserTurnIds||[]);
+    p.submittedUserTurnId=detail.submittedUserTurnId;p.phase='waiting-response';
     p.generationSeen=!!detail.generatingIndicator;p.reason=null;p.attemptId=null;
   }
   function acceptOpenCode(r,p,detail){
@@ -190,10 +202,22 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     if(p!==r.supervisor||!valid(r,p)||!['idle','waiting-send','waiting-response'].includes(p.phase))return false;
     const id=s?.latestUserTurnId;
     if(typeof id!=='string'||!id||!(s.status==='READY'||s.reason==='response-in-progress'))return false;
-    if(!p.lastUserTurnId){p.lastUserTurnId=id;await persist();return false;}
-    if(id===p.lastUserTurnId)return false;
+    const ids=sampleIds(s);
+    if(!p.lastUserTurnId){rememberTurn(p,id,ids);await persist();return false;}
+    if(overlaps(currentIds(p),ids)){
+      const merged=turnIds(currentIds(p),ids);
+      const nextId=ids.includes(p.lastUserTurnId)?p.lastUserTurnId:id;
+      const anchorChanged=p.submittedUserTurnId&&!ids.includes(p.submittedUserTurnId);
+      if(nextId!==p.lastUserTurnId||anchorChanged||merged.length!==currentIds(p).length){
+        p.lastUserTurnId=nextId;p.lastUserTurnAliases=merged;
+        if(anchorChanged)p.submittedUserTurnId=id;
+        await persist();
+      }
+      return false;
+    }
+    if(historicalTurn(p,s))return false;
     clear(p.id);
-    p.lastUserTurnId=id;p.submittedUserTurnId=id;p.inFlight=null;
+    rememberTurn(p,id,ids);p.submittedUserTurnId=id;p.inFlight=null;
     p.phase='waiting-response';p.generationSeen=true;p.reason=null;
     r.protocolMode=true; // manual prose is not an implicit legacy worker instruction
     await persist();await log('relay.manual-turn',p.id+': new owner turn observed');
@@ -309,6 +333,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     if(!valid(r,p)||p.phase!=='waiting-response')return;
     if(isOpenCode(p)){await observeOpenCode(r,p);return;}
     await manualTurn(r,p,s);
+    if(p===r.supervisor&&historicalTurn(p,s)){clear(p.id);return;}
     if(s?.reason==='tab-closed'){await resumePeer(r,p);return;}
     if(s?.status==='NOT_READY'&&s.reason==='response-in-progress'){
       clear(p.id);
@@ -327,6 +352,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     const a=await bound(r,p);if(!a)return;
     const s=await freshSample(p.id);if(!valid(r,p))return;
     if(await manualTurn(r,p,s)){await observe(r,p,s);return;}
+    if(p===r.supervisor&&historicalTurn(p,s))return;
     if(s?.status!=='READY'){await observe(r,p,s);return;}
     const problem=await check(r,p,a);if(!valid(r,p))return;
     if(problem){if(problem==='tab-closed')await resumePeer(r,p);else await fail(r,p,problem);return;}
@@ -481,8 +507,12 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       if(p.phase==='waiting-send'&&s?.status==='READY'&&!timers.has(id))return wake(p);
       return;
     }
-    if(p.phase==='waiting-response')return wake(p,()=>observe(run,p,s));
+    // Observer callbacks can arrive after the DOM has advanced. Verify any apparent
+    // Supervisor turn change with a fresh read before it can replace the send anchor.
+    const checkedSample=async()=>p===run.supervisor&&s?.latestUserTurnId&&s.latestUserTurnId!==p.lastUserTurnId?freshSample(id):s;
+    if(p.phase==='waiting-response')return wake(p,async()=>observe(run,p,await checkedSample()));
     if(p===run.supervisor&&['idle','waiting-send'].includes(p.phase))return wake(p,async()=>{
+      s=await checkedSample();
       if(await manualTurn(run,p,s)){await observe(run,p,s);return;}
       if(p.phase==='waiting-send'&&s?.status==='READY'&&!timers.has(id))await step(run,p);
     });

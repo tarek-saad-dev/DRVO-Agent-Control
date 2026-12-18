@@ -263,6 +263,8 @@ try {
     if(['relay-card','relay-attachment','relay-text','opaque-card','opaque-delayed'].includes(scenario)){
       assert.equal(result.status,'verified',JSON.stringify(result));assert.equal(result.evidence.verificationMode,'relay-send-ready');
       assert.equal(result.evidence.submittedUserTurnId,'new-card-turn');
+      assert.deepEqual(result.evidence.submittedUserTurnAliases,['new-card-turn']);
+      assert.ok(result.evidence.previousUserTurnIds.includes('old'));
       assert.deepEqual(seen,{pastes:[payload],sent:[payload],clicks:1});
     }else if(['uncertain-card','opaque-retained'].includes(scenario)){
       assert.equal(result.status,'unverified');assert.equal(seen.clicks,1);
@@ -421,6 +423,11 @@ try {
     });
     assert.equal(delayed.status,'ok',JSON.stringify(delayed));assert.equal(delayed.turnKey,'new-reply');
     assert.equal(delayed.text,'Completed reply');assert.equal(delayed.afterUserTurnId,'stable-user');
+    const sample=await page.evaluate(({fn,cfg})=>new Function('return ('+fn+')')()('readiness',cfg),{
+      fn:String(pageAgent),cfg:{expectedPath:projectPath,expectedOrigin:'http://localhost',selectors:SELECTORS,detail:true,turnIdentity:true}
+    });
+    assert.equal(sample.latestUserTurnId,'stable-user');
+    assert.deepEqual(sample.latestUserTurnAliases,['final-user','stable-user']);
     assert.equal((await capture('not-mounted')).code,'reply-user-turn-unavailable');
   }
   // Actual serialized observer must work with both array and string selectors.
