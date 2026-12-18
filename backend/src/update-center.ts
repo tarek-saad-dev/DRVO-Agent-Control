@@ -19,29 +19,34 @@ export function localUpdateCenter(dataDir: string, port: number, hooks: { onBack
   const policyFile = path.join(cache, 'automatic.json');
   let status: unknown = null;
   let checkedAt = 0;
-  let running: Promise<unknown> | null = null;
+  // Serialize discovery and mutations; the updater still owns the cross-process lock.
+  // Bound waiting requests so repeated UI clicks cannot create an unbounded backlog.
+  let tail: Promise<void> = Promise.resolve();
+  let pending = 0;
   let checking: Promise<any> | null = null;
   let lastFailureAt = 0;
   const jobs = extensionUpdateJobs(async command => {
-    if (checking) await checking;
     const result = await invoke([command, 'extension', '--chrome-idle']);
     checkedAt = 0;
     return result;
   });
 
   async function invoke(args: string[]) {
-    if (running) throw Object.assign(new Error('update-busy'), { status: 409 });
-    running = run(process.execPath, [script, ...args], {
+    if (pending >= 4) throw Object.assign(new Error('update-queue-full'), { status: 409 });
+    pending++;
+    const result = tail.then(() => run(process.execPath, [script, ...args], {
       cwd: root, windowsHide: true, timeout: 480_000, maxBuffer: 24 * 1024,
       env: { ...process.env, DRVO_DATA_DIR: dataDir, DRVO_LOCAL_PORT: String(port), DRVO_UPDATE_HOST: 'windows', DRVO_SOURCE_ROOT: root },
-    }).then(({ stdout }) => JSON.parse(stdout)).catch((error) => {
+    })).then(({ stdout }) => JSON.parse(stdout)).catch((error) => {
       const lines = typeof error.stderr === 'string' ? error.stderr.trim().split(/\r?\n/).filter(Boolean) : [];
       let reason = lines.length ? lines[lines.length - 1].trim() : '';
       if (reason.startsWith('Error: ')) reason = reason.slice(7);
       if (!reason || reason.includes('\\') || reason.includes('/')) reason = 'update-failed';
       throw Object.assign(new Error(reason.slice(0, 160)), { status: 502 });
-    }).finally(() => { running = null; });
-    return running;
+    }).finally(() => { pending--; });
+    // A rejected command must not prevent the next one from running.
+    tail = result.then(() => {}, () => {});
+    return result;
   }
 
   const settings = async () => {

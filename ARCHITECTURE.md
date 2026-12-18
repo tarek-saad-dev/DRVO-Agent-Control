@@ -512,3 +512,6 @@ The shared CLI lifecycle also runs an optional Kilo CLI provider (`kilo.ts`) bes
 ### Backend automatic update activation
 
 The updater keeps a staged windows-backend pending while /health reports another version or runtime commit. Windows backend is selectable for unattended updates with the same signed catalog and schema gate. After staging, the backend runs the existing start.ps1 startup path in a detached helper after exit; start.ps1 verifies the selected runtime commit or uses the recorded rollback. Staging retries transient Windows rename locks.
+
+### Local updater request serialization (v0.6.20)
+The Windows backend serializes updater discovery, automatic runs, manual install/rollback and paired extension jobs in one bounded FIFO (four outstanding commands, including the running command). Discovery retains its existing shared promise/cache. A failure releases the queue; excess requests fail explicitly with `update-queue-full`. The updater's cross-process lock, signed package verification, component allowlist, Chrome idle confirmation and rollback rules remain authoritative. The paired extension job still accepts one job identity at a time without automatic replay.
