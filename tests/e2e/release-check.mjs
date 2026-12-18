@@ -44,21 +44,24 @@ const launch = (extra = []) => chromium.launchPersistentContext(profile, {
 // singleton). A DevTools port on A exists only in this harness and is used to observe and drive it.
 let xvfb = null;
 const openBrowsers = new Set();
-function ensureDisplay() {
+async function ensureDisplay() {
   if (process.platform !== 'linux' || process.env.DISPLAY) return;
-  xvfb = spawn('Xvfb', [':97', '-screen', '0', '1440x950x24'], { stdio: 'ignore' });
-  process.env.DISPLAY = ':97';
+  const display = ':97';
+  xvfb = spawn('Xvfb', [display, '-screen', '0', '1440x950x24'], { stdio: 'ignore' });
+  process.env.DISPLAY = display;
+  const socket = `/tmp/.X11-unix/X${display.slice(1)}`;
+  for (let i = 0; i < 100 && !existsSync(socket); i++) await new Promise((r) => setTimeout(r, 100));
+  await new Promise((r) => setTimeout(r, 300));
 }
 async function launchApp() {
-  ensureDisplay();
-  await new Promise((r) => setTimeout(r, 300));
+  await ensureDisplay();
   const common = ['--no-sandbox', '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', `--user-data-dir=${profile}`];
   const child = spawn(chromium.executablePath(), [...common, `--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`, '--remote-debugging-port=0', '--window-size=1440,950'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const wsUrl = await new Promise((resolve, reject) => {
     let buf = '';
     const to = setTimeout(() => reject(new Error('DevTools endpoint not announced')), 30000);
     child.stderr.on('data', (d) => { buf += d; const m = buf.match(/DevTools listening on (ws:\/\/\S+)/); if (m) { clearTimeout(to); resolve(m[1]); } });
-    child.on('exit', (c) => reject(new Error(`chromium exited ${c}`)));
+    child.on('exit', (c) => reject(new Error(`chromium exited ${c}: ${buf.trim().split(/\r?\n/).slice(-5).join(' | ')}`)));
   });
   const base = new URL(wsUrl).host;
   const targets = async () => (await fetch(`http://${base}/json/list`)).json();
