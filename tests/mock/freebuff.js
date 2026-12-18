@@ -1,17 +1,20 @@
 // Local Freebuff DOM fixture for DRVO Agent Loop tests.
 // Mirrors the observed freebuff.com markup:
+//   thread    = #workspace-chat-<threadId> (hidden threads stay mounted, each with a composer)
 //   composer  = [data-composer-input] / div.composer-input[role=textbox], contenteditable
 //   send      = button.send-key.ready[aria-label="Send message"] (present only with text)
 //   turn      = section.workspace-turn[data-run-id]
 //   user      = article.msg.user[data-msg-id] > .user-message-text
 //   assistant = article.msg.assistant[aria-label="Freebuff response"][aria-busy]
 //               > .run-answer > .prose
+// A new turn renders first without data-run-id / data-msg-id (optimistic turn) and gets
+// those attributes a moment later, like the server-accepted turn in the real page.
 (() => {
   const threadId = new URLSearchParams(location.search).get('thread') || 'missing';
   const chat = document.getElementById('workspace-chat');
   chat.id = `workspace-chat-${threadId}`;
   const thread = document.getElementById('thread-body');
-  const input = document.querySelector('[data-composer-input]');
+  const input = chat.querySelector('[data-composer-input]');
   const slot = document.getElementById('btn-slot');
   window.__fb = { sendClicks: 0, submitted: [], threadId };
 
@@ -69,15 +72,12 @@
     const runId = crypto.randomUUID();
     const section = document.createElement('section');
     section.className = 'workspace-turn';
-    section.dataset.runId = runId;
     section.setAttribute('aria-label', 'Conversation turn');
     const user = document.createElement('article');
     user.className = 'msg user workspace-user-message';
     user.setAttribute('aria-label', 'Your message');
-    user.dataset.msgId = runId;
     const ut = document.createElement('div');
     ut.className = 'user-message-text';
-    ut.id = `user-message-${runId}`;
     ut.textContent = text;
     user.append(ut);
     const assistant = document.createElement('article');
@@ -86,6 +86,13 @@
     assistant.setAttribute('aria-busy', 'true');
     section.append(user, assistant);
     thread.append(section);
+    // Server accepts the turn: the optimistic turn gets its identity, then the reply finishes.
+    const identify = () => {
+      section.dataset.runId = runId;
+      user.dataset.msgId = runId;
+      ut.id = `user-message-${runId}`;
+    };
+    setTimeout(identify, 120);
     const finish = () => {
       const answer = document.createElement('div');
       answer.className = 'run-answer';
@@ -101,7 +108,7 @@
       if (stop) { stop.remove(); stop = null; }
       syncComposer();
     };
-    setTimeout(finish, 300);
+    setTimeout(finish, 420);
   }
 
   function onSend() {

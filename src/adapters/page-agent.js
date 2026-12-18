@@ -99,6 +99,10 @@ export const FREEBUFF_SELECTORS = {
   sidebar: 'nav, [role="navigation"], aside:not([role="alert"])',
   newChatButton: '^start (?:a )?new chat$',
   composerScopeLevels: 10,
+  // Freebuff keeps every opened thread mounted in its own #workspace-chat-<threadId>
+  // (hidden threads included, each with its own composer). Scope every DOM read to the
+  // thread named in the URL so hidden threads never affect counts, identities or controls.
+  threadScope: 'workspace-chat-',
 };
 
 export const selectorsForTarget = (targetId) => targetId === 'freebuff' ? FREEBUFF_SELECTORS : SELECTORS;
@@ -110,11 +114,14 @@ export const selectorsForTarget = (targetId) => targetId === 'freebuff' ? FREEBU
  */
 export async function pageAgent(mode, cfg) {
   const S = cfg.selectors;
+  const threadId = S.threadScope ? (new URLSearchParams(location.search).get('thread') || '') : '';
+  const scopeRoot = () => (S.threadScope && threadId ? document.getElementById(S.threadScope + threadId) : null);
+  const queryAll = (sel) => [...(scopeRoot() || document).querySelectorAll(sel)];
   const visible = (el) => !!el && !el.closest('[hidden], [inert], [aria-hidden="true"]') &&
     el.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true });
   const pick = (list, accept = () => true) => {
     for (const sel of list) {
-      for (const el of document.querySelectorAll(sel)) if (visible(el) && accept(el)) return el;
+      for (const el of queryAll(sel)) if (visible(el) && accept(el)) return el;
     }
     return null;
   };
@@ -140,23 +147,25 @@ export async function pageAgent(mode, cfg) {
   const composerDisabled = (el) =>
     isTextarea(el) ? el.disabled || el.readOnly : !editableValues.includes(el.getAttribute('contenteditable')) || el.getAttribute('aria-disabled') === 'true';
   const sendEnabled = (b) => !!b && !b.matches(':disabled') && b.getAttribute('aria-disabled') !== 'true';
-  const userTurns = () => Math.max(0, ...S.userTurn.map((sel) => document.querySelectorAll(sel).length));
+  const userTurns = () => Math.max(0, ...S.userTurn.map((sel) => queryAll(sel).length));
   // Identity of each user turn: data-message-id (older ChatGPT markup), data-turn-key (ChatGPT),
   // data-msg-id / data-run-id (Freebuff), where older turns may be unmounted as new ones mount.
   const userTurnId = (el) => el.closest('[data-message-id]')?.getAttribute('data-message-id') ||
       el.closest('[data-turn-key]')?.getAttribute('data-turn-key') ||
       el.closest('[data-msg-id]')?.getAttribute('data-msg-id') ||
       el.closest('[data-run-id]')?.getAttribute('data-run-id');
-  const userTurnIds = () => [...document.querySelectorAll(S.userTurn.join(','))]
+  const userTurnIds = () => queryAll(S.userTurn.join(','))
     .map(userTurnId).filter(Boolean);
   const turnKeyOf = el => el?.closest('[data-turn-key]')?.getAttribute('data-turn-key') ||
       el?.closest('[data-run-id]')?.getAttribute('data-run-id');
   const responseInProgress = (composer) =>
     (composer ? !!pickNear(S.stopButton, composer) : !!pick(S.stopButton)) || !!pick(S.busy || []);
-  const userMarkers = () => [...document.querySelectorAll(S.userTurn.join(','))].filter(h => !h.closest(S.sidebar));
+  const userMarkers = () => queryAll(S.userTurn.join(',')).filter(h => !h.closest(S.sidebar));
   // True if el sits inside the composer container: climb from the composer at most N levels,
   // never past a <form>/<fieldset>, and never into anything that holds main/body or chat messages.
   const nearComposer = (el, composer) => {
+    const root = scopeRoot();
+    if (root && root.contains(composer) && root.contains(el)) return true;
     let a = composer;
     for (let i = 0; a && i <= S.composerScopeLevels; i++, a = a.parentElement) {
       if (['BODY', 'MAIN', 'HTML'].includes(a.tagName) || a.querySelector(S.messageAny)) return false;
@@ -228,7 +237,7 @@ export async function pageAgent(mode, cfg) {
   const findLimitNotice = () => {
     const re = new RegExp(S.conversationLimit, 'i');
     if (!document.body) return null;
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const walker = document.createTreeWalker(scopeRoot() || document.body, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       if (!/maximum|length|too long/i.test(n.nodeValue || '')) continue;
       for (let el = n.parentElement, i = 0; el && i < 4; i++, el = el.parentElement) {
@@ -247,7 +256,7 @@ export async function pageAgent(mode, cfg) {
   function bannerState() {
     if (findLimitNotice()) return 'conversation-limit';
     // Only status/alert elements that are NOT inside a chat message.
-    const texts = [...document.querySelectorAll(S.banners)]
+    const texts = queryAll(S.banners)
       .filter((el) => visible(el) && (!el.closest(S.messageAny) || el.matches('.workspace-transcript-notice[role="alert"]')))
       .map((el) => (el.innerText || '').slice(0, 300));
     const joined = texts.join(' \n ');
@@ -323,7 +332,7 @@ export async function pageAgent(mode, cfg) {
       return (el.innerText || '')
         .split('\n').filter((l) => !/^\s*(You|ChatGPT) said:\s*$/i.test(l)).join('\n').trim();
     };
-    const turns = [...document.querySelectorAll(S.assistantTurn)].filter((h) => !h.closest(S.sidebar));
+    const turns = queryAll(S.assistantTurn).filter((h) => !h.closest(S.sidebar));
     // Agent Loop must capture only the reply to its verified user turn.
     // Do not inspect any reply text when that turn is missing, superseded, or unanswered.
     if (cfg.afterUserTurnId !== undefined) {
@@ -339,7 +348,7 @@ export async function pageAgent(mode, cfg) {
         if (lastUser !== anchor && userTurnId(lastUser) !== cfg.afterUserTurnId &&
             turnKeyOf(lastUser) !== cfg.afterUserTurnId &&
             !(turnKeyOf(anchor) && turnKeyOf(anchor) === turnKeyOf(lastUser))) return fail('reply-user-turn-mismatch');
-        const last = [...document.querySelectorAll(S.assistantTurn)].filter(h => !h.closest(S.sidebar)).at(-1);
+        const last = queryAll(S.assistantTurn).filter(h => !h.closest(S.sidebar)).at(-1);
         if (!last || !(anchor.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING)) return fail('no-replies-found');
         let text = '';
         if (S.replyBody) {
@@ -394,7 +403,7 @@ export async function pageAgent(mode, cfg) {
     const seen = []; // [{ key, text }] oldest first
     const harvest = () => {
       const batch = [];
-      for (const h of document.querySelectorAll(S.assistantTurn)) {
+      for (const h of queryAll(S.assistantTurn)) {
         const body = /^H[1-6]$/.test(h.tagName) ? h.nextElementSibling : h;
         const text = (body?.innerText || '').trim();
         const key = h.closest('[data-turn-key]')?.getAttribute('data-turn-key') || h.closest('[data-message-id]')?.getAttribute('data-message-id') || text.slice(0, 64);
@@ -622,6 +631,13 @@ export async function pageAgent(mode, cfg) {
     : e.pathUnchanged && e.composerCleared && (e.userTurnsAfter > e.userTurnsBefore || e.newUserTurnIdentity));
   let pathChanged = false;
   await waitFor(() => (!cfg.newChat && (pathChanged ||= pathNow() !== cfg.expectedPath)) || confirmed(evidence()), cfg.verifyTimeoutMs || 20000);
+  // Freebuff first renders the new user turn WITHOUT data-msg-id/data-run-id and replaces
+  // it with the identified turn after the server accepts it. When the send is already
+  // verified but the new turn has no identity yet, wait (bounded, event-driven) for it.
+  if (!pathChanged && relayPaste && confirmed(evidence()) && !evidence().submittedUserTurnId) {
+    await waitFor(() => (pathChanged ||= pathNow() !== cfg.expectedPath) || !!evidence().submittedUserTurnId,
+      cfg.identityTimeoutMs || Math.min(8000, cfg.verifyTimeoutMs || 8000));
+  }
   const e = { ...evidence(), msToEvidence: Date.now() - clickedAt, insertMethods, previousState: 'SEND_ATTEMPTED', newPath: newChatPath(), ...(simpleMission ? { verificationMode:'simple-mission', expectedLength:norm(command).length, insertedLength:norm(insertedSnapshot).length } : {}), ...(relayPaste ? { verificationMode:'relay-send-ready', expectedLength:command.length } : {}) };
   if (!pathChanged && confirmed(e)) return { status: 'verified', clicked: true, evidence: { ...e, state: 'SUBMISSION_VERIFIED' } };
   return { status: 'unverified', code: 'unknown-outcome', clicked: true, evidence: { ...e, state: 'SUBMISSION_UNKNOWN' } };

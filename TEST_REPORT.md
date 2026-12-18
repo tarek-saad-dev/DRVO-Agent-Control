@@ -1,5 +1,11 @@
 # Test Report - DRVO Agent Control 0.6.1
 
+## Freebuff Agent Loop verified-send identity fix (v0.6.18)
+
+- Scoped Freebuff reads to the thread named in the URL (`#workspace-chat-<threadId>`): hidden threads stay mounted with their own composer and turns (`article.msg.user[data-msg-id]`), so page-wide counts and the last user-turn ID could come from a hidden thread.
+- After a verified relay send without a new user-turn identity, the submit verifier now waits (bounded, event-driven, at most 8 s) for the new turn to receive `data-msg-id` / `data-run-id`; the live page renders the optimistic turn without an ID first.
+- Freebuff mock now mirrors the live markup: composer inside the thread wrapper, a hidden second thread with its own composer and turn, and a new turn that gets its ID 120 ms after send.
+- Local: `npm run test:unit` 303/303, `npm run test:browser` 20/20, `npm run test:e2e` 30/30 (incl. Freebuff Agent Loop). No live signed-in Freebuff session was tested.
 ## Freebuff Worker candidate (v0.6.17)
 
 - Added the `freebuff` live-browser target/adapter and `Freebuff` worker type in Agent Loop, mirroring ChatGPT behavior with Freebuff DOM selectors.

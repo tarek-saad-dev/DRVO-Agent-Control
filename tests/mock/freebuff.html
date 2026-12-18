@@ -5,6 +5,8 @@
 <title>Freebuff fixture — DRVO test</title>
 <style>
   body { font: 14px system-ui, sans-serif; background: #111; color: #eee; margin: 0; height: 100vh; display: flex; flex-direction: column; }
+  #workspace-chat { display: flex; flex-direction: column; height: 100vh; }
+  .threadview { display: flex; flex-direction: column; flex: 1; min-height: 0; }
   #thread-body { flex: 1; overflow: auto; padding: 16px; }
   .composer { display: flex; gap: 8px; padding: 12px; border-top: 1px solid #333; }
   .composer-input { white-space: pre-wrap; flex: 1; min-height: 24px; padding: 8px; background: #222; }
@@ -16,12 +18,36 @@
 </head>
 <body>
 <div id="root">
-  <div id="workspace-chat"><div class="threadview workspace-thread"><div class="thread-body" id="thread-body"></div></div></div>
-  <div class="composer-box">
-    <form class="composer workspace-composer" id="composer" onsubmit="return false">
-      <div class="composer-input" data-composer-input="" data-empty="true" data-max-length="200000" role="textbox" aria-label="Message Freebuff" aria-multiline="true" contenteditable="true"></div>
-      <span id="btn-slot"></span>
-    </form>
+  <!-- One wrapper per opened thread. The hidden thread is a real Freebuff shape: it keeps its own composer and turns mounted. -->
+  <div id="workspace-chat">
+    <div class="threadview workspace-thread">
+      <div class="thread-body" id="thread-body"></div>
+      <div class="composer-box">
+        <form class="composer workspace-composer" id="composer" onsubmit="return false">
+          <div class="composer-input" data-composer-input="" data-empty="true" data-max-length="200000" role="textbox" aria-label="Message Freebuff" aria-multiline="true" contenteditable="true"></div>
+          <span id="btn-slot"></span>
+        </form>
+      </div>
+    </div>
+  </div>
+  <div id="workspace-chat-other-thread" hidden>
+    <div class="threadview workspace-thread">
+      <div class="thread-body" id="hidden-thread-body">
+        <section class="workspace-turn" data-run-id="hidden-turn-1" aria-label="Conversation turn">
+          <article class="msg user workspace-user-message" aria-label="Your message" data-msg-id="hidden-turn-1">
+            <div class="user-message-text" id="user-message-hidden-turn-1">Earlier hidden thread message</div>
+          </article>
+          <article class="msg assistant workspace-response" aria-label="Freebuff response" aria-busy="false">
+            <div class="run-answer"><div class="prose"><p>Hidden reply</p></div></div>
+          </article>
+        </section>
+      </div>
+      <div class="composer-box">
+        <form class="composer workspace-composer" onsubmit="return false">
+          <div class="composer-input" data-composer-input="" data-empty="true" data-max-length="200000" role="textbox" aria-label="Message Freebuff" aria-multiline="true" contenteditable="true"></div>
+        </form>
+      </div>
+    </div>
   </div>
 </div>
 <script src="/freebuff.js"></script>
