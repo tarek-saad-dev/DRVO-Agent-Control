@@ -17,7 +17,7 @@ const LIMIT = 128 * 1024 * 1024;
 const run = promisify(execFile);
 const roots = {
   'windows-backend': ['dist', 'node_modules', 'migrations', 'ui', 'package.json', 'package-lock.json'],
-  'windows-bridge': ['backend/bridge', 'central/protocol.mjs', 'central/catalog.mjs', 'central/task-actions.mjs', 'tools/update-release.mjs', 'tools/update-center.mjs', 'tools/signed-release.mjs', 'tools/deploy.mjs', 'tools/vps-runtime.mjs'],
+  'windows-bridge': ['backend/bridge', 'central/protocol.mjs', 'central/catalog.mjs', 'central/task-actions.mjs', 'tools/update-release.mjs', 'tools/update-center.mjs', 'tools/backend-recovery.mjs', 'tools/signed-release.mjs', 'tools/deploy.mjs', 'tools/vps-runtime.mjs'],
   workspace: ['backend/ui/index.html', 'central/workspace.mjs', 'central/workspace.css'],
   'vps-backend': ['central'],
 };

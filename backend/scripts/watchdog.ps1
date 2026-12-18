@@ -39,9 +39,14 @@ function Invoke-DRVORecovery {
     }
     $state = Get-DRVORecoveryState -Configured $true -Healthy $healthy -Occupied $occupied -Maintenance (Test-Path -LiteralPath (Join-Path $cache 'update.lock'))
     if ($state -ne 'start') { Save-State $state; return }
-    # Startup already has its own mutex and rechecks health and port ownership.
+    # Startup already has its own lock and rechecks health and port ownership.
     # Recovery never changes the signed runtime selection or kills an existing server.
-    & (Join-Path $PSScriptRoot 'start.ps1') -Recovery | Out-Null
+    $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    $entry = Join-Path $root 'tools\updater-entry.mjs'
+    $node = (Get-Command node -ErrorAction Stop).Source
+    $env:DRVO_SOURCE_ROOT = $root
+    & $node $entry recover-backend windows-backend | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'DRVO backend recovery failed. Inspect the existing local backend logs.' }
     if (Get-Health) { Save-State 'recovered' } else { Save-State 'start-deferred-or-failed' }
   } catch {
     Save-State 'start-failed'
