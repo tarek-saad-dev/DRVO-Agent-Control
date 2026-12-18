@@ -3,15 +3,16 @@ const $=id=>document.getElementById(id);
 const KEY='agentLoop.links';
 const TASKS_KEY='agentLoop.tasks.v1';
 const BUSINESSES=['DRVO Tech','Cut Salon','Creative Marketing','Hawai','Personal'];
-const CLI_TYPES=['opencode','kilo'];
-const DEFAULT_MODELS={opencode:'opencode/deepseek-v4.1-flash-free',kilo:'kilo/upstage/solar-mini-4-5-free'};
+const CLI_TYPES=['opencode','kilo','claude'];
+const DEFAULT_MODELS={opencode:'opencode/deepseek-v4.1-flash-free',kilo:'kilo/upstage/solar-mini-4-5-free',claude:'sonnet'};
+const PROVIDER_NAMES={opencode:'OpenCode',kilo:'Kilo',claude:'Claude'};
 const taskId=new URLSearchParams(location.search).get('task')||null;
 let state=null,busy=false,loaded=false,enabled=false,rows=[],writeTail=Promise.resolve(),refreshToken=0,taskMeta=null;
 const running=()=>state?.status==='running';
 const peers=()=>state?.workers|| (state?.worker?[state.worker]:[]);
 const isCliType=t=>CLI_TYPES.includes(t);
 const isOC=p=>isCliType(p?.targetId)||isCliType(p?.type);
-const providerOf=p=>p?.targetId==='kilo'||p?.type==='kilo'?'kilo':'opencode';
+const providerOf=p=>{const v=p?.targetId||p?.type;return isCliType(v)?v:'opencode';};
 const rowId=()=>crypto.randomUUID();
 async function call(type,args={}){const r=await chrome.runtime.sendMessage({type,...args});if(!r?.ok)throw Error(r?.error||'DRVO is not available.');return r.data;}
 function workerEntry(r){
@@ -28,7 +29,7 @@ function saveMeta(patch){if(!loaded||!taskId)return;writeTail=writeTail.catch(()
 function showError(e){$('error').hidden=false;$('error').textContent=String(e?.message||e);}
 function clearError(){$('error').hidden=true;}
 async function open(url){const c=classifyUrl(url.trim());if(!c.ok)throw Error('Enter a valid conversation URL.');const tabs=(await chrome.tabs.query({})).filter(t=>sameConversation(t.pendingUrl||t.url||'',c.canonicalUrl));if(tabs.length===1){await chrome.tabs.update(tabs[0].id,{active:true});if(tabs[0].windowId!=null)await chrome.windows.update(tabs[0].windowId,{focused:true});}else if(!tabs.length)await chrome.tabs.create({url:c.canonicalUrl});else throw Error('Multiple matching tabs; choose the existing conversation.');}
-function phase(p){if(!p)return 'Ready';if(p.phase==='blocked')return 'Needs review';if(p.reason?.startsWith('reconnect'))return 'Reconnecting';if(isOC(p))return ({idle:'Idle','waiting-send':'Queued',sending:'Starting','waiting-response':'Running '+(providerOf(p)==='kilo'?'Kilo':'OpenCode'),storing:'Saving reply'})[p.phase]||p.phase||'Unknown';return ({idle:'Idle','waiting-send':'Queued',sending:'Sending','waiting-response':'Waiting for reply',capturing:'Capturing reply',storing:'Saving reply'})[p.phase]||p.phase||'Unknown';}
+function phase(p){if(!p)return 'Ready';if(p.phase==='blocked')return 'Needs review';if(p.reason?.startsWith('reconnect'))return 'Reconnecting';if(isOC(p))return ({idle:'Idle','waiting-send':'Queued',sending:'Starting','waiting-response':'Running '+(PROVIDER_NAMES[providerOf(p)]||'OpenCode'),storing:'Saving reply'})[p.phase]||p.phase||'Unknown';return ({idle:'Idle','waiting-send':'Queued',sending:'Sending','waiting-response':'Waiting for reply',capturing:'Capturing reply',storing:'Saving reply'})[p.phase]||p.phase||'Unknown';}
 function match(url){return peers().find(p=>!isOC(p)&&sameConversation(p.url,url));}
 function peerFor(r){if(!running())return null;return isCliType(r.type)?peers().find(p=>isOC(p)&&p.id===r.peerId)||null:match(r.url)||null;}
 function addRow(url='',type='chatgpt',projectDir='',sessionId=null,workerId=null,model=null){rows.push({key:rowId(),type,url,projectDir,sessionId,workerId,model:model||(isCliType(type)?DEFAULT_MODELS[type]:null),peerId:null});}
@@ -59,7 +60,7 @@ function paintRows(){const root=$('workers');root.replaceChildren();rows.forEach
   const heading=document.createElement('div');heading.className='worker-heading';
   const label=document.createElement('label');label.htmlFor=(cli?'project-':'worker-')+r.key;label.textContent='Worker '+(i+1);
   const type=document.createElement('select');type.className='worker-type';type.id='worker-type-'+r.key;type.dataset.workerType=r.key;type.setAttribute('aria-label',label.textContent+' type');
-  for(const [value,text] of [['chatgpt','ChatGPT'],['freebuff','Freebuff'],['opencode','OpenCode'],['kilo','Kilo']]){const option=document.createElement('option');option.value=value;option.textContent=text;type.append(option);}
+  for(const [value,text] of [['chatgpt','ChatGPT'],['freebuff','Freebuff'],['opencode','OpenCode'],['kilo','Kilo'],['claude','Claude']]){const option=document.createElement('option');option.value=value;option.textContent=text;type.append(option);}
   type.value=r.type||'chatgpt';
   type.onchange=()=>{r.type=type.value;r.sessionId=null;r.workerId=null;if(isCliType(r.type)&&!r.model)r.model=DEFAULT_MODELS[r.type];if(!running())r.peerId=null;paintRows();save();render();};
   const badge=document.createElement('span');badge.className='worker-state';badge.id='state-'+r.key;

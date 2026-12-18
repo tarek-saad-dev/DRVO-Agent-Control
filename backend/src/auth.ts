@@ -37,17 +37,17 @@ export function allowed(role: Role, method: string, pathname: string): boolean {
   const parts = pathname.split('/').filter(Boolean);
   if (role === 'ext') {
     if (method === 'POST') return pathname === '/sync' || pathname === '/files' || pathname === '/updates/extension/job' ||
-      /^\/(?:opencode|kilo)\/(?:jobs|pick-directory|worktrees\/cleanup)$/.test(pathname) ||
-      /^\/(?:opencode|kilo)\/jobs\/[0-9a-f-]{36}\/cancel$/i.test(pathname);
+      /^\/(?:opencode|kilo|claude)\/(?:jobs|pick-directory|worktrees\/cleanup)$/.test(pathname) ||
+      /^\/(?:opencode|kilo|claude)\/jobs\/[0-9a-f-]{36}\/cancel$/i.test(pathname);
     if (method === 'GET' && ['/updates/extension', '/updates/extension/job'].includes(pathname)) return true;
-    if (method === 'GET' && /^\/(?:opencode|kilo)\/jobs\/[0-9a-f-]{36}$/i.test(pathname)) return true;
+    if (method === 'GET' && /^\/(?:opencode|kilo|claude)\/jobs\/[0-9a-f-]{36}$/i.test(pathname)) return true;
     if (method === 'GET' && pathname === '/evidence/github/commit') return true;
     if (parts[0] === 'files' && parts[1]) return true;
     return parts[0] === 'agents' && !!parts[1] && ['context', 'queue', 'hub'].includes(parts[2]) && method === 'GET';
   }
   if (pathname === '/sync' || pathname === '/pair') return false;
   // Native CLI jobs execute local commands and belong only to the paired extension.
-  if (parts[0] === 'opencode' || parts[0] === 'kilo') return false;
+  if (parts[0] === 'opencode' || parts[0] === 'kilo' || parts[0] === 'claude') return false;
   return true;
 }
 

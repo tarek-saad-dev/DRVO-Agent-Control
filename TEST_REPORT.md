@@ -1,5 +1,12 @@
 # Test Report - DRVO Agent Control 0.6.1
 
+## Claude Code CLI Worker (v0.7.2 / backend 0.3.14)
+
+- Added a Claude Code CLI provider (`backend/src/claude.ts`) on the shared durable CLI job lifecycle: `POST/GET /claude/jobs`, `/claude/pick-directory`, `/claude/worktrees/cleanup`, ext-role only, with the same receipts, cancellation, restart, rate-limit and per-Worker worktree/branch rules.
+- Runs the installed `claude` CLI with `-p --output-format stream-json --verbose --model <alias-or-name> --permission-mode bypassPermissions`, resumes with `--resume <session-id>`, sends the prompt over stdin and parses stream-json events (session id, final result, tokens, cost, rate limit). Default model alias is `sonnet`. Authentication is the operator's own Claude Code CLI login; DRVO stores no Claude credentials.
+- Agent Loop supports Claude workers beside ChatGPT, Freebuff, OpenCode and Kilo; relay, task normalization, dashboard readiness and the Worker type selector include `claude`.
+- Local checks: backend build passed; `tests/backend/opencode.test.mjs` 13/13 (includes new Claude provider and route tests); unit suite 320/320; browser reliability 20/20; mock conversation, Auto Continue (13/13) and full e2e passed, including the new Claude worker selection/model-persistence check in the Agent Loop UI e2e test; release check 7/7 (ran with Windows `tar.exe` first on PATH; Git Bash GNU tar cannot read the zip); `build:release` produced the 0.7.2 dev build. Live Claude run not tested because the CLI is not signed in on this machine.
+
 ## Freebuff Agent Loop identity-churn recovery (v0.6.22)
 
 - Readiness now transports the latest assistant turn's bounded opaque identity and aliases alongside the existing user-turn identity (still no reply text).

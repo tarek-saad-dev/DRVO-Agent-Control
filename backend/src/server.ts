@@ -11,6 +11,7 @@ import { spawn } from 'node:child_process';
 import { localUpdateCenter } from './update-center';
 import { createOpenCodeJobs } from './opencode';
 import { createKiloJobs } from './kilo';
+import { createClaudeJobs } from './claude';
 import { connect, Pool } from './db';
 import { applyEvents, SyncEvent } from './sync';
 import { health, listAgents, agentMessages, agentContext } from './queries';
@@ -92,7 +93,8 @@ export async function start() {
   const updates = localUpdateCenter(cfg.dataDir, cfg.port, { onBackendActivated: scheduleBackendRestart });
   const opencodeJobs = createOpenCodeJobs({ dataDir: cfg.dataDir });
   const kiloJobs = createKiloJobs({ dataDir: cfg.dataDir });
-  const cliJobs: Record<string, ReturnType<typeof createOpenCodeJobs>> = { opencode: opencodeJobs, kilo: kiloJobs };
+  const claudeJobs = createClaudeJobs({ dataDir: cfg.dataDir });
+  const cliJobs: Record<string, ReturnType<typeof createOpenCodeJobs>> = { opencode: opencodeJobs, kilo: kiloJobs, claude: claudeJobs };
   const pairing = new Pairing();
   let extSeenAt: number | null = null;
   log(`DRVO backend ${VERSION} connected to ${cfg.server}/${cfg.database} (schema ${m.version}).`);
@@ -151,9 +153,9 @@ export async function start() {
         return send(200, { results });
       }
       const sp = url.searchParams;
-      // Native CLI jobs (OpenCode, Kilo): fixed local executable, validated prompt/model, durable receipts.
+      // Native CLI jobs (OpenCode, Kilo, Claude): fixed local executable, validated prompt/model, durable receipts.
       // Only the paired extension role may call these routes (checked above and in auth.ts).
-      const cliProvider = role === 'ext' && (parts[0] === 'opencode' || parts[0] === 'kilo') ? parts[0] : null;
+      const cliProvider = role === 'ext' && (parts[0] === 'opencode' || parts[0] === 'kilo' || parts[0] === 'claude') ? parts[0] : null;
       const cli = cliProvider ? cliJobs[cliProvider] : null;
       if (cli && cliProvider && parts[1] === 'pick-directory' && parts.length === 2) {
         if (!isWrite) return send(405, { error: 'method-not-allowed' });

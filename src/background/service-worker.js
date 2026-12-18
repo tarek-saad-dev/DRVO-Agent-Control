@@ -282,17 +282,18 @@ const LEGACY_RELAY_KEY = 'agentLoop';
 // so the existing command engine rejects duplicate in-flight requests.
 const relayPreparing = new Set();
 const pendingOperatorSends = new Map();
-// Native CLI workers (OpenCode, Kilo) run through the existing local backend. The relay attempt
+// Native CLI workers (OpenCode, Kilo, Claude) run through the existing local backend. The relay attempt
 // id is also the backend job id (idempotency key), so a restart can only recover the same job.
-const CLI_MODELS = {opencode:'opencode/deepseek-v4.1-flash-free',kilo:'kilo/upstage/solar-mini-4-5-free'};
+const CLI_PROVIDERS = ['opencode','kilo','claude'];
+const CLI_MODELS = {opencode:'opencode/deepseek-v4.1-flash-free',kilo:'kilo/upstage/solar-mini-4-5-free',claude:'sonnet'};
 const CLI_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
 const opencodeStarts = new Map();
-function isCliProvider(value){return value==='opencode'||value==='kilo';}
-function cliProvider(peer){return peer?.type==='kilo'||peer?.targetId==='kilo'||peer?.provider==='kilo'?'kilo':'opencode';}
+function isCliProvider(value){return CLI_PROVIDERS.includes(value);}
+function cliProvider(peer){for(const value of [peer?.provider,peer?.targetId,peer?.type])if(isCliProvider(value))return value;return 'opencode';}
 function isOpenCodePeer(peer){return isCliProvider(peer?.targetId)||isCliProvider(peer?.type);}
 function isCliEntry(entry){return entry&&typeof entry==='object'&&isCliProvider(entry.type);}
 function cliDescriptor(entry={}){
-  const provider=entry.type==='kilo'?'kilo':'opencode';
+  const provider=isCliProvider(entry.type)?entry.type:'opencode';
   const projectDir=typeof entry.projectDir==='string'?entry.projectDir.trim():'';
   if(!projectDir)throw Error('Choose a project directory for each CLI worker.');
   const sessionId=typeof entry.sessionId==='string'&&entry.sessionId.trim()?entry.sessionId.trim():null;
@@ -362,7 +363,7 @@ async function opencodeRecover(peer,attemptId){
 }
 async function cleanupCliWorktrees(workers){
   const list=Array.isArray(workers)?workers:[];
-  for(const provider of ['opencode','kilo']){
+  for(const provider of CLI_PROVIDERS){
     const keep=list.filter(p=>isOpenCodePeer(p)&&cliProvider(p)===provider&&p?.id).map(p=>p.id);
     try{await opencodeRequest('/'+provider+'/worktrees/cleanup',{method:'POST',body:JSON.stringify({keep})});}catch{}
   }
@@ -371,7 +372,7 @@ async function storeRelayReply(agentId,entry){
   // CLI workers are synthetic lanes with no registry agent or SQL outbox row. The complete
   // reply, session id, tokens and cost live in the backend's durable job receipt; the relay
   // checkpoint keeps the job id and metadata. Never queue it as a fake agent reply.
-  if(entry?.openCode&&/^(?:opencode|kilo):/.test(String(entry.conversationId||'')))return;
+  if(entry?.openCode&&/^(?:opencode|kilo|claude):/.test(String(entry.conversationId||'')))return;
   await storeReply(agentId,entry);
 }
 function hasOpenTask(o,id){
@@ -1389,7 +1390,7 @@ const handlers = {
   },
   async agentTaskMessage({taskId,text}){await storageGuard();return agentTasks.supervisorMessage(taskId,text);},
   async opencodePickDirectory({start,provider}={}){
-    const base=provider==='kilo'?'/kilo':'/opencode';
+    const base=isCliProvider(provider)?'/'+provider:'/opencode';
     return opencodeRequest(base+'/pick-directory',{method:'POST',body:JSON.stringify(typeof start==='string'&&start.trim()?{start:start.trim()}:{})});
   },
   async bindProjectChat({projectId,role,name,tabId,expectedUrl}) {

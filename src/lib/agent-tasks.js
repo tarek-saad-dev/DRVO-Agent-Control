@@ -7,7 +7,7 @@ export const TASK_BUSINESSES = Object.freeze(['DRVO Tech', 'Cut Salon', 'Creativ
 export const TASK_PRIORITIES = Object.freeze(['low', 'normal', 'high']);
 export const TASK_LOG_LIMIT = 100;
 export const DEFAULT_TASK_ID = 'default';
-const CLI_TYPES = ['opencode', 'kilo'];
+const CLI_TYPES = ['opencode', 'kilo', 'claude'];
 const isCli = (type) => CLI_TYPES.includes(type);
 
 const randomId = () => {
@@ -166,7 +166,7 @@ export function createTaskManager({ store, relayFactory, log = async () => {}, n
       const active = lanes.find((p) => !['idle'].includes(p.phase));
       if (!active) return 'Idle';
       const cli = isCli(active.targetId) || isCli(active.type);
-      const provider = active.targetId === 'kilo' || active.type === 'kilo' ? 'Kilo' : 'OpenCode';
+      const provider = active.targetId === 'claude' || active.type === 'claude' ? 'Claude' : active.targetId === 'kilo' || active.type === 'kilo' ? 'Kilo' : 'OpenCode';
       if (active.phase === 'waiting-send') return 'Queued to send';
       if (active.phase === 'sending') return 'Sending';
       if (active.phase === 'waiting-response') return cli ? `Running ${provider}` : 'Waiting for reply';
