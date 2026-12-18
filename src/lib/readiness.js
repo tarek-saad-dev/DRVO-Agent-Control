@@ -33,7 +33,21 @@ export async function sampleReadiness(agentId, { adapter, getAgent, isBusy, turn
     if (currentTab.discarded || currentTab.frozen || currentTab.status === 'loading') return r('NOT_READY', 'tab-loading');
     const status = typeof result === 'string' ? result : result?.status;
     const reason = typeof result === 'string' ? null : result?.reason ?? null;
-    return STATES.includes(status) ? { ...r(status, reason), ...(reason === 'draft-present' && result.draft ? { draft: result.draft } : {}), ...(turnIdentity&&typeof result?.latestUserTurnId==='string'?{latestUserTurnId:result.latestUserTurnId,...(Array.isArray(result.latestUserTurnAliases)?{latestUserTurnAliases:result.latestUserTurnAliases.filter(id=>typeof id==='string'&&id.length>0&&id.length<=512).slice(0,4)}:{})}:{}) } : r('UNKNOWN', 'unrecognized');
+    const bounded = (value) => typeof value === 'string' && value.length > 0 && value.length <= 512;
+    const turn = () => {
+      if (!turnIdentity) return {};
+      const out = {};
+      if (bounded(result?.latestUserTurnId)) {
+        out.latestUserTurnId = result.latestUserTurnId;
+        if (Array.isArray(result.latestUserTurnAliases)) out.latestUserTurnAliases = result.latestUserTurnAliases.filter(bounded).slice(0, 4);
+      }
+      if (bounded(result?.latestAssistantTurnId)) {
+        out.latestAssistantTurnId = result.latestAssistantTurnId;
+        if (Array.isArray(result.latestAssistantTurnAliases)) out.latestAssistantTurnAliases = result.latestAssistantTurnAliases.filter(bounded).slice(0, 4);
+      }
+      return out;
+    };
+    return STATES.includes(status) ? { ...r(status, reason), ...(reason === 'draft-present' && result.draft ? { draft: result.draft } : {}), ...turn() } : r('UNKNOWN', 'unrecognized');
   } catch {
     return r('UNKNOWN', 'inspection-failed');
   }

@@ -71,8 +71,8 @@ test('relay readiness propagates only bounded opaque aliases for the latest user
   const { sampleReadiness } = await import('../../src/lib/readiness.js');
   const tab = { id: 10, url, status: 'complete' };
   const adapter = {getTab:async()=>tab,findTabsByCanonicalUrl:async()=>[],hasPermission:async()=>true,
-    runInTab:async()=>({status:'READY',latestUserTurnId:'stable',latestUserTurnAliases:['stable','optimistic',null,17]})};
+    runInTab:async()=>({status:'READY',latestUserTurnId:'stable',latestUserTurnAliases:['stable','optimistic',null,17],latestAssistantTurnId:'reply',latestAssistantTurnAliases:['reply','reply-optimistic','']})};
   const deps={adapter,getAgent:async()=>agent,isBusy:()=>false,turnIdentity:true};
-  assert.deepEqual(await sampleReadiness(agent.id,deps),{status:'READY',reason:null,latestUserTurnId:'stable',latestUserTurnAliases:['stable','optimistic']});
+  assert.deepEqual(await sampleReadiness(agent.id,deps),{status:'READY',reason:null,latestUserTurnId:'stable',latestUserTurnAliases:['stable','optimistic'],latestAssistantTurnId:'reply',latestAssistantTurnAliases:['reply','reply-optimistic']});
   assert.deepEqual(await sampleReadiness(agent.id,{...deps,turnIdentity:false}),{status:'READY',reason:null});
 });

@@ -428,6 +428,8 @@ try {
     });
     assert.equal(sample.latestUserTurnId,'stable-user');
     assert.deepEqual(sample.latestUserTurnAliases,['final-user','stable-user']);
+    assert.equal(sample.latestAssistantTurnId,'new-reply');
+    assert.deepEqual(sample.latestAssistantTurnAliases,['new-reply']);
     assert.equal((await capture('not-mounted')).code,'reply-user-turn-unavailable');
   }
   // Actual serialized observer must work with both array and string selectors.

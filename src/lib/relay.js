@@ -13,7 +13,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   const owns=id=>active()&&!!find(id);
   const canSend=id=>owns(id)&&find(id).phase==='sending';
   const valid=(r,p)=>run===r&&active()&&p.phase!=='blocked';
-  const lane=peer=>({...peer,lastUserTurnId:null,queue:[],phase:'idle',reason:null,generationSeen:false,submittedUserTurnId:null,inFlight:null,lastTurn:null,captured:null,
+  const lane=peer=>({...peer,lastUserTurnId:null,queue:[],phase:'idle',reason:null,generationSeen:false,submittedUserTurnId:null,inFlight:null,lastTurn:null,captured:null,assistantTurnId:null,manualTurnPending:false,
     sessionId:peer?.sessionId||peer?.lastJob?.sessionId||null});
   const busy=p=>p.phase!=='idle'||p.queue.length>0;
   const roster=r=>r.workers.map(({id,url,phase,reason,queue})=>({workerId:id,url,phase,reason,queued:queue.length}));
@@ -178,6 +178,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   const turnIds=(...groups)=>[...new Set(groups.flat().filter(x=>typeof x==='string'&&x.length>0&&x.length<=512))].slice(-64);
   const currentIds=p=>turnIds(p.lastUserTurnId,p.lastUserTurnAliases||[]);
   const sampleIds=s=>turnIds(s?.latestUserTurnId,Array.isArray(s?.latestUserTurnAliases)?s.latestUserTurnAliases:[]);
+  const assistantIds=s=>turnIds(s?.latestAssistantTurnId,Array.isArray(s?.latestAssistantTurnAliases)?s.latestAssistantTurnAliases:[]);
   const overlaps=(a,b)=>a.some(x=>b.includes(x));
   const historicalTurn=(p,s)=>sampleIds(s).length&&!overlaps(currentIds(p),sampleIds(s))&&overlaps(p.previousUserTurnIds||[],sampleIds(s));
   function rememberTurn(p,id,aliases=[],previous=[]){
@@ -196,19 +197,26 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     p.jobId=jobId;p.submittedUserTurnId=jobId;p.lastUserTurnId=jobId;p.phase='waiting-response';
     p.generationSeen=true;p.reason=null;p.attemptId=null;
   }
-  // Only opaque user-turn identities and the existing latest-reply capture are used.
+  // Only opaque user/assistant turn identities and the existing latest-reply capture are used.
   // A new turn observed after our known baseline may be the owner's manual message.
+  // When DOM identity churn changes only the user marker while the latest assistant reply is
+  // unchanged, reconcile the anchor instead of inventing an owner turn or stopping the loop.
   async function manualTurn(r,p,s){
     if(p!==r.supervisor||!valid(r,p)||!['idle','waiting-send','waiting-response'].includes(p.phase))return false;
     const id=s?.latestUserTurnId;
     if(typeof id!=='string'||!id||!(s.status==='READY'||s.reason==='response-in-progress'))return false;
-    const ids=sampleIds(s);
+    const ids=sampleIds(s),aIds=assistantIds(s);
+    const previousAssistant=p.assistantTurnId;
+    const sameAssistant=aIds.length>0&&((p.lastTurn&&aIds.includes(p.lastTurn))||(previousAssistant&&aIds.includes(previousAssistant)));
+    const currentAssistant=aIds.length?aIds[0]:null;
+    let dirty=false;
+    if(currentAssistant&&p.assistantTurnId!==currentAssistant){p.assistantTurnId=currentAssistant;dirty=true;}
     if(!p.lastUserTurnId){rememberTurn(p,id,ids);await persist();return false;}
     if(overlaps(currentIds(p),ids)){
       const merged=turnIds(currentIds(p),ids);
       const nextId=ids.includes(p.lastUserTurnId)?p.lastUserTurnId:id;
       const anchorChanged=p.submittedUserTurnId&&!ids.includes(p.submittedUserTurnId);
-      if(nextId!==p.lastUserTurnId||anchorChanged||merged.length!==currentIds(p).length){
+      if(nextId!==p.lastUserTurnId||anchorChanged||merged.length!==currentIds(p).length||dirty){
         p.lastUserTurnId=nextId;p.lastUserTurnAliases=merged;
         if(anchorChanged)p.submittedUserTurnId=id;
         await persist();
@@ -216,11 +224,25 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       return false;
     }
     if(historicalTurn(p,s))return false;
+    if(sameAssistant){
+      if(p.phase==='waiting-response'&&p.submittedUserTurnId){
+        rememberTurn(p,id,ids);p.submittedUserTurnId=id;
+        await persist();
+      }else if(dirty)await persist();
+      return false;
+    }
+    // A verified send can be re-identified while awaiting its reply. Keep that anchor aligned
+    // instead of treating our own turn as an owner turn before the new reply is captured.
+    if(p.phase==='waiting-response'&&p.submittedUserTurnId&&p.inFlight){
+      rememberTurn(p,id,ids);p.submittedUserTurnId=id;
+      await persist();
+      return false;
+    }
     clear(p.id);
     rememberTurn(p,id,ids);p.submittedUserTurnId=id;p.inFlight=null;
-    p.phase='waiting-response';p.generationSeen=true;p.reason=null;
+    p.phase='waiting-response';p.generationSeen=true;p.reason=null;p.manualTurnPending=true;
     r.protocolMode=true; // manual prose is not an implicit legacy worker instruction
-    await persist();await log('relay.manual-turn',p.id+': new owner turn observed');
+    await persist();
     return true;
   }
   async function reconnectPeer(r,p){
@@ -323,7 +345,13 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     const text=typeof job.reply==='string'?job.reply:null;
     if(!text||!text.trim()){await fail(r,p,provider+'-empty-reply');return;}
     const turnKey=job.turnKey||`${provider}:${jobId}`;
-    if(p.lastTurn===turnKey||await seenReply(p,turnKey)){await fail(r,p,'reply-already-captured');return;}
+    if(p.lastTurn===turnKey||await seenReply(p,turnKey)){
+      // A repeated job receipt is never forwarded twice and never terminates the loop.
+      p.phase=p.queue.length?'waiting-send':'idle';p.reason=null;p.submittedUserTurnId=null;p.inFlight=null;p.generationSeen=false;p.jobId=null;
+      await persist();
+      if(valid(r,p)&&p.phase==='waiting-send')await step(r,p);
+      return;
+    }
     if(!valid(r,p))return;
     p.captured={text,turnKey,agentId:p.id,conversationId:p.conversationId,fromAgentId:p.inFlight?.fromAgentId||null,at:now(),
       openCode:true,jobId,sessionId:job.sessionId??null,tokens:job.tokens??null,cost:job.cost??null,model:job.model??p.model??null};
@@ -383,14 +411,24 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       await fail(r,p,'completed-reply-unavailable');return;
     }
     if(p.lastTurn===reply.turnKey||await seenReply(p,reply.turnKey)){
-      await fail(r,p,'reply-already-captured');return;
+      // A remounted DOM identity can re-anchor the turn but expose the same already-stored
+      // reply. Never forward it twice and never terminate an unattended loop for it.
+      p.assistantTurnId=reply.turnKey;p.phase=p.queue.length?'waiting-send':'idle';
+      p.reason=null;p.submittedUserTurnId=null;p.inFlight=null;p.generationSeen=false;p.manualTurnPending=false;
+      await persist();
+      if(valid(r,p)&&p.phase==='waiting-send')await step(r,p);
+      return;
     }
     if(!valid(r,p))return;
     const {afterUserTurnId,...captured}=reply;
+    const confirmedManual=!!p.manualTurnPending;p.manualTurnPending=false;
+    p.assistantTurnId=reply.turnKey;
     p.captured={...captured,agentId:p.id,conversationId:p.conversationId,fromAgentId:p.inFlight?.fromAgentId||null,at:now()};
     // Save the captured text before the idempotent reply-store operation. On restart
     // this stage can be replayed without another capture or browser submission.
-    p.phase='storing';await persist();if(valid(r,p))await deliver(r,p);
+    p.phase='storing';await persist();
+    if(confirmedManual)await log('relay.manual-turn',p.id+': new owner turn observed');
+    if(valid(r,p))await deliver(r,p);
   }
   function command(r,text){
     const raw=text.trim().replace(/^```(?:json)?\s*\n/i,'').replace(/\n```$/,'');
@@ -478,7 +516,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       enqueue(r.supervisor,r.protocolMode||r.workers.length>1?'Worker '+p.id+':\n'+text:text,p.id);
       targets.add(r.supervisor);r.rounds++;
     }
-    p.lastTurn=reply.turnKey;p.captured=null;p.inFlight=null;p.submittedUserTurnId=null;
+    p.lastTurn=reply.turnKey;p.assistantTurnId=reply.turnKey;p.manualTurnPending=false;p.captured=null;p.inFlight=null;p.submittedUserTurnId=null;
     if(reply.openCode){
       const sessionId=reply.sessionId||p.sessionId||null;
       p.sessionId=sessionId;
