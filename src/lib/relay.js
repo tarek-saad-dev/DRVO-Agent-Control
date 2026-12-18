@@ -5,8 +5,9 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
   opencodeStart,opencodeAwait,opencodeCancel,opencodeRecover}) {
   let run=null, writeTail=Promise.resolve(), starting=false;
   const jobs=new Map(),timers=new Map(),sampling=new Set(),connections=new Map();
-  const isOpenCode=p=>['opencode','kilo'].includes(p?.targetId)||['opencode','kilo'].includes(p?.type);
-  const cliId=p=>(p?.targetId==='kilo'||p?.type==='kilo')?'kilo':'opencode';
+  const CLI_PROVIDERS=['opencode','kilo','claude'];
+  const isOpenCode=p=>CLI_PROVIDERS.includes(p?.targetId)||CLI_PROVIDERS.includes(p?.type);
+  const cliId=p=>CLI_PROVIDERS.includes(p?.targetId)?p.targetId:CLI_PROVIDERS.includes(p?.type)?p.type:'opencode';
   const active=()=>run?.status==='running';
   const isPaused=()=>!!run?.paused;
   const peers=()=>run?[run.supervisor,...run.workers]:[];

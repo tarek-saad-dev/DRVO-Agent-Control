@@ -11,6 +11,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { createOpenCodeJobs, DEFAULT_OPENCODE_MODEL } = require('../../backend/dist/opencode.js');
 const { createKiloJobs, DEFAULT_KILO_MODEL } = require('../../backend/dist/kilo.js');
+const { createClaudeJobs, DEFAULT_CLAUDE_MODEL } = require('../../backend/dist/claude.js');
 const { createCliJobs } = require('../../backend/dist/cli-jobs.js');
 const { allowed } = require('../../backend/dist/auth.js');
 
@@ -49,8 +50,8 @@ function spawner(handler) {
 const line = (event) => JSON.stringify(event) + '\n';
 async function tempDir() { return mkdtemp(path.join(tmpdir(), 'drvo-opencode-')); }
 
-test('allowed ext routes include only the native OpenCode and Kilo job endpoints', () => {
-  for (const provider of ['opencode', 'kilo']) {
+test('allowed ext routes include only the native OpenCode, Kilo and Claude job endpoints', () => {
+  for (const provider of ['opencode', 'kilo', 'claude']) {
     assert.equal(allowed('ext', 'POST', `/${provider}/jobs`), true);
     assert.equal(allowed('ext', 'POST', `/${provider}/pick-directory`), true);
     assert.equal(allowed('ext', 'POST', `/${provider}/worktrees/cleanup`), true);
@@ -424,6 +425,58 @@ test('Kilo provider runs the kilo CLI with its free model and privacy-safe envir
     assert.equal(failed.status, 'failed');
     assert.equal(failed.error, 'kilo-rate-limited');
     assert.equal(failed.reply, null);
+  } finally { await rm(dir, { recursive: true, force: true }); await rm(project, { recursive: true, force: true }); }
+});
+
+test('Claude provider runs the claude CLI, parses stream-json events and resumes by session id', async () => {
+  const dir = await tempDir(), project = await tempDir();
+  try {
+    const git = (...args) => execFileSync('git', args, { cwd: project, stdio: 'ignore', windowsHide: true });
+    git('init', '-q');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'DRVO Test');
+    await writeFile(path.join(project, 'README.md'), 'fixture\n');
+    git('add', 'README.md');
+    git('commit', '-q', '-m', 'init');
+    const session = '7d2f5c3e-1a2b-4c3d-8e4f-5a6b7c8d9e0f';
+    const { calls, spawnProcess } = spawner(({ child }) => {
+      child.stdout.emit('data', Buffer.from(
+        line({ type: 'system', subtype: 'init', session_id: session, model: 'claude-sonnet-4-5' }) +
+        line({ type: 'assistant', session_id: session, message: { content: [{ type: 'text', text: 'Working on it' }] } }) +
+        line({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed' } }) +
+        line({ type: 'result', subtype: 'success', is_error: false, result: 'Claude complete', session_id: session,
+          total_cost_usd: 0.0042, usage: { input_tokens: 12, output_tokens: 5, cache_read_input_tokens: 3, cache_creation_input_tokens: 2 } })));
+      child.emit('close', 0, null);
+    });
+    const jobs = createClaudeJobs({ dataDir: dir, spawnProcess });
+    jobs.start({ attemptId: ID1, prompt: 'Claude task', projectDir: project, workerId: 'claude-1' });
+    assert.equal(calls[0].command, 'claude');
+    assert.deepEqual(calls[0].args, ['-p', '--output-format', 'stream-json', '--verbose', '--model', DEFAULT_CLAUDE_MODEL, '--permission-mode', 'bypassPermissions']);
+    assert.equal(calls[0].opts.env.DISABLE_TELEMETRY, '1');
+    assert.equal(calls[0].prompt, 'Claude task');
+    const done = await jobs.wait(ID1, 500);
+    assert.equal(done.status, 'completed');
+    assert.equal(done.provider, 'claude');
+    assert.equal(done.reply, 'Claude complete');
+    assert.equal(done.sessionId, session);
+    assert.deepEqual(done.tokens, { input: 12, output: 5, reasoning: 0, cache: { read: 3, write: 2 }, total: 17 });
+    assert.equal(done.cost, 0.0042);
+    assert.equal(done.branch, 'drvo/worker-claude-1');
+
+    jobs.start({ attemptId: ID2, prompt: 'Next turn', projectDir: project, sessionId: session, model: 'opus' });
+    assert.deepEqual(calls[1].args, ['-p', '--output-format', 'stream-json', '--verbose', '--model', 'opus', '--permission-mode', 'bypassPermissions', '--resume', session]);
+    await jobs.wait(ID2, 500);
+
+    const rate = spawner(({ child }) => {
+      child.stdout.emit('data', Buffer.from(line({ type: 'result', subtype: 'error_during_execution', is_error: true, result: "You've hit your limit · resets 3pm", session_id: session })));
+    });
+    const limited = createClaudeJobs({ dataDir: dir, spawnProcess: rate.spawnProcess });
+    limited.start({ attemptId: ID3, prompt: 'Rate limited', projectDir: project });
+    const failed = await limited.wait(ID3, 300);
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.error, 'claude-rate-limited');
+    assert.equal(failed.reply, null);
+    assert.throws(() => limited.start({ attemptId: ID4, prompt: 'Bad session', projectDir: project, sessionId: 'not-a-session' }), /invalid-claude-job/);
   } finally { await rm(dir, { recursive: true, force: true }); await rm(project, { recursive: true, force: true }); }
 });
 

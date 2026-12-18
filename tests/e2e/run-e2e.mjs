@@ -835,7 +835,21 @@ async function main() {
       await loop.reload();
       await loop.waitForFunction(()=>document.querySelectorAll('.worker').length===6);
       assert(await loop.locator('[data-cli-model]').last().inputValue()==='kilo/z-ai/glm-5.3:free','Kilo model persisted');
-      return {workers:4,rounds,manualDispatch:true,reconnectedTwice:true,completed:true,stopped:true,openCodeProjectPersisted:true,kiloModelPersisted:true};
+      await loop.click('#add-worker');
+      await loop.locator('.worker-type').last().selectOption('claude');
+      const claudeDir=path.join(root,'tests','mock');
+      await loop.locator('[data-opencode-project]').last().fill(claudeDir);
+      const claudeModel=loop.locator('[data-cli-model]').last();
+      assert(await claudeModel.inputValue()==='sonnet','Claude default model shown');
+      await claudeModel.fill('opus');
+      await loop.waitForFunction(async expected=>{
+        const config=(await chrome.storage.local.get('agentLoop.links'))['agentLoop.links'];
+        return config?.workers?.some(w=>w.type==='claude'&&w.projectDir===expected&&w.model==='opus');
+      },claudeDir);
+      await loop.reload();
+      await loop.waitForFunction(()=>document.querySelectorAll('.worker').length===7);
+      assert(await loop.locator('[data-cli-model]').last().inputValue()==='opus','Claude model persisted');
+      return {workers:4,rounds,manualDispatch:true,reconnectedTwice:true,completed:true,stopped:true,openCodeProjectPersisted:true,kiloModelPersisted:true,claudeModelPersisted:true};
     }finally{await msg('relayStop').catch(()=>{});await msg('setSettings',{patch:{liveEnabled:false}}).catch(()=>{});await loop.close().catch(()=>{});for(const p of context.pages())if(p.url().includes('/mock/c/relay-e2e-'))await p.close().catch(()=>{});}
   });
 

@@ -26,7 +26,7 @@ const statusLabel = (s) => ({ idle: 'Idle', running: 'Running', paused: 'Paused'
 const hasLinks = (t) => {
   const links = t.links || {};
   const workers = links.workers || [];
-  const readyWorker = workers.some((w) => ['opencode', 'kilo'].includes(w.type) ? !!String(w.projectDir || '').trim() : !!String(w.url || '').trim());
+  const readyWorker = workers.some((w) => ['opencode', 'kilo', 'claude'].includes(w.type) ? !!String(w.projectDir || '').trim() : !!String(w.url || '').trim());
   return !!String(links.supervisorUrl || '').trim() && readyWorker;
 };
 
