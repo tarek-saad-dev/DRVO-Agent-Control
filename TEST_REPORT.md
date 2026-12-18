@@ -711,3 +711,6 @@ First full regression: 20 browser reliability checks passed, 264 unit tests pass
 
 ### v0.6.7 candidate
 Live v0.6.6 log showed expected 6908 vs observed 6912 normalized chars and no click. New local browser tests exercise four added direction marks, severe truncation refusal, unchanged strict legacy path and existing-draft protection. No live send or CI result claimed yet.
+
+### v0.6.20 — updater contention regression
+Four focused local tests passed using Node 24 and the actual backend TypeScript module with a temporary updater child process: manual extension installation waits for discovery; failure releases the queue; concurrent checks share a single invocation; and the bounded queue rejects excess commands while earlier commands complete. The first two tests failed before the fix. Full Windows/repository CI and installed-runtime acceptance are required separately; no live Windows update was performed by these tests.
