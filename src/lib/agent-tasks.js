@@ -289,7 +289,15 @@ export function createTaskManager({ store, relayFactory, log = async () => {}, n
 
   async function ensureTask(id, input = {}) {
     await ready();
-    if (tasks[id]) return summarize(tasks[id]);
+    if (tasks[id]) {
+      if (tasks[id].archived) {
+        tasks[id].archived = false;
+        tasks[id].updatedAt = now();
+        tasks[id].log = [{ at: now(), event: 'task.reopened', msg: 'Task reopened' }];
+        await saveTasks();
+      }
+      return summarize(tasks[id]);
+    }
     return create({ ...input, id });
   }
 
