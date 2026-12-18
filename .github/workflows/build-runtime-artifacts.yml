@@ -47,8 +47,8 @@ jobs:
           node tools/update-build.mjs pack workspace . runtime-artifacts
           node tools/update-build.mjs pack vps-backend . runtime-artifacts
           mkdir -p unsigned-extension/release
-          cp -r release/DRVO-Agent-Control-*/ unsigned-extension/release/
-          cp release/SHA256SUMS.txt unsigned-extension/release/
+          cp -r build/DRVO-Agent-Control-*/ unsigned-extension/release/
+          cp build/SHA256SUMS.txt unsigned-extension/release/
           node -e 'const fs=require("node:fs");fs.writeFileSync("unsigned-extension/PROVENANCE.json",JSON.stringify({commit:process.env.GITHUB_SHA,version:require("./manifest.json").version}))'
       - uses: actions/upload-artifact@v4
         with:

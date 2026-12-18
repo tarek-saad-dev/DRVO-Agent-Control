@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
 const version = JSON.parse(await readFile('manifest.json','utf8')).version;
-const root = path.resolve('release','DRVO-Agent-Control-'+version);
+const root = path.resolve('build','DRVO-Agent-Control-'+version);
 const profile = await mkdtemp(path.join(tmpdir(),'drvo-group-test-'));
 let context;
 try {

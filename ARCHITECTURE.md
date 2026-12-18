@@ -379,7 +379,7 @@ See INTEGRATION_READINESS.md §2 for the matrix.
 Permissions are `sidePanel`, `storage` and `scripting`; `tabs` was removed. Chrome therefore hides the URLs of tabs DRVO has no site access to, and such a bound tab is reported as `permission-denied`.
 
 ## Release and startup
-- `npm run build:release` produces `release/DRVO-Agent-Control-0.1.0/`, the folder to *Load unpacked*. It contains only `manifest.json`, `src`, `icons`, `config`, `desktop` and `INSTALL.txt`; tests, tools and docs are excluded, and the build fails if any slip in.
+- `npm run build:release` produces `build/DRVO-Agent-Control-<version>/`, the folder to *Load unpacked* for development. The production `release/` store is written only by verified signed packages (updater staging and rollback), so local builds and approved releases never share a version folder. It contains only `manifest.json`, `src`, `icons`, `config`, `desktop` and `INSTALL.txt`; tests, tools and docs are excluded, and the build fails if any slip in.
 - **Startup:** both scripts share `desktop\find-chrome.cmd`, which looks in the standard paths, then the App Paths registry; an optional `desktop\chrome-profile.txt` becomes a quoted `--profile-directory`. `desktop\DRVO-Workspace.cmd` starts Chrome normally if it isn't running, waits about 4 s, then passes only `--app=chrome-extension://<fixed id>/src/ui/sidepanel.html?view=workspace`. Chrome's process singleton hands that to the running browser, so the window opens in the **existing** profile. This sequence was replayed in an isolated headed Chromium (release check). The cold-start variant without a running browser showed an extension-not-yet-loaded error page there, which is why the launcher starts Chrome first.
 
 ## Extension points (not implemented)

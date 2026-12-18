@@ -6,7 +6,7 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 
 const version = JSON.parse(await readFile('manifest.json', 'utf8')).version;
-const dir = path.resolve('release', 'DRVO-Agent-Control-' + version, 'src/ui');
+const dir = path.resolve('build', 'DRVO-Agent-Control-' + version, 'src/ui');
 const html = (await readFile(path.join(dir, 'sidepanel.html'), 'utf8'))
   .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
   .replace(/<link\b[^>]*>/gi, '');

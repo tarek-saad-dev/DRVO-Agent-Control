@@ -1,9 +1,11 @@
-// Builds a clean, runtime-only Windows release:
-//   release/DRVO-Agent-Control-<version>/        ← the folder to "Load unpacked"
-//   release/DRVO-Agent-Control-<version>.zip
-//   release/DRVO-Agent-Control-<version>-source.zip
-//   release/SHA256SUMS.txt        ← lines of OTHER versions are kept verbatim
-// Earlier versions in release/ are never touched: they are the rollback copies.
+// Builds a clean, runtime-only development build:
+//   build/DRVO-Agent-Control-<version>/        ← the folder to "Load unpacked" for testing
+//   build/DRVO-Agent-Control-<version>.zip
+//   build/DRVO-Agent-Control-<version>-source.zip
+//   build/SHA256SUMS.txt        ← lines of OTHER versions are kept verbatim
+// The production release/ store is reserved for verified signed packages staged by the
+// updater (tools/signed-release.mjs); local builds never write there, so a local build can
+// never collide with an approved version. Earlier builds here are never touched.
 // Zero dependencies (Node >= 22: zlib.crc32). Verifies every relative import and every file the
 // manifest references exists inside the release, and that no dev/test artefacts are included.
 import { readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync, statSync, copyFileSync, existsSync } from 'node:fs';
@@ -23,7 +25,10 @@ const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
   return e.isDirectory() ? walk(p) : [p];
 });
 
-export function buildRelease({ outDir = path.join(root, 'release') } = {}) {
+export function buildRelease({ outDir = path.join(root, 'build') } = {}) {
+  if (path.resolve(outDir) === path.resolve(root, 'release')) {
+    throw new Error('release/ is reserved for verified signed packages; local builds go to build/.');
+  }
   verifyAutoContinuePolicy(root);
   const manifest = JSON.parse(readFileSync(path.join(root, 'manifest.json'), 'utf8'));
   const name = `DRVO-Agent-Control-${manifest.version}`;
@@ -74,7 +79,7 @@ export function buildRelease({ outDir = path.join(root, 'release') } = {}) {
   writeFileSync(zipPath, zip(files.sort().map((rel) => ({ name: `${name}/${rel}`, data: readFileSync(path.join(dest, rel)) }))));
   // Recoverable full source (code, tests, tools, docs, evidence): everything except release/ and node_modules.
   const srcFiles = walk(root).map((f) => path.relative(root, f).split(path.sep).join('/'))
-    .filter((r) => !r.startsWith('release/') && !r.includes('node_modules/') && !r.startsWith('.git/') && !r.startsWith('_to_delete/') && !r.startsWith('_tmp') && !r.startsWith('installed/') && !r.startsWith('installed.')).sort();
+    .filter((r) => !r.startsWith('release/') && !r.startsWith('build/') && !r.includes('node_modules/') && !r.startsWith('.git/') && !r.startsWith('_to_delete/') && !r.startsWith('_tmp') && !r.startsWith('installed/') && !r.startsWith('installed.')).sort();
   const srcZipPath = path.join(outDir, `${name}-source.zip`);
   writeFileSync(srcZipPath, zip(srcFiles.map((rel) => ({ name: `DRVO-Agent-Control/${rel}`, data: readFileSync(path.join(root, rel)) }))));
   const sha = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');

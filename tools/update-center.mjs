@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile, open } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile, open } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Deployer } from './deploy.mjs';
@@ -9,6 +9,38 @@ const RUNTIMES = ['windows-backend', 'windows-bridge', 'workspace'];
 const SAFE_AUTOMATIC = ['windows-backend', 'windows-bridge', 'workspace'];
 const empty = () => ({ current: {}, previous: {} });
 const hashPattern = /^[0-9a-f]{64}$/;
+const LOCK_STALE_MS = 15 * 60_000;
+const LOCK_BUSY = 'An update is in progress or needs recovery.';
+const processAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
+
+// A lock names its owner process. A lock is abandoned only when its owner is gone or it is
+// older than the longest possible updater run; an active lock is never removed.
+export async function acquireUpdateLock(lockName) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const handle = await open(lockName, 'wx');
+      await handle.writeFile(JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
+      return handle;
+    } catch (error) { if (error.code !== 'EEXIST') throw error; }
+    let raw = '', mtimeMs = 0;
+    try {
+      raw = await readFile(lockName, 'utf8');
+      mtimeMs = (await stat(lockName)).mtimeMs;
+    } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+    let lock = null;
+    try { lock = JSON.parse(raw); } catch { /* legacy or partial lock: age decides */ }
+    const owner = Number.isInteger(lock?.pid) && lock.pid > 0 ? lock.pid : null;
+    const at = Date.parse(lock?.at ?? '');
+    const age = Date.now() - (Number.isFinite(at) ? at : mtimeMs);
+    const abandoned = age >= LOCK_STALE_MS || (owner !== null && !processAlive(owner));
+    if (!abandoned) throw new Error(LOCK_BUSY);
+    // Only the abandoned lock is moved aside, so one recovering process wins the new lock.
+    const aside = lockName + '.abandoned-' + process.pid + '-' + Date.now();
+    try { await rename(lockName, aside); await rm(aside, { force: true }); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  throw new Error(LOCK_BUSY);
+}
 
 export function updatePaths(root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')) {
   const data = process.env.DRVO_DATA_DIR || (process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'DRVO'));
@@ -92,9 +124,15 @@ export async function updateCenter(command, component, options = updatePaths(), 
   if (!cache || !key) throw new Error('Configure the updater cache and trusted public key path.');
   await mkdir(cache, { recursive: true, mode: 0o700 });
   const lockName = path.join(cache, 'update.lock');
-  const lock = await open(lockName, 'wx').catch(() => { throw new Error('An update is in progress or needs recovery.'); });
+  const lock = await acquireUpdateLock(lockName);
   let downloads;
   try {
+    // Leftover temporary download directories belong to interrupted runs; the lock is held now.
+    for (const entry of await readdir(cache, { withFileTypes: true })) {
+      if (entry.isDirectory() && entry.name.startsWith('.download-')) {
+        await rm(path.join(cache, entry.name), { recursive: true, force: true });
+      }
+    }
     const state = await readState(cache);
     if (command === 'clean') {
       let removed = 0;

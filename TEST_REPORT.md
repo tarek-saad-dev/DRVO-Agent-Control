@@ -1,5 +1,11 @@
 # Test Report - DRVO Agent Control 0.6.1
 
+## Updater lock recovery and build/release separation (v0.6.19)
+
+- Abandoned updater locks are recovered safely: the lock records its owner PID and time; a lock is removed only when its owner process is gone or it is older than 15 minutes. An active lock is never removed, and leftover .download-* directories are cleared only after the lock is held.
+- Development builds now go to build/, and release/ is reserved for verified signed packages staged by the updater. build-release rejects writing to release/, so a local build of a version can no longer collide with an approved signed release.
+- Regression tests cover dead-owner lock recovery, legacy lock age recovery, active-lock refusal, leftover download cleanup, default build path, reserved release/ guard, signed staging ignoring a same-version local build, and extension install from a signed package while a dev build exists in build/.
+- Local: tests/updates pass (24/24) before the version bump; CI validates the full suite on the release PR.
 ## Freebuff Agent Loop verified-send identity fix (v0.6.18)
 
 - Scoped Freebuff reads to the thread named in the URL (`#workspace-chat-<threadId>`): hidden threads stay mounted with their own composer and turns (`article.msg.user[data-msg-id]`), so page-wide counts and the last user-turn ID could come from a hidden thread.

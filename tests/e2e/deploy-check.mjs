@@ -18,6 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Deployer } from '../../tools/deploy.mjs';
 import { signRelease, stageSignedRelease } from '../../tools/signed-release.mjs';
+import { buildRelease } from '../../tools/build-release.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const CUR = JSON.parse(readFileSync(path.join(root, 'manifest.json'), 'utf8')).version;
@@ -34,12 +35,14 @@ const sha = (b) => createHash('sha256').update(b).digest('hex');
 // ---- isolated repo root with the real releases (+ a synthetic newer one) ----
 const work = await mkdtemp(path.join(tmpdir(), 'drvo-deploycheck-'));
 await mkdir(path.join(work, 'release'), { recursive: true });
-const sums = readFileSync(path.join(root, 'release/SHA256SUMS.txt'), 'utf8').split('\n');
+const built = buildRelease({ outDir: path.join(work, 'build') });
+const sums = readFileSync(path.join(work, 'build/SHA256SUMS.txt'), 'utf8').split('\n');
+if (!existsSync(path.join(root, 'release', 'DRVO-Agent-Control-0.1.0'))) throw new Error('production release 0.1.0 missing — keep the rollback release in release/');
 for (const v of ['0.1.0', CUR]) {
-  if (!existsSync(path.join(root, 'release', `DRVO-Agent-Control-${v}`))) throw new Error(`release ${v} missing — run npm run build:release`);
-  await cp(path.join(root, 'release', `DRVO-Agent-Control-${v}`), path.join(work, 'release', `DRVO-Agent-Control-${v}`), { recursive: true });
+  const from = v === CUR ? built.dest : path.join(root, 'release', `DRVO-Agent-Control-${v}`);
+  await cp(from, path.join(work, 'release', `DRVO-Agent-Control-${v}`), { recursive: true });
 }
-writeFileSync(path.join(work, 'release/SHA256SUMS.txt'), sums.filter((l) => l.includes('DRVO-Agent-Control-0.1.0/') || l.includes(`DRVO-Agent-Control-${CUR}/`)).join('\n') + '\n');
+writeFileSync(path.join(work, 'release/SHA256SUMS.txt'), sums.filter((l) => l.includes(`DRVO-Agent-Control-${CUR}/`)).join('\n') + '\n');
 const publisher = path.join(work, 'publisher');
 mkdirSync(path.join(publisher, 'release'), { recursive: true });
 { // synthetic NEXT = CUR with a new version and one extra file, with proper checksum lines
