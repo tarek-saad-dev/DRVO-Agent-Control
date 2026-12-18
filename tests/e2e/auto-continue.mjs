@@ -14,7 +14,9 @@ import { Deployer } from '../../tools/deploy.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const packaged = process.env.DRVO_PACKAGED_AUTO_CONTINUE === '1';
 const version = JSON.parse(readFileSync(path.join(root, 'manifest.json'), 'utf8')).version;
-const extensionRoot = packaged ? path.join(root, 'release', 'DRVO-Agent-Control-' + version) : root;
+const buildDir = path.join(root, 'build');
+const extensionRoot = packaged ? path.join(buildDir, 'DRVO-Agent-Control-' + version) : root;
+const packageVerifier = new Deployer(root, { releaseDir: buildDir });
 const evidenceDir = path.join(root, 'docs', 'evidence', process.env.DRVO_AUTO_CONTINUE_FILTER ? 'auto-continue-focused' : 'auto-continue');
 const PORT = 4176;
 const M = (id, q = 'ui=live&duration=1200') => `http://127.0.0.1:${PORT}/mock/c/${id}${q ? `?${q}` : ''}`;
@@ -120,7 +122,7 @@ async function t(name, fn) {
 async function main() {
   await rm(evidenceDir, { recursive: true, force: true });
   await mkdir(evidenceDir, { recursive: true });
-  if (packaged) new Deployer(root).verifyRelease(version);
+  if (packaged) packageVerifier.verifyRelease(version);
   const server = packaged ? null : await startMockServer(PORT);
   userDataDir = await mkdtemp(path.join(tmpdir(), 'drvo-ac-'));
   await launch();
@@ -524,7 +526,7 @@ async function main() {
 
   await panel.screenshot({ path: path.join(evidenceDir, 'panel.png'), fullPage: true });
   await context.close();
-  if (packaged) new Deployer(root).verifyRelease(version);
+  if (packaged) packageVerifier.verifyRelease(version);
   server?.close();
   await rm(userDataDir, { recursive: true, force: true });
   const summary = { ranAt: new Date().toISOString(), passed: results.filter((r) => r.pass).length, failed: results.filter((r) => !r.pass).length, results };
