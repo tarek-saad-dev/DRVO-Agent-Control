@@ -268,12 +268,13 @@ await t('Upgrade from the installed 0.1.0 folder and rollback: same id, data kep
 
 await t('Upgrade from the previous release and rollback: same id; agents, settings and Auto Continue configuration kept both ways; no run resumes', async () => {
   const curVer = rel.name.split('-').pop();
-  const prevVer = readdirSync(path.join(root, 'release'))
+  const buildDir = path.join(root, 'build');
+  const prevVer = (existsSync(buildDir) ? readdirSync(buildDir) : [])
     .map((d) => d.match(/^DRVO-Agent-Control-(\d+\.\d+\.\d+)$/)?.[1])
     .filter((v) => v && v !== curVer)
     .sort()
     .pop();
-  const prev = prevVer ? path.join(root, 'release', `DRVO-Agent-Control-${prevVer}`) : null;
+  const prev = prevVer ? path.join(buildDir, `DRVO-Agent-Control-${prevVer}`) : null;
   if (!prev) return { skipped: 'no prior release folder present' };
   const prof = await mkdtemp(path.join(tmpdir(), 'drvo-upgrade-024-'));
   const child = spawn(chromium.executablePath(), ['--headless=new', '--no-sandbox', `--user-data-dir=${prof}`, '--enable-unsafe-extension-debugging', '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
