@@ -58,8 +58,21 @@ export function createReadinessMonitor({
   const normalize = (raw) => {
     const status = typeof raw === 'string' ? raw : raw?.status;
     const reason = typeof raw === 'string' ? null : raw?.reason ?? null;
+    const bounded = (value) => typeof value === 'string' && value.length > 0 && value.length <= 512;
+    const turn = () => {
+      const out = {};
+      if (bounded(raw?.latestUserTurnId)) {
+        out.latestUserTurnId = raw.latestUserTurnId;
+        if (Array.isArray(raw.latestUserTurnAliases)) out.latestUserTurnAliases = raw.latestUserTurnAliases.filter(bounded).slice(0, 4);
+      }
+      if (bounded(raw?.latestAssistantTurnId)) {
+        out.latestAssistantTurnId = raw.latestAssistantTurnId;
+        if (Array.isArray(raw.latestAssistantTurnAliases)) out.latestAssistantTurnAliases = raw.latestAssistantTurnAliases.filter(bounded).slice(0, 4);
+      }
+      return out;
+    };
     return ['READY', 'NOT_READY', 'UNKNOWN'].includes(status)
-      ? { status, reason, ...(reason === 'draft-present' && raw?.draft ? { draft: raw.draft } : {}), ...(typeof raw?.latestUserTurnId==='string'?{latestUserTurnId:raw.latestUserTurnId,...(Array.isArray(raw.latestUserTurnAliases)?{latestUserTurnAliases:raw.latestUserTurnAliases.filter(id=>typeof id==='string'&&id.length>0&&id.length<=512).slice(0,4)}:{})}:{}) }
+      ? { status, reason, ...(reason === 'draft-present' && raw?.draft ? { draft: raw.draft } : {}), ...turn() }
       : { status: 'UNKNOWN', reason: 'unrecognized' };
   };
   const notify = (agentId, result) => {

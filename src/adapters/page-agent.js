@@ -283,7 +283,17 @@ export async function pageAgent(mode, cfg) {
 
   if (mode === 'readiness') {
     // cfg.detail: also return the reason (a fixed code, never page text) for Auto Continue stop rules.
-    const out = (status, reason = null, draft) => (cfg.detail ? { status, reason, ...(draft ? { draft } : {}), ...(cfg.turnIdentity && location.origin === cfg.expectedOrigin && pathNow() === cfg.expectedPath ? { latestUserTurnId: turnKeyOf(userMarkers().at(-1)) || (userMarkers().length ? userTurnId(userMarkers().at(-1)) : null), latestUserTurnAliases: userTurnAliases(userMarkers().at(-1)) } : {}) } : status);
+    const out = (status, reason = null, draft) => {
+      const identity = () => {
+        if (!(cfg.turnIdentity && location.origin === cfg.expectedOrigin && pathNow() === cfg.expectedPath)) return {};
+        const user = userMarkers().at(-1);
+        const assistant = queryAll(S.assistantTurn).filter(h => !h.closest(S.sidebar)).at(-1);
+        const idOf = el => el ? (turnKeyOf(el) || userTurnId(el)) : null;
+        return { latestUserTurnId: idOf(user), latestUserTurnAliases: userTurnAliases(user),
+          latestAssistantTurnId: idOf(assistant), latestAssistantTurnAliases: userTurnAliases(assistant) };
+      };
+      return cfg.detail ? { status, reason, ...(draft ? { draft } : {}), ...identity() } : status;
+    };
     if (location.origin !== cfg.expectedOrigin || pathNow() !== cfg.expectedPath) return out('UNKNOWN', 'wrong-page');
     if (document.readyState === 'loading') return out('NOT_READY', 'loading');
     if (pick(S.stopButton.filter((selector) => selector !== 'button[aria-label="Stop"]')) || pick(S.busy || [])) return out('NOT_READY', 'response-in-progress');

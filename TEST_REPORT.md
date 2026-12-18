@@ -1,5 +1,12 @@
 # Test Report - DRVO Agent Control 0.6.1
 
+## Freebuff Agent Loop identity-churn recovery (v0.6.22)
+
+- Readiness now transports the latest assistant turn's bounded opaque identity and aliases alongside the existing user-turn identity (still no reply text).
+- Relay manual-turn detection reconciles user-marker identity changes when the latest assistant reply is unchanged, and defers the `relay.manual-turn` log until a new reply is actually captured. Repeated/churned identities therefore do not emit duplicate manual-turn events.
+- Re-capturing an already stored reply turn is still never stored or forwarded twice, but now returns the lane to idle/queued work instead of terminating the unattended Agent Loop. OpenCode duplicate receipts use the same non-terminal rule.
+- Local regression coverage: relay identity-churn/no-duplicate-manual-turn, duplicate-reply continuation, readiness assistant-identity transport, and browser fixture assistant identity assertions. Full browser/live validation remains pending.
+
 ## Updater lock recovery and build/release separation (v0.6.19)
 
 - Abandoned updater locks are recovered safely: the lock records its owner PID and time; a lock is removed only when its owner process is gone or it is older than 15 minutes. An active lock is never removed, and leftover .download-* directories are cleared only after the lock is held.

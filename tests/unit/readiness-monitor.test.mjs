@@ -245,11 +245,13 @@ test('relay observer preserves opaque turn aliases through sampling and notifica
   const adapter=makeAdapter(new Map([[10,{id:10,url:URL_A,status:'complete'}]]));
   const seen=[];
   const monitor=createReadinessMonitor({adapter,getAgents:async()=>[agent],getAgent:async()=>agent,isBusy:()=>false,
-    publish:async()=>{},turnIdentity:()=>true, sample:async()=>({status:'READY',latestUserTurnId:'stable',latestUserTurnAliases:['stable','optimistic',null]}),
+    publish:async()=>{},turnIdentity:()=>true, sample:async()=>({status:'READY',latestUserTurnId:'stable',latestUserTurnAliases:['stable','optimistic',null],latestAssistantTurnId:'reply',latestAssistantTurnAliases:['reply','reply-stable',17]}),
     onSample:(id,s)=>seen.push(s)});
   await monitor.attach(agent);
   const result=await monitor.sampleNow(agent.id);
   assert.deepEqual(result.latestUserTurnAliases,['stable','optimistic']);
+  assert.deepEqual(result.latestAssistantTurnAliases,['reply','reply-stable']);
   assert.deepEqual(seen.at(-1).latestUserTurnAliases,['stable','optimistic']);
+  assert.deepEqual(seen.at(-1).latestAssistantTurnAliases,['reply','reply-stable']);
   await monitor.detach(agent.id);
 });

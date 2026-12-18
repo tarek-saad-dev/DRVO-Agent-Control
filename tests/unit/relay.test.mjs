@@ -39,13 +39,17 @@ test('live browser workers can mix ChatGPT and Freebuff; mock stays incompatible
   await relay.stop();
 });
 
-test('does not forward a repeated reply turn or resend after stop',async()=>{
+test('a repeated reply turn is never forwarded twice and does not stop the loop',async()=>{
   const f=fixture();await f.relay.start(supervisor,worker);await f.flush();
   f.replies.s={text:'order',turnKey:'s1'};await f.fire();
   f.replies.w={text:'result',turnKey:'w1'};await f.fire();
   f.replies.s={text:'order',turnKey:'s1'};await f.fire();
-  assert.equal(f.state().reason,'reply-already-captured');assert.equal(f.sent.length,3);
-  await f.relay.stop();await f.flush();assert.equal(f.sent.length,3);
+  assert.equal(f.state().status,'running');assert.equal(f.state().reason,null);
+  assert.equal(f.relay.snapshot().supervisor.phase,'idle');
+  assert.equal(f.sent.length,3);assert.equal(f.stored.length,2);
+  await f.relay.supervisorMessage('next task');await f.relay.kick();
+  f.replies.s={text:'DRVO_DONE',turnKey:'s2'};await f.fire();
+  assert.equal(f.state().status,'completed');assert.equal(f.sent.length,4);
 });
 test('restart during an ambiguous send never replays it',async()=>{
   const f=fixture({status:'running',phase:'sending',supervisor,worker,next:'s',pending:'old'});
@@ -678,5 +682,57 @@ test('stale notification cannot override a freshly sampled Supervisor turn',asyn
   await f.fire();
   assert.equal(f.relay.snapshot().supervisor.phase,'idle');
   assert.deepEqual(f.captured,[['s','u1']]);
+  await f.relay.stop();
+});
+test('Freebuff identity churn with an unchanged assistant reply never logs a manual turn or stops',async()=>{
+  const logs=[];
+  const f=runtimeFixture(null,{log:(event,msg)=>logs.push([event,msg])});
+  await f.relay.start(f.sup,f.workers.slice(0,1));await f.relay.kick();
+  f.samples.s={status:'READY',latestUserTurnId:'u1'};
+  await f.answer('s','DRVO_WAIT','s1');
+  assert.equal(f.relay.snapshot().supervisor.phase,'idle');assert.equal(f.stored.length,1);
+  logs.length=0;
+  for(const id of ['remount-1','remount-2']){
+    f.samples.s={status:'READY',latestUserTurnId:id,latestUserTurnAliases:[id],latestAssistantTurnId:'s1',latestAssistantTurnAliases:['s1']};
+    await f.relay.onSample('s',f.samples.s);await f.fire();
+  }
+  assert.equal(f.relay.snapshot().status,'running');
+  assert.equal(f.relay.snapshot().supervisor.phase,'idle');
+  assert.equal(logs.filter(([e])=>e==='relay.manual-turn').length,0);
+  assert.equal(f.stored.length,1);assert.equal(f.sent.length,1);
+  f.samples.s={status:'READY',latestUserTurnId:'owner-2',latestAssistantTurnId:'owner-reply'};
+  f.replies.s={text:'DRVO_WAIT',turnKey:'owner-reply'};
+  await f.relay.onSample('s',f.samples.s);await f.fire();
+  assert.equal(logs.filter(([e])=>e==='relay.manual-turn').length,1);
+  assert.equal(f.stored.length,2);assert.equal(f.state().status,'running');
+  f.samples.s={status:'READY',latestUserTurnId:'owner-2-remount',latestAssistantTurnId:'owner-reply'};
+  await f.relay.onSample('s',f.samples.s);await f.fire();
+  assert.equal(logs.filter(([e])=>e==='relay.manual-turn').length,1);
+  assert.equal(f.stored.length,2);assert.equal(f.sent.length,1);
+  await f.relay.stop();
+});
+test('recapturing an already stored reply after identity churn never stops the loop or logs duplicate manual turns',async()=>{
+  const logs=[];
+  const f=runtimeFixture(null,{log:(event,msg)=>logs.push([event,msg])});
+  await f.relay.start(f.sup,f.workers.slice(0,1));await f.relay.kick();
+  f.samples.s={status:'READY',latestUserTurnId:'u1'};
+  await f.answer('s','DRVO_WAIT','s1');
+  assert.equal(f.stored.length,1);
+  logs.length=0;
+  for(const id of ['churn-1','churn-2']){
+    f.samples.s={status:'READY',latestUserTurnId:id};
+    f.replies.s={text:'DRVO_WAIT',turnKey:'s1'};
+    await f.relay.onSample('s',f.samples.s);await f.fire();
+  }
+  assert.equal(f.relay.snapshot().status,'running');
+  assert.equal(f.relay.snapshot().reason,null);
+  assert.equal(f.relay.snapshot().supervisor.phase,'idle');
+  assert.equal(f.stored.length,1);assert.equal(f.sent.length,1);
+  assert.equal(logs.filter(([e])=>e==='relay.manual-turn').length,0);
+  f.samples.s={status:'READY',latestUserTurnId:'owner-3'};
+  f.replies.s={text:'DRVO_WAIT',turnKey:'owner-reply'};
+  await f.relay.onSample('s',f.samples.s);await f.fire();
+  assert.equal(f.stored.length,2);assert.equal(f.state().status,'running');
+  assert.equal(logs.filter(([e])=>e==='relay.manual-turn').length,1);
   await f.relay.stop();
 });
