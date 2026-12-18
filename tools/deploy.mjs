@@ -51,10 +51,10 @@ const semver = (v) => v.split('.').map(Number);
 const cmpVer = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };
 
 export class Deployer {
-  constructor(root, { now = () => new Date(), log = () => {} } = {}) {
+  constructor(root, { now = () => new Date(), log = () => {}, releaseDir } = {}) {
     this.root = path.resolve(root);
     this.installed = path.join(this.root, 'installed');
-    this.releaseDir = path.join(this.root, 'release');
+    this.releaseDir = releaseDir ? path.resolve(releaseDir) : path.join(this.root, 'release');
     this.trash = path.join(this.root, '_to_delete');
     this.now = now;
     this.log = log;
