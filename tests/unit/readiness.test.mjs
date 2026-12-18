@@ -66,3 +66,13 @@ test('v0.2.5: sampleReadiness returns fixed reason codes (no page text)', async 
   tab.discarded = true;
   assert.deepEqual(await sampleReadiness(agent.id, deps), { status: 'NOT_READY', reason: 'tab-discarded' });
 });
+
+test('relay readiness propagates only bounded opaque aliases for the latest user turn', async () => {
+  const { sampleReadiness } = await import('../../src/lib/readiness.js');
+  const tab = { id: 10, url, status: 'complete' };
+  const adapter = {getTab:async()=>tab,findTabsByCanonicalUrl:async()=>[],hasPermission:async()=>true,
+    runInTab:async()=>({status:'READY',latestUserTurnId:'stable',latestUserTurnAliases:['stable','optimistic',null,17]})};
+  const deps={adapter,getAgent:async()=>agent,isBusy:()=>false,turnIdentity:true};
+  assert.deepEqual(await sampleReadiness(agent.id,deps),{status:'READY',reason:null,latestUserTurnId:'stable',latestUserTurnAliases:['stable','optimistic']});
+  assert.deepEqual(await sampleReadiness(agent.id,{...deps,turnIdentity:false}),{status:'READY',reason:null});
+});

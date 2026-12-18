@@ -158,6 +158,8 @@ export async function pageAgent(mode, cfg) {
     .map(userTurnId).filter(Boolean);
   const turnKeyOf = el => el?.closest('[data-turn-key]')?.getAttribute('data-turn-key') ||
       el?.closest('[data-run-id]')?.getAttribute('data-run-id');
+  const userTurnAliases = el => el ? [...new Set(['data-message-id','data-turn-key','data-msg-id','data-run-id']
+    .map(attr => el.closest('['+attr+']')?.getAttribute(attr)).filter(id=>id&&id.length<=512))] : [];
   const responseInProgress = (composer) =>
     (composer ? !!pickNear(S.stopButton, composer) : !!pick(S.stopButton)) || !!pick(S.busy || []);
   const userMarkers = () => queryAll(S.userTurn.join(',')).filter(h => !h.closest(S.sidebar));
@@ -281,7 +283,7 @@ export async function pageAgent(mode, cfg) {
 
   if (mode === 'readiness') {
     // cfg.detail: also return the reason (a fixed code, never page text) for Auto Continue stop rules.
-    const out = (status, reason = null, draft) => (cfg.detail ? { status, reason, ...(draft ? { draft } : {}), ...(cfg.turnIdentity && location.origin === cfg.expectedOrigin && pathNow() === cfg.expectedPath ? { latestUserTurnId: turnKeyOf(userMarkers().at(-1)) || (userMarkers().length ? userTurnId(userMarkers().at(-1)) : null) } : {}) } : status);
+    const out = (status, reason = null, draft) => (cfg.detail ? { status, reason, ...(draft ? { draft } : {}), ...(cfg.turnIdentity && location.origin === cfg.expectedOrigin && pathNow() === cfg.expectedPath ? { latestUserTurnId: turnKeyOf(userMarkers().at(-1)) || (userMarkers().length ? userTurnId(userMarkers().at(-1)) : null), latestUserTurnAliases: userTurnAliases(userMarkers().at(-1)) } : {}) } : status);
     if (location.origin !== cfg.expectedOrigin || pathNow() !== cfg.expectedPath) return out('UNKNOWN', 'wrong-page');
     if (document.readyState === 'loading') return out('NOT_READY', 'loading');
     if (pick(S.stopButton.filter((selector) => selector !== 'button[aria-label="Stop"]')) || pick(S.busy || [])) return out('NOT_READY', 'response-in-progress');
@@ -607,6 +609,7 @@ export async function pageAgent(mode, cfg) {
   const before = userTurns();
   const idsBefore = new Set(userTurnIds());
   const turnKeysBefore = relayPaste ? new Set(userMarkers().map(turnKeyOf).filter(Boolean)) : null;
+  const previousUserTurnIds = relayPaste ? [...new Set(userMarkers().slice(-64).flatMap(userTurnAliases))].slice(-64) : null;
   send.click(); // exactly once
   const clickedAt = Date.now();
 
@@ -619,6 +622,7 @@ export async function pageAgent(mode, cfg) {
       userTurnsAfter: userTurns(),
       newUserTurnIdentity: idsBefore.size > 0 && !!lastId && !idsBefore.has(lastId),
       submittedUserTurnId: lastId && !idsBefore.has(lastId) ? (stableKey && !turnKeysBefore?.has(stableKey) ? stableKey : lastId) : null,
+      ...(relayPaste ? { submittedUserTurnAliases:userTurnAliases(userMarkers().at(-1)), previousUserTurnIds } : {}),
       composerCleared: !!c && !hasDraftContent(c) && (!relayPaste || !relaySend(c)),
       generatingIndicator: responseInProgress(c),
       pathUnchanged: pathNow() === cfg.expectedPath,
