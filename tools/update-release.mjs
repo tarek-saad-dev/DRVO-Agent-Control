@@ -210,7 +210,9 @@ export async function stageComponent({ root, cache, catalog, component, file, pe
 }
 
 export async function github(args) {
-  const result = await run('gh', args, { windowsHide: true, timeout: 120_000, maxBuffer: 128 * 1024 });
+  // Large release packages can take several minutes on slow links; API calls stay bounded.
+  const download = args[0] === 'release' && args[1] === 'download';
+  const result = await run('gh', args, { windowsHide: true, timeout: download ? 15 * 60_000 : 120_000, maxBuffer: 128 * 1024 });
   return result.stdout;
 }
 
