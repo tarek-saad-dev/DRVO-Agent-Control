@@ -499,8 +499,8 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     const r=run;
     if(!active())throw Error('Agent Loop is not running.');
     const list=Array.isArray(workers)?workers:[workers],all=[...peers(),...list];
-    const family=p=>['chatgpt','freebuff'].includes(p?.targetId)?'live-web':p?.targetId;
-    if(!list.length||all.some(p=>!p?.id||!p.conversationId||(!isOpenCode(p)&&family(p)!==family(r.supervisor)))||
+    const family=p=>isOpenCode(p)?'cli':['chatgpt','freebuff'].includes(p?.targetId)?'live-web':p?.targetId;
+    if(!list.length||all.some(p=>!p?.id||!p.conversationId||(!isOpenCode(p)&&!['live-web','cli'].includes(family(p))&&family(p)!==family(r.supervisor)))||
       new Set(all.map(p=>p.id)).size!==all.length||new Set(all.map(p=>p.conversationId)).size!==all.length)throw Error('Choose distinct compatible conversations.');
     r.workers.push(...list.map(lane));r.protocolMode=true;
     let remaining=list.length;

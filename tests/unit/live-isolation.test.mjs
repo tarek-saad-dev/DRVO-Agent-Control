@@ -120,8 +120,8 @@ test('static scan: engine.submit has exactly five call sites, all guarded', () =
   assert.match(relay,/isLiveTarget\(a\.targetId\)&&!\(await getSettings\(\)\)\.liveEnabled/);
   assert.match(relay,/if\(!relay\.owns\(id\)\|\|!relay\.canSend\(id\)\)return \{status:'stopped',code:'operator'\};\s*\/\/[^\n]*\n\s*return engine\.submit\(id,command,\{liveConfirmed:true,preparedMission:true,relayPaste:true,relayAttemptId:attemptId\},chromeAdapter\);/);
   assert.doesNotMatch(relay,/singleLineMission|operatorPacket|dispatchUnitSend/);
-  assert.match(sw,/async relayStart\(\{supervisorUrl,workerUrl,workerUrls,taskId\}=\{\}\)\{\s*const id=taskId\|\|DEFAULT_TASK_ID;\s*await agentTasks\.ready\(\);if\(agentTasks\.activeTask\(id\)\)throw Error/);
-  assert.match(sw,/const \[supervisor,\.\.\.prepared\]=await prepareRelayTeam\(supervisorUrl,rawWorkers\);\s*return await agentTasks\.start\(id,\{supervisor,workers:prepared,links\}\);/);
+  assert.match(sw,/async relayStart\(\{supervisorUrl,supervisor,workerUrl,workerUrls,taskId\}=\{\}\)\{\s*const id=taskId\|\|DEFAULT_TASK_ID;\s*await agentTasks\.ready\(\);if\(agentTasks\.activeTask\(id\)\)throw Error/);
+  assert.match(sw,/const \[preparedSupervisor,\.\.\.prepared\]=await prepareRelayTeam\(supInput,rawWorkers\);\s*return await agentTasks\.start\(id,\{supervisor:preparedSupervisor,workers:prepared,links\}\);/);
   assert.match(sw,/async function assertRelayFree\(id\)\{\s*await agentTasks\.ready\(\);\s*if\(relayPreparing\.has\(id\)\|\|agentTasks\.owns\(id\)\)/);
   assert.match(sw,/for\(const u of urls\.slice\(1\)\)assertChatProjectPair\(urls\[0\]\.canonicalUrl,u\.canonicalUrl\)/);
   assert.match(sw,/await chromeAdapter\.hasPermission\(u\.canonicalUrl\)/);

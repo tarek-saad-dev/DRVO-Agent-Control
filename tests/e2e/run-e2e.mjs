@@ -849,7 +849,21 @@ async function main() {
       await loop.reload();
       await loop.waitForFunction(()=>document.querySelectorAll('.worker').length===7);
       assert(await loop.locator('[data-cli-model]').last().inputValue()==='opus','Claude model persisted');
-      return {workers:4,rounds,manualDispatch:true,reconnectedTwice:true,completed:true,stopped:true,openCodeProjectPersisted:true,kiloModelPersisted:true,claudeModelPersisted:true};
+      await loop.locator('#supervisor-type').selectOption('claude');
+      await loop.locator('#supervisor-project').fill(claudeDir);
+      const supModel=loop.locator('#supervisor-model');
+      assert(await supModel.inputValue()==='sonnet','Claude supervisor default model shown');
+      await supModel.fill('opus');
+      await loop.waitForFunction(async expected=>{
+        const config=(await chrome.storage.local.get('agentLoop.links'))['agentLoop.links'];
+        return config?.supervisor?.type==='claude'&&config?.supervisor?.projectDir===expected&&config?.supervisor?.model==='opus'&&!config?.supervisorUrl;
+      },claudeDir);
+      await loop.reload();
+      await loop.waitForFunction(()=>document.getElementById('supervisor-type')?.value==='claude'&&document.getElementById('supervisor-state')?.textContent==='Ready');
+      assert(await loop.locator('#supervisor-project').inputValue()===claudeDir,'Claude supervisor project persisted');
+      assert(await loop.locator('#supervisor-model').inputValue()==='opus','Claude supervisor model persisted');
+      assert(await loop.locator('#supervisor-chat').isHidden(),'chat URL hidden for CLI supervisor');
+      return {workers:4,rounds,manualDispatch:true,reconnectedTwice:true,completed:true,stopped:true,openCodeProjectPersisted:true,kiloModelPersisted:true,claudeModelPersisted:true,claudeSupervisorPersisted:true};
     }finally{await msg('relayStop').catch(()=>{});await msg('setSettings',{patch:{liveEnabled:false}}).catch(()=>{});await loop.close().catch(()=>{});for(const p of context.pages())if(p.url().includes('/mock/c/relay-e2e-'))await p.close().catch(()=>{});}
   });
 

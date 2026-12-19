@@ -308,6 +308,23 @@ function cliDescriptor(entry={}){
   return {type:provider,targetId:provider,provider,id,workerId:id,conversationId:provider+':'+id,url:provider+'://worker/'+id,
     model,projectDir,sessionId};
 }
+function supervisorLinkEntry(peer){
+  if(isOpenCodePeer(peer)){
+    const provider=cliProvider(peer),sessionId=peer.lastJob?.sessionId||peer.sessionId||null;
+    return {type:provider,projectDir:peer.projectDir||'',model:peer.model||CLI_MODELS[provider],...(sessionId?{sessionId}:{}),...(peer.id?{workerId:peer.id}:{})};
+  }
+  return {type:peer?.targetId==='freebuff'?'freebuff':'chatgpt',url:peer?.url||''};
+}
+function supervisorTeamInput(supervisor,supervisorUrl){
+  if(isCliEntry(supervisor))return supervisor;
+  if(supervisor&&typeof supervisor==='object'&&supervisor.url!==undefined)return String(supervisor.url||'');
+  return String(supervisorUrl||'');
+}
+function supervisorLink(supervisor,supervisorUrl){
+  if(isCliEntry(supervisor))return normalizeWorker(supervisor);
+  if(supervisor&&typeof supervisor==='object'&&supervisor.url!==undefined)return normalizeWorker(supervisor);
+  return normalizeWorker({type:'chatgpt',url:String(supervisorUrl||'')});
+}
 async function opencodeRequest(path,options={}){
   const r=await bfetch(path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});
   if(!r.ok){
@@ -496,23 +513,25 @@ async function assertRelayFree(id){
   await agentTasks.ready();
   if(relayPreparing.has(id)||agentTasks.owns(id))throw Error('Stop Agent Loop before using this conversation in another workflow.');
 }
-async function prepareRelayTeam(supervisorUrl,workerUrls,existingSupervisor=null){
+async function prepareRelayTeam(supervisor,workerUrls,existingSupervisor=null){
   if(!Array.isArray(workerUrls)||!workerUrls.length)throw Error('Enter at least one worker conversation link.');
-  const supervisor=classifyUrl(supervisorUrl);
+  const supEntry=isCliEntry(supervisor)
+    ?{opencode:true,descriptor:cliDescriptor(supervisor),supervisor:true}
+    :{opencode:false,u:classifyUrl(typeof supervisor==='object'?String(supervisor?.url||''):String(supervisor||'')),supervisor:true};
   const entries=workerUrls.map(entry=>{
     if(isCliEntry(entry))return {opencode:true,descriptor:cliDescriptor(entry)};
     const raw=typeof entry==='object'?entry?.url:entry;
     return {opencode:false,u:classifyUrl(String(raw||''))};
   });
-  if(!supervisor.ok||entries.some(e=>!e.opencode&&!e.u.ok))throw Error('Enter valid conversation links.');
-  const urls=[supervisor,...entries.filter(e=>!e.opencode).map(e=>e.u)];
+  if((!supEntry.opencode&&!supEntry.u.ok)||entries.some(e=>!e.opencode&&!e.u.ok))throw Error('Enter valid conversation links.');
+  const urls=[...(supEntry.opencode?[]:[supEntry.u]),...entries.filter(e=>!e.opencode).map(e=>e.u)];
   if(urls.some((u,i)=>urls.slice(0,i).some(v=>sameConversation(v,u))))throw Error('Choose distinct conversations.');
   const family=u=>['chatgpt','freebuff'].includes(u.targetId)?'live-web':u.targetId;
-  if(urls.some(u=>family(u)!==family(urls[0])))throw Error('All chats must use the same supported adapter.');
-  for(const u of urls.slice(1))assertChatProjectPair(urls[0].canonicalUrl,u.canonicalUrl);
-  if(isLiveTarget(urls[0].targetId)&&!(await getSettings()).liveEnabled)throw Error('Enable Live sends in Settings first.');
+  if(urls.length&&urls.some(u=>family(u)!==family(urls[0])))throw Error('All chats must use the same supported adapter.');
+  if(!supEntry.opencode)for(const u of urls.slice(1))assertChatProjectPair(urls[0].canonicalUrl,u.canonicalUrl);
+  if(urls.some(u=>isLiveTarget(u.targetId))&&!(await getSettings()).liveEnabled)throw Error('Enable Live sends in Settings first.');
   const registry=await getAgents(), peers=[];
-  const allEntries=[{opencode:false,u:supervisor,supervisor:true},...entries];
+  const allEntries=[supEntry,...entries];
   let chatCount=0;
   // Validate the team and existing ownership before registering anything.
   for(const entry of (existingSupervisor?allEntries.slice(1):allEntries)){
@@ -527,7 +546,7 @@ async function prepareRelayTeam(supervisorUrl,workerUrls,existingSupervisor=null
     if(reg&&(reg.review||await relayConflict(reg.id)))throw Error('A selected chat has an active task, Auto Continue run or needs review.');
     const tabs=await chromeAdapter.findTabsByCanonicalUrl(u.canonicalUrl);
     if(tabs.length>1)throw Error('Close duplicate tabs for the selected conversation.');
-    const name=!existingSupervisor&&chatCount===0?'Loop Supervisor':'Loop Worker';
+    const name=!existingSupervisor&&entry.supervisor?'Loop Supervisor':'Loop Worker';
     chatCount++;
     peers.push({entry,u,reg,tab:tabs[0]||null,name});
   }
@@ -557,7 +576,7 @@ async function prepareRelayTeam(supervisorUrl,workerUrls,existingSupervisor=null
     if(entry.opencode)result.push({...entry.descriptor});
     else result.push(built.get(entry));
   }
-  for(const peer of result.slice(1))if(!isOpenCodePeer(peer))assertChatProjectPair(result[0].url,peer.url);
+  for(const peer of result.slice(1))if(!isOpenCodePeer(peer)&&!isOpenCodePeer(result[0]))assertChatProjectPair(result[0].url,peer.url);
   if(!existingSupervisor)await cleanupCliWorktrees(result);
   return result;
 }
@@ -1319,18 +1338,20 @@ async function dispatchUnitSend({ agentId, unitId, command, preparedText, liveCo
 
 const handlers = {
   async relayStatus({taskId}={}){await agentTasks.ready();return agentTasks.snapshotFor(taskId||DEFAULT_TASK_ID);},
-  async relayStart({supervisorUrl,workerUrl,workerUrls,taskId}={}){
+  async relayStart({supervisorUrl,supervisor,workerUrl,workerUrls,taskId}={}){
     const id=taskId||DEFAULT_TASK_ID;
     await agentTasks.ready();if(agentTasks.activeTask(id))throw Error('Agent Loop is already running.');
     await storageGuard();
     const rawWorkers=workerUrls??[workerUrl];
     const workers=rawWorkers.map(entry=>isCliEntry(entry)?normalizeWorker(entry):{type:'chatgpt',url:typeof entry==='object'?String(entry?.url||''):String(entry||'')});
+    const supInput=supervisorTeamInput(supervisor,supervisorUrl);
+    const sup=supervisorLink(supervisor,supervisorUrl);
     try{
       await agentTasks.ensureTask(id,{name:'Agent Loop',business:'DRVO Tech',priority:'normal'});
-      const links={supervisorUrl:String(supervisorUrl||''),workers};
+      const links={supervisorUrl:isCliEntry(sup)?'':sup.url,supervisor:sup,workers};
       await agentTasks.assertAvailable(id,links);
-      const [supervisor,...prepared]=await prepareRelayTeam(supervisorUrl,rawWorkers);
-      return await agentTasks.start(id,{supervisor,workers:prepared,links});
+      const [preparedSupervisor,...prepared]=await prepareRelayTeam(supInput,rawWorkers);
+      return await agentTasks.start(id,{supervisor:preparedSupervisor,workers:prepared,links});
     }finally{relayPreparing.clear();}
   },
   async relayAddWorkers({workerUrls,taskId}={}){
@@ -1341,11 +1362,12 @@ const handlers = {
     const rawWorkers=Array.isArray(workerUrls)?workerUrls:[workerUrls];
     const links=agentTasks.linksFor(id)||{};
     const added=rawWorkers.map(entry=>isCliEntry(entry)?normalizeWorker(entry):{type:'chatgpt',url:typeof entry==='object'?String(entry?.url||''):String(entry||'')});
-    const nextLinks={supervisorUrl:current.supervisor.url,workers:[...(links.workers||[]),...added].map(worker=>({...worker}))};
+    const supLinks=links.supervisor||supervisorLinkEntry(current.supervisor);
+    const nextLinks={supervisorUrl:links.supervisorUrl||'',supervisor:supLinks,workers:[...(links.workers||[]),...added].map(worker=>({...worker}))};
     try{
       await agentTasks.assertAvailable(id,nextLinks);
-      const [, ...workers]=await prepareRelayTeam(current.supervisor.url,rawWorkers,current.supervisor);
-      return await agentTasks.addWorkers(id,workers,{supervisorUrl:current.supervisor.url,workers:nextLinks.workers});
+      const [, ...workers]=await prepareRelayTeam(supervisorLinkEntry(current.supervisor),rawWorkers,current.supervisor);
+      return await agentTasks.addWorkers(id,workers,nextLinks);
     }finally{relayPreparing.clear();}
   },
   async relaySupervisorMessage({text,taskId}={}){
@@ -1359,17 +1381,20 @@ const handlers = {
   async agentTaskUpdate({taskId,patch={}}){return agentTasks.update(taskId,patch);},
   async agentTaskDuplicate({taskId}){return agentTasks.duplicate(taskId);},
   async agentTaskArchive({taskId}){return agentTasks.archive(taskId);},
-  async agentTaskStart({taskId,supervisorUrl,workers}={}){
+  async agentTaskStart({taskId,supervisorUrl,supervisor,workers}={}){
     await agentTasks.ready();const task=agentTasks.get(taskId);if(!task)throw Error('Agent task not found.');
     if(agentTasks.activeTask(taskId))throw Error('Agent Loop is already running.');
     await storageGuard();
     const rawWorkers=Array.isArray(workers)?workers:task.links.workers;
-    const sup=supervisorUrl||task.links.supervisorUrl;
-    const links={supervisorUrl:sup,workers:rawWorkers.map(entry=>isCliEntry(entry)?normalizeWorker(entry):{type:entry?.type==='freebuff'?'freebuff':'chatgpt',url:String(entry?.url||'')})};
+    const rawSupervisor=supervisor!==undefined&&supervisor!==null?supervisor:task.links.supervisor;
+    const supUrl=supervisorUrl||task.links.supervisorUrl;
+    const supInput=supervisorTeamInput(rawSupervisor,supUrl);
+    const sup=supervisorLink(rawSupervisor,supUrl);
+    const links={supervisorUrl:isCliEntry(sup)?'':sup.url,supervisor:sup,workers:rawWorkers.map(entry=>isCliEntry(entry)?normalizeWorker(entry):{type:entry?.type==='freebuff'?'freebuff':'chatgpt',url:String(entry?.url||'')})};
     try{
       await agentTasks.assertAvailable(taskId,links);
-      const [supervisor,...prepared]=await prepareRelayTeam(sup,rawWorkers);
-      return await agentTasks.start(taskId,{supervisor,workers:prepared,links});
+      const [preparedSupervisor,...prepared]=await prepareRelayTeam(supInput,rawWorkers);
+      return await agentTasks.start(taskId,{supervisor:preparedSupervisor,workers:prepared,links});
     }finally{relayPreparing.clear();}
   },
   async agentTaskPause({taskId}){return agentTasks.pause(taskId);},
@@ -1381,10 +1406,11 @@ const handlers = {
     await storageGuard();
     const rawWorkers=Array.isArray(workers)?workers:[workers];
     const added=rawWorkers.map(entry=>isCliEntry(entry)?normalizeWorker(entry):{type:entry?.type==='freebuff'?'freebuff':'chatgpt',url:String(entry?.url||'')});
-    const nextLinks={supervisorUrl:current.supervisor.url,workers:[...task.links.workers,...added]};
+    const supLinks=task.links.supervisor||supervisorLinkEntry(current.supervisor);
+    const nextLinks={supervisorUrl:task.links.supervisorUrl||'',supervisor:supLinks,workers:[...task.links.workers,...added]};
     try{
       await agentTasks.assertAvailable(taskId,nextLinks);
-      const [, ...prepared]=await prepareRelayTeam(current.supervisor.url,rawWorkers,current.supervisor);
+      const [, ...prepared]=await prepareRelayTeam(supervisorLinkEntry(current.supervisor),rawWorkers,current.supervisor);
       return await agentTasks.addWorkers(taskId,prepared,nextLinks);
     }finally{relayPreparing.clear();}
   },

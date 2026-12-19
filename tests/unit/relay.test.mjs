@@ -630,6 +630,41 @@ test('two native OpenCode workers run in parallel and persist independent comple
   await relay.stop();
 });
 
+test('CLI Supervisor (Claude) runs through the shared job lifecycle, dispatches to a CLI worker and resumes its session',async()=>{
+  const sup={type:'claude',targetId:'claude',provider:'claude',id:'sup1',workerId:'sup1',conversationId:'claude:sup1',url:'claude://worker/sup1',model:'sonnet',projectDir:'C:/work',sessionId:'ses-sup-prev'};
+  const oc={type:'opencode',targetId:'opencode',provider:'opencode',id:'oc1',conversationId:'opencode:oc1',url:'opencode://worker/oc1',model:'opencode/x',projectDir:'C:/work'};
+  const starts=[],stored=[],cancels=[],pending=new Map();let state=null,seq=0;
+  const relay=createRelay({load:async()=>state,save:async r=>{state=structuredClone(r);},agent:async()=>null,check:async()=>null,gate:async()=>({}),sample:async()=>({status:'READY'}),
+    send:async()=>{throw Error('no browser send');},capture:async()=>null,storeReply:async(id,r)=>stored.push([id,r]),seenReply:async()=>false,cancelSend:()=>{},
+    newAttemptId:()=>'attempt-'+(++seq),
+    opencodeStart:async(peer,prompt,attemptId)=>{starts.push({id:peer.id,prompt,attemptId,session:peer.lastJob?.sessionId||peer.sessionId||null});return {status:'accepted',jobId:attemptId};},
+    opencodeAwait:(peer,jobId)=>{assert.equal(peer.type==='claude'||peer.type==='opencode'||peer.targetId==='claude'||peer.targetId==='opencode',true);return new Promise(resolve=>pending.set(jobId,resolve));},
+    opencodeCancel:async peer=>{cancels.push(peer.id);},opencodeRecover:async()=>null,settleMs:1,schedule:()=>0,unschedule:()=>{}});
+  const tick=()=>new Promise(r=>setImmediate(r));
+  const waitFor=async(fn,label)=>{for(let i=0;i<100;i++){if(fn())return;await tick();}throw Error('Timed out: '+label);};
+  const reply=(jobId,text,sessionId)=>{assert.ok(pending.has(jobId),'pending CLI job '+jobId);const resolve=pending.get(jobId);pending.delete(jobId);resolve({id:jobId,status:'completed',reply:text,turnKey:'tk-'+jobId,sessionId});};
+  await relay.start(sup,[oc]);
+  await waitFor(()=>pending.has(starts[0]?.attemptId),'supervisor kickoff job');
+  assert.equal(starts[0].id,'sup1');
+  assert.match(starts[0].prompt,/You are the Supervisor/);
+  assert.equal(starts[0].session,'ses-sup-prev','previous Claude supervisor session resumed');
+  reply(starts[0].attemptId,JSON.stringify({action:'dispatch',tasks:[{workerId:'oc1',text:'Do CLI work'}]}),'ses-sup-1');
+  await waitFor(()=>pending.has(starts[1]?.attemptId),'worker job');
+  assert.deepEqual([starts[1].id,starts[1].prompt],['oc1','Do CLI work']);
+  assert.equal(starts[1].session,null);
+  reply(starts[1].attemptId,'CLI worker done','ses-oc-1');
+  await waitFor(()=>pending.has(starts[2]?.attemptId),'report to supervisor');
+  assert.equal(starts[2].id,'sup1');
+  assert.ok(starts[2].prompt.includes('Worker oc1:\n')&&starts[2].prompt.includes('CLI worker done'));
+  assert.equal(starts[2].session,'ses-sup-1','new Claude supervisor session id is reused');
+  assert.ok(stored.some(([id,r])=>id==='oc1'&&r.text==='CLI worker done'&&r.sessionId==='ses-oc-1'));
+  assert.equal(relay.snapshot().supervisor.lastJob.sessionId,'ses-sup-1');
+  reply(starts[2].attemptId,'DRVO_DONE','ses-sup-2');
+  await waitFor(()=>relay.snapshot()?.status==='completed','completion');
+  assert.equal(state.rounds,1);
+  assert.ok(cancels.includes('sup1'));
+});
+
 test('restart marks an OpenCode send without a backend receipt as blocked and never resends',async()=>{
   const lane=p=>({...p,phase:'idle',queue:[],reason:null,generationSeen:false});
   const oc=lane({type:'opencode',targetId:'opencode',id:'oc1',conversationId:'opencode:oc1',url:'opencode://worker/oc1'});

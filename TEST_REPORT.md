@@ -1,5 +1,12 @@
 # Test Report - DRVO Agent Control 0.6.1
 
+## Selectable Supervisor (v0.7.3)
+
+- The Supervisor row in Agent Loop now accepts any supported type: ChatGPT, Freebuff, OpenCode, Kilo or Claude. CLI Supervisors use a project folder, model and the existing shared CLI job lifecycle; chat Supervisors keep URL links. Legacy `supervisorUrl` tasks still load and new links store `supervisor` too.
+- Backend bridge changes: `prepareRelayTeam`, `relayStart`, `agentTaskStart`, `relayAddWorkers`, `agentTaskAddWorkers` accept CLI Supervisor descriptors and mix CLI with chat peers; task link normalization reserves a CLI Supervisor project directory.
+- New unit coverage: CLI Supervisor resuming its session, dispatching to a CLI worker, receiving the worker report and completing on DRVO_DONE (`tests/unit/relay.test.mjs`); CLI Supervisor link normalization, link keys and cross-task project conflict (`tests/unit/agent-tasks.test.mjs`). E2E: Agent Loop UI test saves and reloads a Claude Supervisor (default `sonnet`, changed to `opus`) and hides the chat URL row.
+- Local checks: unit 322/322, `build:release` 0.7.3, full `npm test` (browser, conversation, Auto Continue, e2e and release check) run before handoff. Live Claude Supervisor run is not exercised by local fixtures; the CLI login itself was verified separately.
+
 ## Claude Code CLI Worker (v0.7.2 / backend 0.3.14)
 
 - Added a Claude Code CLI provider (`backend/src/claude.ts`) on the shared durable CLI job lifecycle: `POST/GET /claude/jobs`, `/claude/pick-directory`, `/claude/worktrees/cleanup`, ext-role only, with the same receipts, cancellation, restart, rate-limit and per-Worker worktree/branch rules.
