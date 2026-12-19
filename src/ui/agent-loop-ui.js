@@ -8,22 +8,27 @@ const DEFAULT_MODELS={opencode:'opencode/deepseek-v4.1-flash-free',kilo:'kilo/up
 const PROVIDER_NAMES={opencode:'OpenCode',kilo:'Kilo',claude:'Claude'};
 const taskId=new URLSearchParams(location.search).get('task')||null;
 let state=null,busy=false,loaded=false,enabled=false,rows=[],writeTail=Promise.resolve(),refreshToken=0,taskMeta=null;
+const emptySupervisor=()=>({type:'chatgpt',url:'',projectDir:'',model:'',sessionId:null,workerId:null,peerId:null});
+let sup=emptySupervisor();
 const running=()=>state?.status==='running';
 const peers=()=>state?.workers|| (state?.worker?[state.worker]:[]);
 const isCliType=t=>CLI_TYPES.includes(t);
 const isOC=p=>isCliType(p?.targetId)||isCliType(p?.type);
 const providerOf=p=>{const v=p?.targetId||p?.type;return isCliType(v)?v:'opencode';};
+const supIsCli=()=>isCliType(sup.type);
+const supEntry=()=>{if(supIsCli()){const entry={type:sup.type,projectDir:String(sup.projectDir||'').trim(),model:String(sup.model||DEFAULT_MODELS[sup.type]||'').trim()};if(sup.sessionId)entry.sessionId=sup.sessionId;if(sup.workerId)entry.workerId=sup.workerId;return entry;}return {type:sup.type==='freebuff'?'freebuff':'chatgpt',url:String(sup.url||'').trim()};};
+const supLinks=()=>({supervisorUrl:supIsCli()?'':String(sup.url||'').trim(),supervisor:supEntry()});
 const rowId=()=>crypto.randomUUID();
 async function call(type,args={}){const r=await chrome.runtime.sendMessage({type,...args});if(!r?.ok)throw Error(r?.error||'DRVO is not available.');return r.data;}
 function workerEntry(r){
   if(isCliType(r.type)){const entry={type:r.type,projectDir:String(r.projectDir||'').trim(),model:String(r.model||DEFAULT_MODELS[r.type]||'').trim()};if(r.sessionId)entry.sessionId=r.sessionId;if(r.workerId)entry.workerId=r.workerId;return entry;}
   return r.url.trim();
 }
-function linksValue(){return {supervisorUrl:$('supervisor').value,workers:rows.map(r=>isCliType(r.type)
+function linksValue(){const supLink=supLinks();return {supervisorUrl:supLink.supervisorUrl,supervisor:supLink.supervisor,workers:rows.map(r=>isCliType(r.type)
   ? {type:r.type,url:'',projectDir:r.projectDir||'',model:r.model||DEFAULT_MODELS[r.type],...(r.sessionId?{sessionId:r.sessionId}:{}),...(r.workerId?{workerId:r.workerId}:{})}
   : {type:r.type||'chatgpt',url:r.url}),workerUrls:rows.filter(r=>!isCliType(r.type)&&r.url).map(r=>r.url)};}
 function save(){if(!loaded)return;if(taskId&&running())return;const value=linksValue();writeTail=writeTail.catch(()=>{}).then(()=>taskId
-  ? call('agentTaskUpdate',{taskId,patch:{supervisorUrl:value.supervisorUrl,workers:value.workers}})
+  ? call('agentTaskUpdate',{taskId,patch:{supervisorUrl:value.supervisorUrl,supervisor:value.supervisor,workers:value.workers}})
   : chrome.storage.local.set({[KEY]:value}));writeTail.catch(showError);}
 function saveMeta(patch){if(!loaded||!taskId)return;writeTail=writeTail.catch(()=>{}).then(()=>call('agentTaskUpdate',{taskId,patch}));writeTail.catch(showError);}
 function showError(e){$('error').hidden=false;$('error').textContent=String(e?.message||e);}
@@ -33,9 +38,34 @@ function phase(p){if(!p)return 'Ready';if(p.phase==='blocked')return 'Needs revi
 function match(url){return peers().find(p=>!isOC(p)&&sameConversation(p.url,url));}
 function peerFor(r){if(!running())return null;return isCliType(r.type)?peers().find(p=>isOC(p)&&p.id===r.peerId)||null:match(r.url)||null;}
 function addRow(url='',type='chatgpt',projectDir='',sessionId=null,workerId=null,model=null){rows.push({key:rowId(),type,url,projectDir,sessionId,workerId,model:model||(isCliType(type)?DEFAULT_MODELS[type]:null),peerId:null});}
+function loadSupervisorEntry(entry,url='',peer=null){
+  if(entry&&isCliType(entry.type)){sup={type:entry.type,url:'',projectDir:String(entry.projectDir||''),model:String(entry.model||DEFAULT_MODELS[entry.type]||''),sessionId:typeof entry.sessionId==='string'?entry.sessionId:null,workerId:typeof entry.workerId==='string'?entry.workerId:null,peerId:null};}
+  else if(entry&&typeof entry==='object'){sup={...emptySupervisor(),type:entry.type==='freebuff'?'freebuff':'chatgpt',url:String(entry.url||url||'')};}
+  else if(peer&&isOC(peer)){const type=providerOf(peer);sup={type,url:'',projectDir:String(peer.projectDir||''),model:String(peer.model||DEFAULT_MODELS[type]||''),sessionId:peer.lastJob?.sessionId||peer.sessionId||null,workerId:peer.id||null,peerId:peer.id||null};}
+  else sup={...emptySupervisor(),type:peer?.targetId==='freebuff'?'freebuff':'chatgpt',url:String(url||peer?.url||'')};
+}
+function reconcileSupervisor(){
+  const p=state?.supervisor;if(!p)return false;let changed=false;
+  if(isOC(p)){
+    const type=providerOf(p);
+    if(sup.type!==type){sup.type=type;if(!sup.model)sup.model=DEFAULT_MODELS[type]||'';changed=true;}
+    if(p.projectDir&&sup.projectDir!==p.projectDir){sup.projectDir=p.projectDir;changed=true;}
+    if(p.model&&sup.model!==p.model){sup.model=p.model;changed=true;}
+    if(p.id&&sup.workerId!==p.id){sup.workerId=p.id;changed=true;}
+    if(p.id&&sup.peerId!==p.id){sup.peerId=p.id;changed=true;}
+    const sid=p.lastJob?.sessionId||p.sessionId||null;
+    if(sid&&sup.sessionId!==sid){sup.sessionId=sid;changed=true;}
+  }else{
+    const type=p.targetId==='freebuff'?'freebuff':'chatgpt';
+    if(sup.type!==type){sup.type=type;changed=true;}
+    if(p.url&&sup.url!==p.url){sup.url=p.url;changed=true;}
+    sup.peerId=null;
+  }
+  return changed;
+}
 function reconcile(){
   if(!running())return false;let changed=false;
-  if(state.supervisor?.url&&$('supervisor').value!==state.supervisor.url){$('supervisor').value=state.supervisor.url;changed=true;}
+  if(reconcileSupervisor())changed=true;
   for(const p of peers())if(!isOC(p)&&!rows.some(r=>!isCliType(r.type)&&sameConversation(r.url,p.url))){addRow(p.url,p.targetId==='freebuff'?'freebuff':'chatgpt');changed=true;}
   const cliRows=rows.filter(r=>isCliType(r.type)),cliPeers=peers().filter(isOC),liveIds=new Set(cliPeers.map(p=>p.id));
   for(const r of cliRows)if(r.peerId&&!liveIds.has(r.peerId)){r.peerId=null;changed=true;}
@@ -82,10 +112,24 @@ function paintRows(){const root=$('workers');root.replaceChildren();rows.forEach
   }
   box.append(heading,line);root.append(box);
 });}
+function paintSupervisor(){
+  const cli=supIsCli();
+  $('supervisor-type').value=sup.type;$('supervisor-chat').hidden=cli;$('supervisor-cli').hidden=!cli;
+  if(document.activeElement!==$('supervisor'))$('supervisor').value=sup.url||'';
+  if(document.activeElement!==$('supervisor-project'))$('supervisor-project').value=sup.projectDir||'';
+  if(document.activeElement!==$('supervisor-model'))$('supervisor-model').value=sup.model||(cli?DEFAULT_MODELS[sup.type]:'')||'';
+  $('supervisor-model').placeholder=cli?DEFAULT_MODELS[sup.type]:'';
+}
 function render(){
   const active=running();
+  paintSupervisor();
   $('enabled').textContent=enabled?'Enabled':'Disabled';$('enabled').dataset.enabled=String(enabled);
-  $('supervisor').disabled=!loaded||active||busy;$('action').textContent=active?'Stop':'Start';$('action').dataset.running=String(active);$('action').disabled=busy||!loaded||(!active&&!enabled);$('add-worker').disabled=busy||!loaded;
+  $('supervisor-type').disabled=!loaded||active||busy;$('supervisor-chat').querySelector('input').disabled=!loaded||active||busy;$('supervisor-project').disabled=!loaded||active||busy;$('supervisor-browse').disabled=!loaded||active||busy;$('supervisor-model').disabled=!loaded||active||busy;
+  $('open-supervisor').disabled=!loaded||active||busy||supIsCli();
+  const sp=active?state.supervisor:null,sb=$('supervisor-state');
+  sb.textContent=sp?phase(sp):supIsCli()?(String(sup.projectDir||'').trim()?(String(sup.model||'').trim()||DEFAULT_MODELS[sup.type]?'Ready':'Set model'):'Choose folder'):classifyUrl(String(sup.url||'').trim()).ok?'Ready':'Paste link';
+  sb.dataset.blocked=String(sp?.phase==='blocked');sb.title=sp?.reason||'';
+  $('action').textContent=active?'Stop':'Start';$('action').dataset.running=String(active);$('action').disabled=busy||!loaded||(!active&&!enabled);$('add-worker').disabled=busy||!loaded;
   const pending=rows.some(r=>isCliType(r.type)?!r.peerId:(r.url.trim()&&!match(r.url)));
   $('add-worker').textContent=active&&pending?'Add linked Worker(s) to team':'+ Add Worker';
   for(const r of rows){
@@ -109,9 +153,14 @@ function render(){
 }
 async function refresh(){if(!loaded||busy)return;const token=++refreshToken;const next=await call('relayStatus',taskId?{taskId}:undefined);if(token!==refreshToken||busy)return;state=next;if(reconcile()){paintRows();save();}render();}
 async function action(fn){if(busy||!loaded)return;busy=true;++refreshToken;clearError();render();try{await writeTail;state=await fn();reconcile();paintRows();save();await writeTail;}catch(e){showError(e);}finally{busy=false;render();void refresh().catch(showError);}}
-$('supervisor').oninput=()=>{save();render();};$('open-supervisor').onclick=()=>open($('supervisor').value).catch(showError);
+$('supervisor-type').onchange=()=>{sup.type=$('supervisor-type').value;sup.sessionId=null;sup.workerId=null;sup.peerId=null;if(supIsCli()&&!sup.model)sup.model=DEFAULT_MODELS[sup.type]||'';paintSupervisor();save();render();};
+$('supervisor').oninput=()=>{sup.url=$('supervisor').value;save();render();};
+$('supervisor-project').oninput=()=>{if(sup.projectDir!==$('supervisor-project').value){sup.sessionId=null;sup.workerId=null;sup.peerId=null;}sup.projectDir=$('supervisor-project').value;save();render();};
+$('supervisor-model').oninput=()=>{sup.model=$('supervisor-model').value;save();render();};
+$('supervisor-browse').onclick=async()=>{try{const result=await call('opencodePickDirectory',{start:String(sup.projectDir||'').trim(),provider:sup.type});if(result?.path&&result.path!==sup.projectDir){sup.projectDir=result.path;sup.sessionId=null;sup.workerId=null;sup.peerId=null;paintSupervisor();save();render();}}catch(e){showError(e);}};
+$('open-supervisor').onclick=()=>open(sup.url).catch(showError);
 $('add-worker').onclick=()=>{if(running()){const pending=rows.filter(r=>isCliType(r.type)?!r.peerId:(r.url.trim()&&!match(r.url)));if(pending.length){void action(()=>call('relayAddWorkers',{workerUrls:pending.map(workerEntry),...(taskId?{taskId}:{})}));return;}}addRow();paintRows();save();render();const last=rows.at(-1);document.querySelector(isCliType(last.type)?'[data-opencode-project="'+last.key+'"]':'[data-worker="'+last.key+'"]')?.focus();};
-$('loop').onsubmit=e=>{e.preventDefault();const workers=rows.filter(r=>isCliType(r.type)||r.url.trim()).map(workerEntry);void action(()=>running()?call('relayStop',taskId?{taskId}:undefined):call('relayStart',{supervisorUrl:$('supervisor').value.trim(),workerUrls:workers,...(taskId?{taskId}:{})}));};
+$('loop').onsubmit=e=>{e.preventDefault();if(!running()&&!supIsCli()&&!classifyUrl(String(sup.url||'').trim()).ok){showError(Error('Enter a valid Supervisor conversation URL.'));return;}const workers=rows.filter(r=>isCliType(r.type)||r.url.trim()).map(workerEntry);const s=supLinks();void action(()=>running()?call('relayStop',taskId?{taskId}:undefined):call('relayStart',{supervisorUrl:s.supervisorUrl,supervisor:s.supervisor,workerUrls:workers,...(taskId?{taskId}:{})}));};
 
 // ---------- task details (task mode only) ----------
 function fillBusinessOptions(value){
@@ -164,22 +213,22 @@ if(taskId){
     $('task-priority').value=['low','normal','high'].includes(task.priority)?task.priority:'normal';
     $('task-notes').value=task.notes||'';
     renderLog(task);
-    $('supervisor').value=task.links?.supervisorUrl||'';
+    loadSupervisorEntry(task.links?.supervisor,task.links?.supervisorUrl||'',state?.supervisor);
     const stored=task.links?.workers||[];
     if(stored.length)for(const w of stored){const type=isCliType(w.type)?w.type:(w.type==='freebuff'?'freebuff':'chatgpt');addRow(isCliType(type)?'':String(w.url||''),type,isCliType(type)?String(w.projectDir||''):'',isCliType(type)&&typeof w.sessionId==='string'?w.sessionId:null,isCliType(type)&&typeof w.workerId==='string'?w.workerId:null,isCliType(type)&&typeof w.model==='string'?w.model:null);}
     if(!rows.length)addRow();
     state=await call('relayStatus',{taskId});
-    const changed=reconcile();loaded=true;paintRows();if(changed)save();render();void refresh().catch(showError);
+    const changed=reconcile();loaded=true;paintSupervisor();paintRows();if(changed)save();render();void refresh().catch(showError);
   }catch(e){showError(e);}})();
 }else{
   chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes['agentLoop.v2'])void refresh().catch(showError);if(area==='local'&&changes.settings){enabled=!!changes.settings.newValue?.liveEnabled;render();}});
   chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&Object.keys(changes).some(k=>k.startsWith('agentLoop.run.')))void refresh().catch(showError);});
   (async()=>{try{const data=await chrome.storage.local.get([KEY,'settings']);enabled=!!data.settings?.liveEnabled;state=await call('relayStatus');const config=data[KEY];
-    $('supervisor').value=config?.supervisorUrl||state?.supervisor?.url||'';
+    loadSupervisorEntry(config?.supervisor,config?.supervisorUrl||state?.supervisor?.url||'',state?.supervisor);
     const stored=config?.workers|| (config?.workerUrls||[]).map(url=>({type:'chatgpt',url}));
     if(stored.length)for(const w of stored){const type=isCliType(w.type)?w.type:(w.type==='freebuff'?'freebuff':'chatgpt');addRow(isCliType(type)?'':String(w.url||''),type,isCliType(type)?String(w.projectDir||''):'',isCliType(type)&&typeof w.sessionId==='string'?w.sessionId:null,isCliType(type)&&typeof w.workerId==='string'?w.workerId:null,isCliType(type)&&typeof w.model==='string'?w.model:null);}
     else for(const p of peers()){const type=isOC(p)?providerOf(p):(p.targetId==='freebuff'?'freebuff':'chatgpt');addRow(isOC(p)?'':p.url,type,isOC(p)?String(p.projectDir||''):'',isOC(p)&&typeof p.sessionId==='string'?p.sessionId:null,isOC(p)&&typeof p.id==='string'?p.id:null,isOC(p)&&typeof p.model==='string'?p.model:null);}
     if(!rows.length)addRow();
-    const changed=reconcile();loaded=true;paintRows();if(changed)save();render();void refresh().catch(showError);
+    const changed=reconcile();loaded=true;paintSupervisor();paintRows();if(changed)save();render();void refresh().catch(showError);
   }catch(e){showError(e);}})();
 }

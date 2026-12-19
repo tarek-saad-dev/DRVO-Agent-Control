@@ -412,7 +412,32 @@ test('bounded recovery stops retrying and marks the lane for review after the li
 test('normalizeLinks keeps custom businesses and supported worker shapes', () => {
   const links = normalizeLinks({ supervisorUrl: ' u ', workers: [{ type: 'freebuff', url: 'https://freebuff.com/?thread=x' }, { type: 'kilo', projectDir: 'C:/p', model: 'kilo/x' }, { type: 'chatgpt', url: 'https://chatgpt.com/c/' + conv(1) }] });
   assert.equal(links.supervisorUrl, 'u');
+  assert.equal(links.supervisor.type, 'chatgpt');
   assert.equal(links.workers.length, 3);
   assert.equal(links.workers[1].type, 'kilo');
   assert.equal(links.workers[1].projectDir, 'C:/p');
+});
+
+test('CLI providers can be Supervisor or Worker and reserve their project directory', async () => {
+  const links = normalizeLinks({ supervisorUrl: 'stale', supervisor: { type: 'claude', projectDir: 'C:/repos/app', model: 'opus' }, workers: [{ type: 'opencode', projectDir: 'C:/repos/other' }] });
+  assert.equal(links.supervisorUrl, '');
+  assert.equal(links.supervisor.type, 'claude');
+  assert.equal(links.supervisor.projectDir, 'C:/repos/app');
+  assert.equal(links.supervisor.model, 'opus');
+  const keys = [...linkKeys(links)];
+  assert.ok(keys.includes('project:c:/repos/app'), 'CLI supervisor project dir is a link key');
+  assert.ok(keys.includes('project:c:/repos/other'), 'CLI worker project dir is a link key');
+  const w = setup();
+  const worker = w.peer('cw', 51);
+  const task = await w.manager.create({ name: 'Claude supervisor', links });
+  assert.equal(task.links.supervisor.type, 'claude');
+  assert.equal(task.supervisorUrl, '');
+  const sup = w.peer('cs', 52, { targetId: 'claude', type: 'claude', conversationId: 'claude:cs', url: 'claude://worker/cs', projectDir: 'C:/repos/app', model: 'opus' });
+  const cliWorker = w.peer('cw', 53, { targetId: 'opencode', type: 'opencode', conversationId: 'opencode:cw', url: 'opencode://worker/cw', projectDir: 'C:/repos/other' });
+  await w.manager.start(task.id, { supervisor: sup, workers: [cliWorker], links });
+  assert.equal(w.manager.isSupervisor('cs'), true);
+  assert.equal(w.manager.isSupervisor('cw'), false);
+  const other = await w.manager.create({ name: 'Other', links: { supervisorUrl: worker.url, workers: [] } });
+  await assert.rejects(() => w.manager.assertAvailable(other.id, { supervisor: { type: 'claude', projectDir: 'C:/repos/app', model: 'opus' }, workers: [] }), /local project directory is already used/);
+  await w.manager.stop(task.id);
 });

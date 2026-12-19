@@ -34,13 +34,29 @@ export function normalizeWorker(worker) {
   return { type, url: String(worker.url || '').trim() };
 }
 
+export function normalizeSupervisor(supervisor) {
+  if (!supervisor || typeof supervisor !== 'object') return null;
+  const worker = normalizeWorker(supervisor);
+  return worker;
+}
+
 export function normalizeLinks(links = {}) {
   const workers = Array.isArray(links?.workers)
     ? links.workers.map(normalizeWorker).filter(Boolean)
     : Array.isArray(links?.workerUrls)
       ? links.workerUrls.map((url) => normalizeWorker({ type: 'chatgpt', url })).filter(Boolean)
       : [];
-  return { supervisorUrl: String(links?.supervisorUrl || '').trim(), workers };
+  let supervisorUrl = String(links?.supervisorUrl || '').trim();
+  let supervisor = normalizeSupervisor(links?.supervisor);
+  if (supervisor && isCli(supervisor.type)) {
+    supervisorUrl = '';
+  } else if (supervisor) {
+    supervisorUrl = supervisor.url || supervisorUrl;
+  } else if (supervisorUrl) {
+    const type = classifyUrl(supervisorUrl).targetId === 'freebuff' ? 'freebuff' : 'chatgpt';
+    supervisor = { type, url: supervisorUrl };
+  }
+  return { supervisorUrl, supervisor, workers };
 }
 
 const conversationKey = (worker) => {
@@ -60,9 +76,13 @@ const projectKey = (worker) => {
 /** Keys that must not be used by two active tasks at the same time. */
 export function linkKeys(links) {
   const out = new Set();
-  const { supervisorUrl, workers } = normalizeLinks(links);
-  const supervisor = classifyUrl(supervisorUrl);
-  if (supervisor.ok) out.add(`conversation:${supervisor.canonicalUrl}`);
+  const { supervisor, workers } = normalizeLinks(links);
+  if (supervisor) {
+    const chat = isCli(supervisor.type) ? null : classifyUrl(supervisor.url);
+    if (chat?.ok) out.add(`conversation:${chat.canonicalUrl}`);
+    const p = projectKey(supervisor);
+    if (p) out.add(p);
+  }
   for (const w of workers) {
     const c = conversationKey(w);
     if (c) out.add(c);
@@ -75,15 +95,17 @@ export function linkKeys(links) {
 const configuredWorkers = (workers) => (Array.isArray(workers) ? workers : []).filter((w) =>
   isCli(w?.type) ? !!String(w.projectDir || '').trim() : !!classifyUrl(String(w?.url || '')).ok);
 
-function freshTask({ id, name, business, priority, notes, supervisorUrl, workers }, now) {
+function freshTask({ id, name, business, priority, notes, supervisorUrl, supervisor, workers }, now) {
+  const links = normalizeLinks({ supervisorUrl, supervisor, workers });
   return {
     id: typeof id === 'string' && id ? id : randomId(),
     name: text(name, 120) || 'New Task',
     business: text(business, 80) || TASK_BUSINESSES[0],
     priority: TASK_PRIORITIES.includes(priority) ? priority : 'normal',
     notes: String(notes ?? '').slice(0, 20000),
-    supervisorUrl: String(supervisorUrl || '').trim(),
-    workers: normalizeLinks({ workers }).workers.length ? normalizeLinks({ workers }).workers : [{ type: 'chatgpt', url: '' }],
+    supervisorUrl: links.supervisorUrl,
+    supervisor: links.supervisor,
+    workers: links.workers.length ? links.workers : [{ type: 'chatgpt', url: '' }],
     archived: false,
     paused: false,
     startedAt: null,
@@ -198,7 +220,8 @@ export function createTaskManager({ store, relayFactory, log = async () => {}, n
       elapsedMs,
       notes: task.notes || '',
       supervisorUrl: task.supervisorUrl || '',
-      links: normalizeLinks({ supervisorUrl: task.supervisorUrl, workers: task.workers }),
+      supervisor: task.supervisor || null,
+      links: normalizeLinks({ supervisorUrl: task.supervisorUrl, supervisor: task.supervisor, workers: task.workers }),
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
     };
@@ -210,6 +233,7 @@ export function createTaskManager({ store, relayFactory, log = async () => {}, n
     try { legacy = await store.loadLegacy?.(); } catch { legacy = null; }
     if (!legacy || (!legacy.links && !legacy.run)) return;
     const links = normalizeLinks(legacy.links || {
+      supervisor: legacy.run?.supervisor ? { type: legacy.run.supervisor.targetId || legacy.run.supervisor.type || 'chatgpt', url: legacy.run.supervisor.url, ...(isCli(legacy.run?.supervisor?.targetId) || isCli(legacy.run?.supervisor?.type) ? { projectDir: legacy.run.supervisor.projectDir, model: legacy.run.supervisor.model, ...(legacy.run.supervisor.sessionId ? { sessionId: legacy.run.supervisor.sessionId } : {}), ...(legacy.run.supervisor.id ? { workerId: legacy.run.supervisor.id } : {}) } : {}) } : null,
       supervisorUrl: legacy.run?.supervisor?.url || '',
       workers: Array.isArray(legacy.run?.workers) ? legacy.run.workers.map((w) => ({ type: w.targetId || w.type || 'chatgpt', url: w.url })) : [],
     });
@@ -220,6 +244,7 @@ export function createTaskManager({ store, relayFactory, log = async () => {}, n
       priority: 'normal',
       notes: '',
       supervisorUrl: links.supervisorUrl || legacy.run?.supervisor?.url || '',
+      supervisor: links.supervisor,
       workers: links.workers.length ? links.workers : [{ type: 'chatgpt', url: '' }],
     }, now());
     tasks[task.id] = task;
@@ -235,6 +260,9 @@ export function createTaskManager({ store, relayFactory, log = async () => {}, n
     for (const [id, task] of Object.entries(tasks)) {
       task.id = id;
       task.workers = normalizeLinks({ workers: task.workers }).workers.length ? normalizeLinks({ workers: task.workers }).workers : [{ type: 'chatgpt', url: '' }];
+      const migratedLinks = normalizeLinks({ supervisorUrl: task.supervisorUrl, supervisor: task.supervisor, workers: task.workers });
+      task.supervisorUrl = migratedLinks.supervisorUrl;
+      task.supervisor = migratedLinks.supervisor;
       task.log = Array.isArray(task.log) ? task.log.slice(-TASK_LOG_LIMIT) : [];
       task.elapsedMs = typeof task.elapsedMs === 'number' ? task.elapsedMs : 0;
     }
@@ -264,7 +292,7 @@ export function createTaskManager({ store, relayFactory, log = async () => {}, n
     for (const other of Object.values(tasks)) {
       if (other.id === taskId || other.archived) continue;
       if (statusOf(other) !== 'running' && statusOf(other) !== 'paused' && statusOf(other) !== 'needs-attention') continue;
-      const used = linkKeys({ supervisorUrl: other.supervisorUrl, workers: other.workers });
+      const used = linkKeys({ supervisorUrl: other.supervisorUrl, supervisor: other.supervisor, workers: other.workers });
       for (const key of used) {
         if (wanted.has(key)) {
           const label = key.startsWith('project:') ? 'local project directory' : 'conversation';
@@ -280,6 +308,7 @@ export function createTaskManager({ store, relayFactory, log = async () => {}, n
     if (input.links) {
       const links = normalizeLinks(input.links);
       task.supervisorUrl = links.supervisorUrl;
+      task.supervisor = links.supervisor;
       task.workers = links.workers.length ? links.workers : task.workers;
     }
     tasks[task.id] = task;
@@ -306,13 +335,17 @@ export function createTaskManager({ store, relayFactory, log = async () => {}, n
     const task = requireTask(id);
     const relay = relays.get(id);
     const active = !!relay?.active();
-    if ('supervisorUrl' in patch || 'workers' in patch || 'links' in patch) {
+    if ('supervisorUrl' in patch || 'supervisor' in patch || 'workers' in patch || 'links' in patch) {
       if (active) throw Error('Stop the task before changing its team.');
       const links = 'links' in patch ? normalizeLinks(patch.links) : normalizeLinks({
         supervisorUrl: 'supervisorUrl' in patch ? patch.supervisorUrl : task.supervisorUrl,
+        supervisor: 'supervisor' in patch ? patch.supervisor : task.supervisor,
         workers: 'workers' in patch ? patch.workers : task.workers,
       });
-      if ('supervisorUrl' in patch || 'links' in patch) task.supervisorUrl = links.supervisorUrl;
+      if ('supervisorUrl' in patch || 'supervisor' in patch || 'links' in patch) {
+        task.supervisorUrl = links.supervisorUrl;
+        task.supervisor = links.supervisor;
+      }
       if ('workers' in patch || 'links' in patch) task.workers = links.workers.length ? links.workers : [{ type: 'chatgpt', url: '' }];
     }
     if ('name' in patch) { const name = text(patch.name, 120); if (name) task.name = name; }
@@ -334,6 +367,7 @@ export function createTaskManager({ store, relayFactory, log = async () => {}, n
       priority: source.priority,
       notes: source.notes,
       supervisorUrl: source.supervisorUrl,
+      supervisor: source.supervisor,
       workers: source.workers,
     }, now());
     tasks[copy.id] = copy;
@@ -361,10 +395,10 @@ export function createTaskManager({ store, relayFactory, log = async () => {}, n
   async function applyLinks(task, links) {
     if (!links) return;
     const normalized = normalizeLinks(links);
-    if (normalized.supervisorUrl) task.supervisorUrl = normalized.supervisorUrl;
+    if (normalized.supervisor) { task.supervisorUrl = normalized.supervisorUrl; task.supervisor = normalized.supervisor; }
     if (normalized.workers.length) task.workers = normalized.workers;
     task.updatedAt = now();
-    await store.saveLegacyLinks?.(normalizeLinks({ supervisorUrl: task.supervisorUrl, workers: task.workers })).catch(() => {});
+    await store.saveLegacyLinks?.(normalizeLinks({ supervisorUrl: task.supervisorUrl, supervisor: task.supervisor, workers: task.workers })).catch(() => {});
   }
 
   async function start(id, { supervisor, workers, links } = {}) {
@@ -372,7 +406,7 @@ export function createTaskManager({ store, relayFactory, log = async () => {}, n
     const task = requireTask(id);
     const relay = relayFor(id);
     if (relay.active()) throw Error('Agent Loop is already running.');
-    await assertAvailable(id, links || { supervisorUrl: task.supervisorUrl, workers: task.workers });
+    await assertAvailable(id, links || { supervisorUrl: task.supervisorUrl, supervisor: task.supervisor, workers: task.workers });
     await applyLinks(task, links);
     task.paused = false;
     task.startedAt = now();
@@ -388,7 +422,7 @@ export function createTaskManager({ store, relayFactory, log = async () => {}, n
     const task = requireTask(id);
     const relay = relayFor(id);
     if (!relay.active()) throw Error('Agent Loop is not running.');
-    await assertAvailable(id, links || { supervisorUrl: task.supervisorUrl, workers: task.workers });
+    await assertAvailable(id, links || { supervisorUrl: task.supervisorUrl, supervisor: task.supervisor, workers: task.workers });
     await applyLinks(task, links);
     const snap = await relay.addWorkers(preparedWorkers);
     await addLog(id, 'relay.workers-added', `Workers added to “${task.name}”`);
@@ -464,7 +498,7 @@ export function createTaskManager({ store, relayFactory, log = async () => {}, n
   function get(id) {
     const task = tasks[id];
     if (!task) return null;
-    return { ...summarize(task), log: clone(task.log || []).slice(-50).reverse(), links: normalizeLinks({ supervisorUrl: task.supervisorUrl, workers: task.workers }), snapshot: snapshotRaw(id) };
+    return { ...summarize(task), log: clone(task.log || []).slice(-50).reverse(), links: normalizeLinks({ supervisorUrl: task.supervisorUrl, supervisor: task.supervisor, workers: task.workers }), snapshot: snapshotRaw(id) };
   }
 
   const taskOfAgent = (agentId) => {
@@ -498,7 +532,7 @@ export function createTaskManager({ store, relayFactory, log = async () => {}, n
   const isSupervisor = (agentId) => [...relays.values()].some((relay) => relay.active() && relay.snapshot()?.supervisor?.id === agentId);
   const snapshots = () => [...relays.values()].map((relay) => relay.snapshot()).filter(Boolean);
   const snapshotFor = (id) => relays.get(id)?.snapshot() || null;
-  const linksFor = (id) => tasks[id] ? normalizeLinks({ supervisorUrl: tasks[id].supervisorUrl, workers: tasks[id].workers }) : null;
+  const linksFor = (id) => tasks[id] ? normalizeLinks({ supervisorUrl: tasks[id].supervisorUrl, supervisor: tasks[id].supervisor, workers: tasks[id].workers }) : null;
   const activeTask = (id) => !!relays.get(id)?.active();
   const stopAgent = (agentId, reason) => { const id = taskOfAgent(agentId); return id ? stop(id, reason) : null; };
 

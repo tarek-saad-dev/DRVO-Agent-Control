@@ -23,11 +23,11 @@ const formatWhen = (at) => {
   return new Date(at).toLocaleDateString();
 };
 const statusLabel = (s) => ({ idle: 'Idle', running: 'Running', paused: 'Paused', completed: 'Completed', stopped: 'Stopped', 'needs-attention': 'Needs Attention' }[s] || s);
+const isReadyLink = (w) => !!w && (['opencode', 'kilo', 'claude'].includes(w.type) ? !!String(w.projectDir || '').trim() : !!String(w.url || '').trim());
 const hasLinks = (t) => {
   const links = t.links || {};
-  const workers = links.workers || [];
-  const readyWorker = workers.some((w) => ['opencode', 'kilo', 'claude'].includes(w.type) ? !!String(w.projectDir || '').trim() : !!String(w.url || '').trim());
-  return !!String(links.supervisorUrl || '').trim() && readyWorker;
+  const readySupervisor = links.supervisor ? isReadyLink(links.supervisor) : !!String(links.supervisorUrl || '').trim();
+  return readySupervisor && (links.workers || []).some(isReadyLink);
 };
 
 function renderFilters() {
