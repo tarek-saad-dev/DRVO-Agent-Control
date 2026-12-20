@@ -25,6 +25,14 @@ const ALL_TARGETS = [
     conversationQuery: { name: 'thread', pattern: /^[A-Za-z0-9_-]{1,120}$/ },
   },
   {
+    id: 'gemini',
+    label: 'Gemini',
+    live: true,
+    match: (u) => u.protocol === 'https:' && u.hostname === 'gemini.google.com',
+    // /app/<hex id>. A new chat at /app (no id yet) is not a bindable conversation.
+    conversationPath: /^\/app\/([a-f0-9]{8,64})$/i,
+  },
+  {
     id: 'mock',
     label: 'Local mock',
     live: false,

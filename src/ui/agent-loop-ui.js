@@ -13,10 +13,11 @@ let sup=emptySupervisor();
 const running=()=>state?.status==='running';
 const peers=()=>state?.workers|| (state?.worker?[state.worker]:[]);
 const isCliType=t=>CLI_TYPES.includes(t);
+const chatType=v=>v==='freebuff'||v==='gemini'?v:'chatgpt';
 const isOC=p=>isCliType(p?.targetId)||isCliType(p?.type);
 const providerOf=p=>{const v=p?.targetId||p?.type;return isCliType(v)?v:'opencode';};
 const supIsCli=()=>isCliType(sup.type);
-const supEntry=()=>{if(supIsCli()){const entry={type:sup.type,projectDir:String(sup.projectDir||'').trim(),model:String(sup.model||DEFAULT_MODELS[sup.type]||'').trim()};if(sup.sessionId)entry.sessionId=sup.sessionId;if(sup.workerId)entry.workerId=sup.workerId;return entry;}return {type:sup.type==='freebuff'?'freebuff':'chatgpt',url:String(sup.url||'').trim()};};
+const supEntry=()=>{if(supIsCli()){const entry={type:sup.type,projectDir:String(sup.projectDir||'').trim(),model:String(sup.model||DEFAULT_MODELS[sup.type]||'').trim()};if(sup.sessionId)entry.sessionId=sup.sessionId;if(sup.workerId)entry.workerId=sup.workerId;return entry;}return {type:chatType(sup.type),url:String(sup.url||'').trim()};};
 const supLinks=()=>({supervisorUrl:supIsCli()?'':String(sup.url||'').trim(),supervisor:supEntry()});
 const rowId=()=>crypto.randomUUID();
 async function call(type,args={}){const r=await chrome.runtime.sendMessage({type,...args});if(!r?.ok)throw Error(r?.error||'DRVO is not available.');return r.data;}
@@ -40,9 +41,9 @@ function peerFor(r){if(!running())return null;return isCliType(r.type)?peers().f
 function addRow(url='',type='chatgpt',projectDir='',sessionId=null,workerId=null,model=null){rows.push({key:rowId(),type,url,projectDir,sessionId,workerId,model:model||(isCliType(type)?DEFAULT_MODELS[type]:null),peerId:null});}
 function loadSupervisorEntry(entry,url='',peer=null){
   if(entry&&isCliType(entry.type)){sup={type:entry.type,url:'',projectDir:String(entry.projectDir||''),model:String(entry.model||DEFAULT_MODELS[entry.type]||''),sessionId:typeof entry.sessionId==='string'?entry.sessionId:null,workerId:typeof entry.workerId==='string'?entry.workerId:null,peerId:null};}
-  else if(entry&&typeof entry==='object'){sup={...emptySupervisor(),type:entry.type==='freebuff'?'freebuff':'chatgpt',url:String(entry.url||url||'')};}
+  else if(entry&&typeof entry==='object'){sup={...emptySupervisor(),type:chatType(entry.type),url:String(entry.url||url||'')};}
   else if(peer&&isOC(peer)){const type=providerOf(peer);sup={type,url:'',projectDir:String(peer.projectDir||''),model:String(peer.model||DEFAULT_MODELS[type]||''),sessionId:peer.lastJob?.sessionId||peer.sessionId||null,workerId:peer.id||null,peerId:peer.id||null};}
-  else sup={...emptySupervisor(),type:peer?.targetId==='freebuff'?'freebuff':'chatgpt',url:String(url||peer?.url||'')};
+  else sup={...emptySupervisor(),type:chatType(peer?.targetId),url:String(url||peer?.url||'')};
 }
 function reconcileSupervisor(){
   const p=state?.supervisor;if(!p)return false;let changed=false;
@@ -56,7 +57,7 @@ function reconcileSupervisor(){
     const sid=p.lastJob?.sessionId||p.sessionId||null;
     if(sid&&sup.sessionId!==sid){sup.sessionId=sid;changed=true;}
   }else{
-    const type=p.targetId==='freebuff'?'freebuff':'chatgpt';
+    const type=chatType(p.targetId);
     if(sup.type!==type){sup.type=type;changed=true;}
     if(p.url&&sup.url!==p.url){sup.url=p.url;changed=true;}
     sup.peerId=null;
@@ -66,7 +67,7 @@ function reconcileSupervisor(){
 function reconcile(){
   if(!running())return false;let changed=false;
   if(reconcileSupervisor())changed=true;
-  for(const p of peers())if(!isOC(p)&&!rows.some(r=>!isCliType(r.type)&&sameConversation(r.url,p.url))){addRow(p.url,p.targetId==='freebuff'?'freebuff':'chatgpt');changed=true;}
+  for(const p of peers())if(!isOC(p)&&!rows.some(r=>!isCliType(r.type)&&sameConversation(r.url,p.url))){addRow(p.url,chatType(p.targetId));changed=true;}
   const cliRows=rows.filter(r=>isCliType(r.type)),cliPeers=peers().filter(isOC),liveIds=new Set(cliPeers.map(p=>p.id));
   for(const r of cliRows)if(r.peerId&&!liveIds.has(r.peerId)){r.peerId=null;changed=true;}
   for(const p of cliPeers){
@@ -90,7 +91,7 @@ function paintRows(){const root=$('workers');root.replaceChildren();rows.forEach
   const heading=document.createElement('div');heading.className='worker-heading';
   const label=document.createElement('label');label.htmlFor=(cli?'project-':'worker-')+r.key;label.textContent='Worker '+(i+1);
   const type=document.createElement('select');type.className='worker-type';type.id='worker-type-'+r.key;type.dataset.workerType=r.key;type.setAttribute('aria-label',label.textContent+' type');
-  for(const [value,text] of [['chatgpt','ChatGPT'],['freebuff','Freebuff'],['opencode','OpenCode'],['kilo','Kilo'],['claude','Claude']]){const option=document.createElement('option');option.value=value;option.textContent=text;type.append(option);}
+  for(const [value,text] of [['chatgpt','ChatGPT'],['freebuff','Freebuff'],['gemini','Gemini'],['opencode','OpenCode'],['kilo','Kilo'],['claude','Claude']]){const option=document.createElement('option');option.value=value;option.textContent=text;type.append(option);}
   type.value=r.type||'chatgpt';
   type.onchange=()=>{r.type=type.value;r.sessionId=null;r.workerId=null;if(isCliType(r.type)&&!r.model)r.model=DEFAULT_MODELS[r.type];if(!running())r.peerId=null;paintRows();save();render();};
   const badge=document.createElement('span');badge.className='worker-state';badge.id='state-'+r.key;
@@ -215,7 +216,7 @@ if(taskId){
     renderLog(task);
     loadSupervisorEntry(task.links?.supervisor,task.links?.supervisorUrl||'',state?.supervisor);
     const stored=task.links?.workers||[];
-    if(stored.length)for(const w of stored){const type=isCliType(w.type)?w.type:(w.type==='freebuff'?'freebuff':'chatgpt');addRow(isCliType(type)?'':String(w.url||''),type,isCliType(type)?String(w.projectDir||''):'',isCliType(type)&&typeof w.sessionId==='string'?w.sessionId:null,isCliType(type)&&typeof w.workerId==='string'?w.workerId:null,isCliType(type)&&typeof w.model==='string'?w.model:null);}
+    if(stored.length)for(const w of stored){const type=isCliType(w.type)?w.type:chatType(w.type);addRow(isCliType(type)?'':String(w.url||''),type,isCliType(type)?String(w.projectDir||''):'',isCliType(type)&&typeof w.sessionId==='string'?w.sessionId:null,isCliType(type)&&typeof w.workerId==='string'?w.workerId:null,isCliType(type)&&typeof w.model==='string'?w.model:null);}
     if(!rows.length)addRow();
     state=await call('relayStatus',{taskId});
     const changed=reconcile();loaded=true;paintSupervisor();paintRows();if(changed)save();render();void refresh().catch(showError);
@@ -226,8 +227,8 @@ if(taskId){
   (async()=>{try{const data=await chrome.storage.local.get([KEY,'settings']);enabled=!!data.settings?.liveEnabled;state=await call('relayStatus');const config=data[KEY];
     loadSupervisorEntry(config?.supervisor,config?.supervisorUrl||state?.supervisor?.url||'',state?.supervisor);
     const stored=config?.workers|| (config?.workerUrls||[]).map(url=>({type:'chatgpt',url}));
-    if(stored.length)for(const w of stored){const type=isCliType(w.type)?w.type:(w.type==='freebuff'?'freebuff':'chatgpt');addRow(isCliType(type)?'':String(w.url||''),type,isCliType(type)?String(w.projectDir||''):'',isCliType(type)&&typeof w.sessionId==='string'?w.sessionId:null,isCliType(type)&&typeof w.workerId==='string'?w.workerId:null,isCliType(type)&&typeof w.model==='string'?w.model:null);}
-    else for(const p of peers()){const type=isOC(p)?providerOf(p):(p.targetId==='freebuff'?'freebuff':'chatgpt');addRow(isOC(p)?'':p.url,type,isOC(p)?String(p.projectDir||''):'',isOC(p)&&typeof p.sessionId==='string'?p.sessionId:null,isOC(p)&&typeof p.id==='string'?p.id:null,isOC(p)&&typeof p.model==='string'?p.model:null);}
+    if(stored.length)for(const w of stored){const type=isCliType(w.type)?w.type:chatType(w.type);addRow(isCliType(type)?'':String(w.url||''),type,isCliType(type)?String(w.projectDir||''):'',isCliType(type)&&typeof w.sessionId==='string'?w.sessionId:null,isCliType(type)&&typeof w.workerId==='string'?w.workerId:null,isCliType(type)&&typeof w.model==='string'?w.model:null);}
+    else for(const p of peers()){const type=isOC(p)?providerOf(p):chatType(p.targetId);addRow(isOC(p)?'':p.url,type,isOC(p)?String(p.projectDir||''):'',isOC(p)&&typeof p.sessionId==='string'?p.sessionId:null,isOC(p)&&typeof p.id==='string'?p.id:null,isOC(p)&&typeof p.model==='string'?p.model:null);}
     if(!rows.length)addRow();
     const changed=reconcile();loaded=true;paintSupervisor();paintRows();if(changed)save();render();void refresh().catch(showError);
   }catch(e){showError(e);}})();

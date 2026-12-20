@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Gemini</title>
+<style>
+  body { font: 14px system-ui, sans-serif; background: #131314; color: #e3e3e3; margin: 0; height: 100vh; display: flex; flex-direction: column; }
+  chat-window { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  .chat-container { flex: 1; overflow: auto; padding: 16px; }
+  .conversation-container { display: grid; gap: 10px; margin-bottom: 16px; }
+  user-query { justify-self: end; background: #333537; padding: 8px 14px; border-radius: 18px; max-width: 75%; white-space: pre-wrap; }
+  model-response { display: block; max-width: 85%; }
+  .markdown { white-space: pre-wrap; }
+  input-container { display: block; padding: 12px 16px; }
+  input-area-v2 { display: block; background: #1e1f20; border-radius: 28px; padding: 8px 12px; }
+  fieldset { border: 0; margin: 0; padding: 0; display: flex; align-items: flex-end; gap: 8px; }
+  rich-textarea { display: block; flex: 1; }
+  .ql-editor { white-space: pre-wrap; min-height: 24px; padding: 8px; outline: none; }
+  .ql-editor.ql-blank::before { content: 'Ask Gemini'; color: #888; }
+  .buttons { display: flex; gap: 4px; }
+  button { border: 0; border-radius: 50%; width: 36px; height: 36px; background: #2a2b2d; color: #e3e3e3; }
+  [role="alert"] { background: #5a2d2d; padding: 8px 16px; }
+</style>
+</head>
+<body>
+<chat-window>
+  <div class="chat-container xap-uploader-dropzone">
+    <div id="turns"></div>
+  </div>
+  <input-container>
+    <div class="input-area-container">
+      <input-area-v2>
+        <div class="input-area" data-node-type="input-area">
+          <fieldset class="input-area-fieldset">
+            <div class="text-input-field">
+              <div class="text-input-field-main-area">
+                <div class="text-input-field_textarea-inner" data-test-id="textarea-inner">
+                  <div class="textarea-wrapper" data-test-id="textarea-wrapper">
+                    <rich-textarea>
+                      <div class="ql-editor ql-blank textarea new-input-ui" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Enter a prompt for Gemini" data-placeholder="Ask Gemini"></div>
+                    </rich-textarea>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="buttons">
+              <button type="button" class="mdc-icon-button mat-mdc-icon-button" aria-haspopup="menu" aria-label="Upload &amp; tools" aria-disabled="false">+</button>
+              <span id="action-slot"></span>
+              <button type="button" class="mdc-icon-button mat-mdc-icon-button" aria-label="Dictate (^&#8679;D)" aria-disabled="false">mic</button>
+            </div>
+          </fieldset>
+        </div>
+      </input-area-v2>
+    </div>
+  </input-container>
+</chat-window>
+<script src="/gemini.js"></script>
+</body>
+</html>

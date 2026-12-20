@@ -38,7 +38,14 @@ export function attachReadinessObserver(cfg) {
     const attachments = document.querySelectorAll(S.draftAttachment.join(',') || '[data-drvo-no-match]').length;
     const files = [...document.querySelectorAll('input[type="file"]')].reduce((n, input) => n + (input.files?.length || 0), 0);
     const latest = list => [...document.querySelectorAll(Array.isArray(list) ? list.join(',') : list)].filter(el=>!el.closest(S.sidebar)).at(-1);
-    const identity = el => el ? [el.closest('[data-turn-key]')?.getAttribute('data-turn-key'),el.closest('[data-message-id]')?.getAttribute('data-message-id'),el.closest('[data-msg-id]')?.getAttribute('data-msg-id'),el.closest('[data-run-id]')?.getAttribute('data-run-id'),el.getAttribute('aria-busy')||el.closest('[aria-busy]')?.getAttribute('aria-busy'),el.childElementCount,visible(el)].join(':') : '';
+    const identityOf = (el, sel, attr) => el.closest(sel)?.getAttribute(attr);
+    const turnIdentity = S.turnIdentity || [
+      { sel: '[data-message-id]', attr: 'data-message-id' },
+      { sel: '[data-turn-key]', attr: 'data-turn-key' },
+      { sel: '[data-msg-id]', attr: 'data-msg-id' },
+      { sel: '[data-run-id]', attr: 'data-run-id' },
+    ];
+    const identity = el => el ? [...turnIdentity.map(item => identityOf(el, item.sel, item.attr)),el.getAttribute('aria-busy')||el.closest('[aria-busy]')?.getAttribute('aria-busy'),el.childElementCount,visible(el)].join(':') : '';
     const turns = stop ? '' : [identity(latest(S.userTurn)),identity(latest(S.assistantTurn))].join('|');
     return [pathNow(), document.readyState, !!composer, text.length, /[^\s\p{Default_Ignorable_Code_Point}]/u.test(text),
       disabled, !!stop, !!send && !send.disabled && send.getAttribute('aria-disabled') !== 'true', !!idle, alerts, attachments, files, turns].join('|');

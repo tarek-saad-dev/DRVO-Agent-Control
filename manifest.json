@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "DRVO Agent Control",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "description": "Manage existing ChatGPT conversations as agents: projects, tasks, verified progress; manual confirmation and bounded Auto Continue.",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -16,7 +16,8 @@
     "http://127.0.0.1/*"
   ],
   "optional_host_permissions": [
-    "http://localhost/*"
+    "http://localhost/*",
+    "https://gemini.google.com/*"
   ],
   "background": {
     "service_worker": "src/background/service-worker.js",

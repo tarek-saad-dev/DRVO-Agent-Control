@@ -51,6 +51,27 @@ test('Freebuff readiness uses the normalized thread path and Freebuff selectors'
   assert.deepEqual(await sampleReadiness(fb.id, { adapter, getAgent: async () => fb, isBusy: () => false }), { status: 'READY', reason: null });
 });
 
+test('Gemini readiness uses /app/<id> and Gemini selectors with container turn identity', async () => {
+  const { sampleReadiness } = await import('../../src/lib/readiness.js');
+  const gUrl = 'https://gemini.google.com/app/7fdd80458ec3afc4?hl=ar';
+  const g = { id: 'g', targetId: 'gemini', tabId: 12, conversationUrl: 'https://gemini.google.com/app/7fdd80458ec3afc4' };
+  const tab = { id: 12, url: gUrl, status: 'complete' };
+  const adapter = {
+    getTab: async () => tab, findTabsByCanonicalUrl: async () => [], hasPermission: async () => true,
+    runInTab: async (id, fn, [mode, cfg]) => {
+      assert.equal(mode, 'readiness');
+      assert.equal(cfg.expectedPath, '/app/7fdd80458ec3afc4');
+      assert.equal(cfg.expectedOrigin, 'https://gemini.google.com');
+      assert.ok(cfg.selectors.composer.includes('rich-textarea .ql-editor[contenteditable="true"][role="textbox"]'));
+      assert.equal(cfg.selectors.replyBody, '.markdown.markdown-main-panel');
+      assert.equal(cfg.selectors.turnIdentity[0].sel, '.conversation-container[id]');
+      assert.ok(cfg.selectors.composerRoot.includes('input-area-v2'));
+      return 'READY';
+    },
+  };
+  assert.deepEqual(await sampleReadiness(g.id, { adapter, getAgent: async () => g, isBusy: () => false }), { status: 'READY', reason: null });
+});
+
 test('v0.2.5: sampleReadiness returns fixed reason codes (no page text)', async () => {
   const { sampleReadiness } = await import('../../src/lib/readiness.js');
   const tab = { id: 10, url, status: 'complete' };

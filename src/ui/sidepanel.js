@@ -14,7 +14,8 @@ import { workspaceAgentGroups, workspaceGroupOptions, workspaceGroupLabel } from
 
 const $ = (id) => document.getElementById(id);
 const LIVE_ORIGINS = ['https://chatgpt.com/*', 'https://freebuff.com/*'];
-const targetLabel = (targetId) => targetId === 'chatgpt' ? 'ChatGPT' : targetId === 'freebuff' ? 'Freebuff' : 'Local mock';
+const GEMINI_ORIGINS = ['https://gemini.google.com/*'];
+const targetLabel = (targetId) => targetId === 'chatgpt' ? 'ChatGPT' : targetId === 'freebuff' ? 'Freebuff' : targetId === 'gemini' ? 'Gemini' : 'Local mock';
 $('version').textContent = `v${chrome.runtime.getManifest().version}`; // shown at once; deploy details follow
 const isWorkspace = new URLSearchParams(location.search).get('view') === 'workspace';
 if (isWorkspace) { document.body.classList.add('workspace'); document.title = 'DRVO Agent Control — Workspace'; }
@@ -30,7 +31,7 @@ if(isWorkspace){
   navigateWorkspace('projects');
   for(const a of document.querySelectorAll('.workspace-nav a[data-screen]'))a.addEventListener('click',()=>{navigateWorkspace(a.dataset.screen);if(a.id==='workspace-advanced')$('advanced-workspace').open=true;});
 }
-const state = { agents: [], settings: { ...DEFAULT_SETTINGS }, log: [], runtime: {}, pendingTab: null, livePerm: false, orch: null, taskRef: null, ac: { config: {}, runs: {} }, autopilot: { config: {}, runtime: {} } };
+const state = { agents: [], settings: { ...DEFAULT_SETTINGS }, log: [], runtime: {}, pendingTab: null, livePerm: false, geminiPerm: false, orch: null, taskRef: null, ac: { config: {}, runs: {} }, autopilot: { config: {}, runtime: {} } };
 
 function el(tag, attrs, ...kids) {
   attrs = attrs || {};
@@ -645,7 +646,7 @@ async function renderTabs() {
   const registered = state.agents.map(a=>a.conversationUrl);
   list.replaceChildren();
   const candidates = tabs.map((t) => ({ t, c: classifyUrl(t.url || '') })).filter((x) => x.c.ok);
-  if (!candidates.length) list.append(el('li', { class: 'muted small' }, 'No conversation tabs open (ChatGPT, Freebuff or the local mock).'));
+  if (!candidates.length) list.append(el('li', { class: 'muted small' }, 'No conversation tabs open (ChatGPT, Freebuff, Gemini or the local mock).'));
   for (const { t, c } of candidates) {
     const taken = registered.some(url=>sameConversation(c,url));
     list.append(el('li', { class: 'tabitem', 'data-testid': 'tab-item', dataset: { tabId: String(t.id) } },
@@ -927,8 +928,8 @@ function renderSettings() {
   renderSyncWarning();
   $('live-enabled').checked = !!state.settings.liveEnabled;
   $('live-enabled').disabled = !state.livePerm && !state.settings.liveEnabled;
-  $('perm-state').textContent = state.livePerm ? 'ChatGPT & Freebuff site access: granted' : 'ChatGPT & Freebuff site access: not granted';
-  $('btn-grant').hidden = state.livePerm;
+  $('perm-state').textContent = `${state.livePerm ? 'ChatGPT & Freebuff site access: granted' : 'ChatGPT & Freebuff site access: not granted'} · Gemini: ${state.geminiPerm ? 'granted' : 'not granted'}`;
+  $('btn-grant').hidden = state.livePerm && state.geminiPerm;
   // Global live-send status is prominent in the header in BOTH views (workspace renderHeader mirrors this).
   const on = !!state.settings.liveEnabled;
   const autoConfirm = state.settings.liveAutoConfirm === true;
@@ -1195,13 +1196,16 @@ $('btn-grant').addEventListener('click', async () => {
   // Must run in the page on a user gesture; Chrome shows its own permission prompt.
   try {
     const ok = await chrome.permissions.request({ origins: LIVE_ORIGINS });
-    setStatus(ok ? 'ChatGPT & Freebuff site access granted.' : 'Permission denied by user.', ok ? 'ok' : 'warn');
+    // Gemini is an optional origin so an update never disables the extension.
+    if (ok) await chrome.permissions.request({ origins: GEMINI_ORIGINS }).catch(() => false);
+    setStatus(ok ? 'ChatGPT & Freebuff site access granted. Gemini access follows its prompt.' : 'Permission denied by user.', ok ? 'ok' : 'warn');
   } catch (e) { showErr(e); }
   await refreshPerm();
 });
 
 async function refreshPerm() {
   state.livePerm = await chrome.permissions.contains({ origins: LIVE_ORIGINS });
+  state.geminiPerm = await chrome.permissions.contains({ origins: GEMINI_ORIGINS });
   renderSettings();
 }
 

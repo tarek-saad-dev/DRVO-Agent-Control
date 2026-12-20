@@ -1,5 +1,15 @@
 # Test Report - DRVO Agent Control 0.6.1
 
+## Gemini browser target (Phase 1, DOM verified 2026-12-19)
+
+- Added target `gemini` (`https://gemini.google.com/app/<8-64 hex>`; `/app` without an id is rejected) and adapter `chrome-gemini` with the same capability declarations as ChatGPT/Freebuff. Turn identity is generalized through `selectors.turnIdentity` (Gemini: `.conversation-container[id]`) and composer containment through `selectors.composerRoot` (`input-area-v2`); ChatGPT/Freebuff defaults are unchanged.
+- Live probe (read-only + one authorized trial message in a cloud browser, then a console DOM dump in the operator's Chrome): Quill composer paste works without typing; send button exists only with text, has no `data-test-id`, and its aria-label is localized (English "Send message" / Arabic); generating shows the stop control instead of send/mic; turns are `.conversation-container[id]` with `user-query` / `model-response` children; replies are `.markdown.markdown-main-panel`.
+- Added Gemini mock fixture (`tests/mock/gemini.html` / `gemini.js`: Quill composer in `input-area-v2`, send button only with text, stop control while running, `.conversation-container[id]` turns with `user-query` / `model-response`) and e2e case "Gemini Agent Loop" (target classification, readiness, 3 confirmed sends with a Gemini worker, reply capture, completion). The e2e fixture manifest grants the optional Gemini origin at install because headless Chromium cannot answer the permission prompt.
+- E2E stabilisation found during the full run: the Gemini and Freebuff relay waits now require a fresh `running` status before `completed` (a prior run's completed snapshot was read too early); the Agent Loops dashboard test now also waits for the worker URL to be saved (pre-existing race).
+- Not yet verified: stop-button markup during streaming (selector pending), `.markdown[aria-busy="true"]` during real generation, signed-out/quota banners, and a live message from the extension. No live message was sent from the extension.
+- Agent Loop Gemini Supervisor and Worker links: fixed `relayAddWorkers` (a Gemini worker added while a loop is running was saved as ChatGPT) and `supervisorLink` when only `supervisorUrl` is passed; legacy `workerUrls` in `normalizeLinks` now classify Gemini URLs too. New unit test `Gemini supervisor and worker links are kept as gemini` in `tests/unit/agent-tasks.test.mjs`.
+- Local checks (v0.7.4): unit 326/326, browser 20/20, conversation passed, Auto Continue 13/13, e2e 32/32 (includes the Gemini case), release check 7/7 (run with Windows bsdtar; Git Bash GNU tar breaks the zip extraction), `build:release` 0.7.4.
+
 ## Selectable Supervisor (v0.7.3)
 
 - The Supervisor row in Agent Loop now accepts any supported type: ChatGPT, Freebuff, OpenCode, Kilo or Claude. CLI Supervisors use a project folder, model and the existing shared CLI job lifecycle; chat Supervisors keep URL links. Legacy `supervisorUrl` tasks still load and new links store `supervisor` too.

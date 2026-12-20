@@ -35,6 +35,26 @@ test('classifies Freebuff conversation URLs by ?thread, ignores project/query/ha
   assert.equal(pagePathForUrl('https://chatgpt.com/c/6751a2b3-1111-2222-3333-444455556666'), '/c/6751a2b3-1111-2222-3333-444455556666');
 });
 
+test('classifies Gemini conversation URLs by /app/<hex id>', () => {
+  const c = classifyUrl('https://gemini.google.com/app/7fdd80458ec3afc4?hl=en#top');
+  assert.equal(c.ok, true);
+  assert.equal(c.targetId, 'gemini');
+  assert.equal(c.live, true);
+  assert.equal(c.conversationId, '7fdd80458ec3afc4');
+  assert.equal(c.canonicalUrl, 'https://gemini.google.com/app/7fdd80458ec3afc4');
+  assert.equal(pagePathForUrl('https://gemini.google.com/app/7fdd80458ec3afc4?hl=ar'), '/app/7fdd80458ec3afc4');
+  assert.ok(sameConversation(c, 'https://gemini.google.com/app/7fdd80458ec3afc4?hl=ar'));
+  assert.ok(!sameConversation(c, 'https://gemini.google.com/app/a578ea56b82d1848'));
+  assert.equal(isLiveTarget('gemini'), true);
+  assert.equal(canReadResponseText('gemini'), true);
+  assert.equal(canOrchestrate('gemini'), false);
+  for (const bad of ['https://gemini.google.com/app', 'https://gemini.google.com/app/', 'https://gemini.google.com/app/xyz', 'https://gemini.google.com/', 'http://gemini.google.com/app/7fdd80458ec3afc4', 'https://gemini.google.com.evil.example/app/7fdd80458ec3afc4']) {
+    const r = classifyUrl(bad);
+    assert.equal(r.ok, false, bad);
+    assert.equal(r.reason, bad.startsWith('http://') || bad.includes('evil') ? 'site-not-allowed' : 'not-a-conversation', bad);
+  }
+});
+
 test('rejects non-conversation and foreign URLs', () => {
   assert.equal(classifyUrl('https://chatgpt.com/').reason, 'not-a-conversation');
   assert.equal(classifyUrl('https://chatgpt.com/c/').reason, 'not-a-conversation');
