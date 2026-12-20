@@ -418,6 +418,20 @@ test('normalizeLinks keeps custom businesses and supported worker shapes', () =>
   assert.equal(links.workers[1].projectDir, 'C:/p');
 });
 
+test('Gemini supervisor and worker links are kept as gemini', () => {
+  const gs = 'https://gemini.google.com/app/a1b2c3d4e5f60718';
+  const gw = 'https://gemini.google.com/app/b1b2c3d4e5f60728';
+  const fromUrls = normalizeLinks({ supervisorUrl: gs, workers: [{ type: 'gemini', url: gw }] });
+  assert.equal(fromUrls.supervisor.type, 'gemini');
+  assert.equal(fromUrls.supervisor.url, gs);
+  assert.equal(fromUrls.workers[0].type, 'gemini');
+  const legacy = normalizeLinks({ workerUrls: [gw] });
+  assert.equal(legacy.workers[0].type, 'gemini');
+  const keys = [...linkKeys(fromUrls)];
+  assert.ok(keys.includes('conversation:' + gs));
+  assert.ok(keys.includes('conversation:' + gw));
+});
+
 test('CLI providers can be Supervisor or Worker and reserve their project directory', async () => {
   const links = normalizeLinks({ supervisorUrl: 'stale', supervisor: { type: 'claude', projectDir: 'C:/repos/app', model: 'opus' }, workers: [{ type: 'opencode', projectDir: 'C:/repos/other' }] });
   assert.equal(links.supervisorUrl, '');

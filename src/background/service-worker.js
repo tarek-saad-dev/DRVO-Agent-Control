@@ -139,9 +139,11 @@ const AC_MARKER_KEY = 'autoContinueActive';    // local: agents with an active r
 const AC_RUNS_KEY = 'autoContinueRuns';        // session: run state (survives worker restarts, not browser restarts)
 // Freebuff follows the same Auto Continue/Agent Loop rules as ChatGPT; the signed policy file
 // is not modified, so the target is presented to it through this bounded helper.
+const LIVE_CHAT_TYPES = ['chatgpt', 'freebuff', 'gemini'];
+const chatTypeOf = (value) => (value === 'freebuff' || value === 'gemini' ? value : 'chatgpt');
 const autoContinueLiveAgent = async (id) => {
   const a = await getAgent(id);
-  return a?.targetId === 'freebuff' ? { ...a, targetId: 'chatgpt' } : a;
+  return a && a.targetId !== 'chatgpt' && LIVE_CHAT_TYPES.includes(a.targetId) ? { ...a, targetId: 'chatgpt' } : a;
 };
 const autoContinuePolicy = autoContinueSendPolicy({
     getAgent: autoContinueLiveAgent, getSettings, checkStorage: storageGuard,
@@ -170,7 +172,7 @@ const autoContinue = createAutoContinue({
     if (r.status === 'verified') await syncReadiness(await getAgent(agentId));
     return r;
   },
-  settleMs: (agent) => (['chatgpt', 'freebuff'].includes(agent?.targetId) ? 4000 : 700),
+  settleMs: (agent) => (LIVE_CHAT_TYPES.includes(agent?.targetId) ? 4000 : 700),
   store: {
     loadConfig: async () => (await chrome.storage.local.get(AC_CONFIG_KEY))[AC_CONFIG_KEY] || {},
     saveConfig: (c) => chrome.storage.local.set({ [AC_CONFIG_KEY]: c }),
@@ -240,7 +242,7 @@ const autoPilot = createAutoPilot({
   },
   isBusy: engine.isBusy,
   resample: (agentId) => readinessMonitor.sampleNow(agentId),
-  settleMs: (agent) => (['chatgpt', 'freebuff'].includes(agent?.targetId) ? 4000 : 700),
+  settleMs: (agent) => (LIVE_CHAT_TYPES.includes(agent?.targetId) ? 4000 : 700),
   capture: captureLastReply,
   // The orchestrator is the only router: Auto Pilot sends the unit the engine prepared and
   // feeds the captured reply back through operatorPacket — never peer-to-peer forwarding.
@@ -313,7 +315,7 @@ function supervisorLinkEntry(peer){
     const provider=cliProvider(peer),sessionId=peer.lastJob?.sessionId||peer.sessionId||null;
     return {type:provider,projectDir:peer.projectDir||'',model:peer.model||CLI_MODELS[provider],...(sessionId?{sessionId}:{}),...(peer.id?{workerId:peer.id}:{})};
   }
-  return {type:peer?.targetId==='freebuff'?'freebuff':'chatgpt',url:peer?.url||''};
+  return {type:chatTypeOf(peer?.targetId),url:peer?.url||''};
 }
 function supervisorTeamInput(supervisor,supervisorUrl){
   if(isCliEntry(supervisor))return supervisor;
@@ -323,7 +325,8 @@ function supervisorTeamInput(supervisor,supervisorUrl){
 function supervisorLink(supervisor,supervisorUrl){
   if(isCliEntry(supervisor))return normalizeWorker(supervisor);
   if(supervisor&&typeof supervisor==='object'&&supervisor.url!==undefined)return normalizeWorker(supervisor);
-  return normalizeWorker({type:'chatgpt',url:String(supervisorUrl||'')});
+  const url=String(supervisorUrl||'');
+  return normalizeWorker({type:chatTypeOf(classifyUrl(url).targetId),url});
 }
 async function opencodeRequest(path,options={}){
   const r=await bfetch(path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});
@@ -526,7 +529,7 @@ async function prepareRelayTeam(supervisor,workerUrls,existingSupervisor=null){
   if((!supEntry.opencode&&!supEntry.u.ok)||entries.some(e=>!e.opencode&&!e.u.ok))throw Error('Enter valid conversation links.');
   const urls=[...(supEntry.opencode?[]:[supEntry.u]),...entries.filter(e=>!e.opencode).map(e=>e.u)];
   if(urls.some((u,i)=>urls.slice(0,i).some(v=>sameConversation(v,u))))throw Error('Choose distinct conversations.');
-  const family=u=>['chatgpt','freebuff'].includes(u.targetId)?'live-web':u.targetId;
+  const family=u=>LIVE_CHAT_TYPES.includes(u.targetId)?'live-web':u.targetId;
   if(urls.length&&urls.some(u=>family(u)!==family(urls[0])))throw Error('All chats must use the same supported adapter.');
   if(!supEntry.opencode)for(const u of urls.slice(1))assertChatProjectPair(urls[0].canonicalUrl,u.canonicalUrl);
   if(urls.some(u=>isLiveTarget(u.targetId))&&!(await getSettings()).liveEnabled)throw Error('Enable Live sends in Settings first.');
@@ -1343,7 +1346,7 @@ const handlers = {
     await agentTasks.ready();if(agentTasks.activeTask(id))throw Error('Agent Loop is already running.');
     await storageGuard();
     const rawWorkers=workerUrls??[workerUrl];
-    const workers=rawWorkers.map(entry=>isCliEntry(entry)?normalizeWorker(entry):{type:'chatgpt',url:typeof entry==='object'?String(entry?.url||''):String(entry||'')});
+    const workers=rawWorkers.map(entry=>isCliEntry(entry)?normalizeWorker(entry):{type:chatTypeOf(entry?.type||classifyUrl(String(typeof entry==='object'?entry?.url||'':entry||'')).targetId),url:typeof entry==='object'?String(entry?.url||''):String(entry||'')});
     const supInput=supervisorTeamInput(supervisor,supervisorUrl);
     const sup=supervisorLink(supervisor,supervisorUrl);
     try{
@@ -1361,7 +1364,7 @@ const handlers = {
     await storageGuard();
     const rawWorkers=Array.isArray(workerUrls)?workerUrls:[workerUrls];
     const links=agentTasks.linksFor(id)||{};
-    const added=rawWorkers.map(entry=>isCliEntry(entry)?normalizeWorker(entry):{type:'chatgpt',url:typeof entry==='object'?String(entry?.url||''):String(entry||'')});
+    const added=rawWorkers.map(entry=>isCliEntry(entry)?normalizeWorker(entry):{type:chatTypeOf(entry?.type||classifyUrl(String(typeof entry==='object'?entry?.url||'':entry||'')).targetId),url:typeof entry==='object'?String(entry?.url||''):String(entry||'')});
     const supLinks=links.supervisor||supervisorLinkEntry(current.supervisor);
     const nextLinks={supervisorUrl:links.supervisorUrl||'',supervisor:supLinks,workers:[...(links.workers||[]),...added].map(worker=>({...worker}))};
     try{
@@ -1390,7 +1393,7 @@ const handlers = {
     const supUrl=supervisorUrl||task.links.supervisorUrl;
     const supInput=supervisorTeamInput(rawSupervisor,supUrl);
     const sup=supervisorLink(rawSupervisor,supUrl);
-    const links={supervisorUrl:isCliEntry(sup)?'':sup.url,supervisor:sup,workers:rawWorkers.map(entry=>isCliEntry(entry)?normalizeWorker(entry):{type:entry?.type==='freebuff'?'freebuff':'chatgpt',url:String(entry?.url||'')})};
+    const links={supervisorUrl:isCliEntry(sup)?'':sup.url,supervisor:sup,workers:rawWorkers.map(entry=>isCliEntry(entry)?normalizeWorker(entry):{type:chatTypeOf(entry?.type||classifyUrl(String(entry?.url||'')).targetId),url:String(entry?.url||'')})};
     try{
       await agentTasks.assertAvailable(taskId,links);
       const [preparedSupervisor,...prepared]=await prepareRelayTeam(supInput,rawWorkers);
@@ -1405,7 +1408,7 @@ const handlers = {
     if(!agentTasks.activeTask(taskId)||!current||!task)throw Error('Agent Loop is not running.');
     await storageGuard();
     const rawWorkers=Array.isArray(workers)?workers:[workers];
-    const added=rawWorkers.map(entry=>isCliEntry(entry)?normalizeWorker(entry):{type:entry?.type==='freebuff'?'freebuff':'chatgpt',url:String(entry?.url||'')});
+    const added=rawWorkers.map(entry=>isCliEntry(entry)?normalizeWorker(entry):{type:chatTypeOf(entry?.type||classifyUrl(String(entry?.url||'')).targetId),url:String(entry?.url||'')});
     const supLinks=task.links.supervisor||supervisorLinkEntry(current.supervisor);
     const nextLinks={supervisorUrl:task.links.supervisorUrl||'',supervisor:supLinks,workers:[...task.links.workers,...added]};
     try{

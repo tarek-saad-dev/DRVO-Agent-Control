@@ -526,7 +526,7 @@ export function initWorkspaceUI({ call, el, state, showErr, setStatus, loadInstr
     const sel = $('assign-agent');
     const keep = sel.value;
     const candidates = state.agents.filter((r) => { const o = s?.agents[r.id]; return !o || o.session === 'retired' || o.projectId !== selProject; });
-          sel.replaceChildren(...candidates.map((r) => el('option', { value: r.id }, `${r.name} · ${r.targetId === 'chatgpt' ? 'ChatGPT' : r.targetId === 'freebuff' ? 'Freebuff' : 'mock'}${s?.agents[r.id]?.projectId ? ` (in ${s.projects[s.agents[r.id].projectId]?.name})` : ''}`)));
+          sel.replaceChildren(...candidates.map((r) => el('option', { value: r.id }, `${r.name} · ${r.targetId === 'chatgpt' ? 'ChatGPT' : r.targetId === 'freebuff' ? 'Freebuff' : r.targetId === 'gemini' ? 'Gemini' : 'mock'}${s?.agents[r.id]?.projectId ? ` (in ${s.projects[s.agents[r.id].projectId]?.name})` : ''}`)));
     if (candidates.some((c) => c.id === keep)) sel.value = keep;
     $('assign-submit').disabled = !selProject || !candidates.length;
   }

@@ -105,7 +105,57 @@ export const FREEBUFF_SELECTORS = {
   threadScope: 'workspace-chat-',
 };
 
-export const selectorsForTarget = (targetId) => targetId === 'freebuff' ? FREEBUFF_SELECTORS : SELECTORS;
+// Gemini (gemini.google.com/app/<hex id>), probed read-only on 2026-12-19.
+// The composer is a Quill editor inside rich-textarea. The send button appears only while the
+// composer has text, carries no data-test-id, and its aria-label follows the UI language, so the
+// English and Arabic labels are matched (Arabic built from code points to keep this file ASCII)
+// with a structural fallback inside the composer container. A turn is div.conversation-container[id]
+// (16 hex) wrapping one user-query and one model-response; the messages themselves have no id.
+const geminiText = (...codes) => String.fromCharCode(...codes);
+const GEMINI_SEND_AR = 'button[aria-label="' + geminiText(0x625, 0x631, 0x633, 0x627, 0x644, 0x20, 0x631, 0x633, 0x627, 0x644, 0x629) + '"]';
+const GEMINI_STOP_AR = 'button[aria-label="' + geminiText(0x625, 0x64a, 0x642, 0x627, 0x641, 0x20, 0x627, 0x644, 0x631, 0x62f) + '"]';
+export const GEMINI_SELECTORS = {
+  composer: [
+    'rich-textarea .ql-editor[contenteditable="true"][role="textbox"]',
+    '.ql-editor[contenteditable="true"][role="textbox"]',
+    'rich-textarea .ql-editor[contenteditable="true"]',
+  ],
+  composerExclude: '[data-drvo-composer-exclude]',
+  // input-area-v2 holds the editor and its buttons. The editor also sits inside
+  // fieldset.input-area-fieldset, which would stop the generic parent climb.
+  composerRoot: ['input-area-v2', '[data-node-type="input-area"]'],
+  sendButton: [
+    'button[aria-label="Send message"]',
+    GEMINI_SEND_AR,
+    'button[data-test-id="send-button"]',
+    // Any icon button in the composer that is not the upload menu or the dictation control.
+    'button.mdc-icon-button:not([aria-haspopup]):not([aria-label*="^"]):not([aria-hidden="true"])',
+  ],
+  stopButton: [
+    'button[aria-label="Stop response"]',
+    GEMINI_STOP_AR,
+    'button[data-test-id="stop-button"]',
+  ],
+  busy: ['.markdown[aria-busy="true"]'],
+  idleControl: [],
+  draftAttachment: [],
+  userTurn: ['user-query'],
+  messageAny: 'user-query, model-response, .conversation-container',
+  signedOut: ['a[href*="accounts.google.com/ServiceLogin"]'],
+  banners: '[role="alert"]',
+  usageLimit: 'usage cap|usage limit|you.ve (?:hit|reached) (?:your|the) .*limit|limit (?:for|resets)',
+  conversationLimit: 'maximum (?:conversation )?length|conversation (?:is )?too long|reached the (?:maximum )?length',
+  assistantTurn: 'model-response',
+  replyBody: '.markdown.markdown-main-panel',
+  // No idle control: an empty, enabled composer with no stop/busy indicator is READY.
+  readyWithoutControl: true,
+  sidebar: 'nav, [role="navigation"], aside:not([role="alert"])',
+  newChatButton: '^new chat$',
+  composerScopeLevels: 12,
+  turnIdentity: [{ sel: '.conversation-container[id]', attr: 'id', key: true }],
+};
+
+export const selectorsForTarget = (targetId) => targetId === 'freebuff' ? FREEBUFF_SELECTORS : targetId === 'gemini' ? GEMINI_SELECTORS : SELECTORS;
 
 /**
  * @param {'probe'|'submit'|'readiness'|'capture'|'rollover-collect'|'rollover-send'} mode
@@ -148,18 +198,28 @@ export async function pageAgent(mode, cfg) {
     isTextarea(el) ? el.disabled || el.readOnly : !editableValues.includes(el.getAttribute('contenteditable')) || el.getAttribute('aria-disabled') === 'true';
   const sendEnabled = (b) => !!b && !b.matches(':disabled') && b.getAttribute('aria-disabled') !== 'true';
   const userTurns = () => Math.max(0, ...S.userTurn.map((sel) => queryAll(sel).length));
-  // Identity of each user turn: data-message-id (older ChatGPT markup), data-turn-key (ChatGPT),
+  // Identity of each turn. Default: data-message-id (older ChatGPT markup), data-turn-key (ChatGPT),
   // data-msg-id / data-run-id (Freebuff), where older turns may be unmounted as new ones mount.
-  const userTurnId = (el) => el.closest('[data-message-id]')?.getAttribute('data-message-id') ||
-      el.closest('[data-turn-key]')?.getAttribute('data-turn-key') ||
-      el.closest('[data-msg-id]')?.getAttribute('data-msg-id') ||
-      el.closest('[data-run-id]')?.getAttribute('data-run-id');
+  // A target may declare its own list in S.turnIdentity ({ sel, attr, key }).
+  const turnIdentity = S.turnIdentity || [
+    { sel: '[data-message-id]', attr: 'data-message-id' },
+    { sel: '[data-turn-key]', attr: 'data-turn-key', key: true },
+    { sel: '[data-msg-id]', attr: 'data-msg-id' },
+    { sel: '[data-run-id]', attr: 'data-run-id', key: true },
+  ];
+  const identityOf = (el, item) => el ? (el.closest(item.sel)?.getAttribute(item.attr) || null) : null;
+  const userTurnId = (el) => {
+    for (const item of turnIdentity) { const id = identityOf(el, item); if (id) return id; }
+    return undefined;
+  };
   const userTurnIds = () => queryAll(S.userTurn.join(','))
     .map(userTurnId).filter(Boolean);
-  const turnKeyOf = el => el?.closest('[data-turn-key]')?.getAttribute('data-turn-key') ||
-      el?.closest('[data-run-id]')?.getAttribute('data-run-id');
-  const userTurnAliases = el => el ? [...new Set(['data-message-id','data-turn-key','data-msg-id','data-run-id']
-    .map(attr => el.closest('['+attr+']')?.getAttribute(attr)).filter(id=>id&&id.length<=512))] : [];
+  const turnKeyOf = el => {
+    for (const item of turnIdentity) if (item.key) { const id = identityOf(el, item); if (id) return id; }
+    return null;
+  };
+  const userTurnAliases = el => el ? [...new Set(turnIdentity.map(item => identityOf(el, item))
+    .filter(id => id && id.length <= 512))] : [];
   const responseInProgress = (composer) =>
     (composer ? !!pickNear(S.stopButton, composer) : !!pick(S.stopButton)) || !!pick(S.busy || []);
   const userMarkers = () => queryAll(S.userTurn.join(',')).filter(h => !h.closest(S.sidebar));
@@ -168,6 +228,11 @@ export async function pageAgent(mode, cfg) {
   const nearComposer = (el, composer) => {
     const root = scopeRoot();
     if (root && root.contains(composer) && root.contains(el)) return true;
+    // A target may declare the composer container itself (Gemini: input-area-v2).
+    for (const sel of S.composerRoot || []) {
+      const box = composer.closest(sel);
+      if (box) return box.contains(el);
+    }
     let a = composer;
     for (let i = 0; a && i <= S.composerScopeLevels; i++, a = a.parentElement) {
       if (['BODY', 'MAIN', 'HTML'].includes(a.tagName) || a.querySelector(S.messageAny)) return false;

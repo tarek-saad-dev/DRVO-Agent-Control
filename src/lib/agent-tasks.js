@@ -20,7 +20,7 @@ const clone = (value) => structuredClone(value);
 
 export function normalizeWorker(worker) {
   if (!worker || typeof worker !== 'object') return null;
-  const type = isCli(worker.type) ? worker.type : worker.type === 'freebuff' ? 'freebuff' : 'chatgpt';
+  const type = isCli(worker.type) ? worker.type : ['freebuff', 'gemini'].includes(worker.type) ? worker.type : 'chatgpt';
   if (isCli(type)) {
     return {
       type,
@@ -44,7 +44,7 @@ export function normalizeLinks(links = {}) {
   const workers = Array.isArray(links?.workers)
     ? links.workers.map(normalizeWorker).filter(Boolean)
     : Array.isArray(links?.workerUrls)
-      ? links.workerUrls.map((url) => normalizeWorker({ type: 'chatgpt', url })).filter(Boolean)
+      ? links.workerUrls.map((url) => normalizeWorker({ type: classifyUrl(String(url || '')).targetId, url })).filter(Boolean)
       : [];
   let supervisorUrl = String(links?.supervisorUrl || '').trim();
   let supervisor = normalizeSupervisor(links?.supervisor);
@@ -53,14 +53,15 @@ export function normalizeLinks(links = {}) {
   } else if (supervisor) {
     supervisorUrl = supervisor.url || supervisorUrl;
   } else if (supervisorUrl) {
-    const type = classifyUrl(supervisorUrl).targetId === 'freebuff' ? 'freebuff' : 'chatgpt';
+    const targetId = classifyUrl(supervisorUrl).targetId;
+    const type = ['freebuff', 'gemini'].includes(targetId) ? targetId : 'chatgpt';
     supervisor = { type, url: supervisorUrl };
   }
   return { supervisorUrl, supervisor, workers };
 }
 
 const conversationKey = (worker) => {
-  if (isCli(worker?.type) || worker?.type === 'chatgpt' || worker?.type === 'freebuff') {
+  if (isCli(worker?.type) || worker?.type === 'chatgpt' || worker?.type === 'freebuff' || worker?.type === 'gemini') {
     if (isCli(worker?.type)) return null;
     const c = classifyUrl(String(worker.url || ''));
     return c.ok ? `conversation:${c.canonicalUrl}` : null;

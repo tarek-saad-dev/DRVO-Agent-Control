@@ -4,7 +4,7 @@ import { ADAPTERS, CAPABILITIES, capabilityCell, supports, adapterForTarget, Off
 
 test('three adapter categories exist and every adapter declares every capability', () => {
   const cats = new Set(Object.values(ADAPTERS).map((a) => a.category));
-  assert.deepEqual([...cats].sort(), ['Chrome ChatGPT Adapter', 'Chrome Freebuff Adapter', 'Local Mock Adapter', 'Official API Adapter']);
+  assert.deepEqual([...cats].sort(), ['Chrome ChatGPT Adapter', 'Chrome Freebuff Adapter', 'Chrome Gemini Adapter', 'Local Mock Adapter', 'Official API Adapter']);
   for (const a of Object.values(ADAPTERS)) for (const c of CAPABILITIES) {
     assert.ok(a.capabilities[c.id], `${a.id} declares ${c.id}`);
     assert.ok(['yes', 'limited', 'no', 'not-implemented'].includes(a.capabilities[c.id].support));
@@ -31,6 +31,19 @@ test('Freebuff adapter mirrors ChatGPT capabilities and target binding', () => {
   assert.equal(supports('chrome-freebuff', 'unattendedSubmission'), true);
   assert.equal(supports('chrome-freebuff', 'agentCommunication'), true);
   assert.equal(capabilityCell('chrome-freebuff', 'preparedInstructions').text, 'Supported · approval: per-send');
+});
+
+test('Gemini adapter mirrors ChatGPT capabilities and target binding', () => {
+  const a = ADAPTERS['chrome-gemini'];
+  assert.ok(a);
+  assert.equal(adapterForTarget('gemini').id, 'chrome-gemini');
+  assert.deepEqual(a.targets, ['gemini']);
+  assert.equal(a.live, true);
+  assert.equal(supports('chrome-gemini', 'autonomousExecution'), false);
+  assert.equal(supports('chrome-gemini', 'readResponse'), true);
+  assert.equal(supports('chrome-gemini', 'unattendedSubmission'), true);
+  assert.equal(supports('chrome-gemini', 'agentCommunication'), true);
+  assert.equal(capabilityCell('chrome-gemini', 'preparedInstructions').text, 'Supported · approval: per-send');
 });
 
 test('official API adapter is an interface only: nothing is available', async () => {

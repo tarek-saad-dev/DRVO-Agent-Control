@@ -126,6 +126,11 @@ async function main() {
   // Never mutate the production seed configuration or the working tree.
   fixtureDir = await mkdtemp(path.join(tmpdir(), 'drvo-e2e-extension-'));
   for (const entry of ['manifest.json','src','icons','config']) await cp(path.join(root,entry),path.join(fixtureDir,entry),{recursive:true});
+  // The fixture grants the optional Gemini origin at install time: the headless browser cannot answer Chrome's permission prompt.
+  const fixtureManifest = JSON.parse(await readFile(path.join(fixtureDir, 'manifest.json'), 'utf8'));
+  fixtureManifest.host_permissions = [...new Set([...(fixtureManifest.host_permissions || []), 'https://gemini.google.com/*'])];
+  fixtureManifest.optional_host_permissions = (fixtureManifest.optional_host_permissions || []).filter((h) => h !== 'https://gemini.google.com/*');
+  await writeFile(path.join(fixtureDir, 'manifest.json'), JSON.stringify(fixtureManifest, null, 2));
   await writeFile(path.join(fixtureDir,'config','agents.seed.json'),JSON.stringify({agents:[
     {name:'DRVO Test Agent',project:'Fixture',environment:'Test',conversationUrl:'https://chatgpt.com/c/00000000-0000-4000-8000-000000000001'},
     {name:'DRVO Project Test Agent',project:'Fixture',environment:'Test',conversationUrl:'https://chatgpt.com/g/g-p-fixture-drvo-test/c/00000000-0000-4000-8000-000000000002'}
@@ -885,7 +890,7 @@ async function main() {
       await dash.fill('#task-notes','Remember the launch offer');
       await dash.fill('#supervisor',M('lt-a-sup'));
       await dash.locator('[data-worker]').first().fill(M('lt-a-w'));
-      await waitFor(async()=>{const t=(await msg('agentTasksList')).data.find(x=>x.name==='Salon outreach');return t?.business==='Cut Salon'&&t?.priority==='high'&&t?.notes==='Remember the launch offer'&&t?.links?.supervisorUrl===M('lt-a-sup');},'task A saved');
+      await waitFor(async()=>{const t=(await msg('agentTasksList')).data.find(x=>x.name==='Salon outreach');return t?.business==='Cut Salon'&&t?.priority==='high'&&t?.notes==='Remember the launch offer'&&t?.links?.supervisorUrl===M('lt-a-sup')&&t?.links?.workers?.[0]?.url===M('lt-a-w');},'task A saved');
       const taskA=(await msg('agentTasksList')).data.find(x=>x.name==='Salon outreach');
       await dash.goto('chrome-extension://'+extId+'/src/ui/agent-loops.html');
       await dash.waitForFunction(id=>!!document.querySelector(`.card[data-task-id="${id}"]`),taskA.id);
@@ -998,6 +1003,7 @@ async function main() {
     await loop.waitForFunction(() => document.querySelector('.worker-type')?.value === 'freebuff');
     assert(await loop.locator('.worker-type').first().inputValue() === 'freebuff', 'Freebuff worker type persisted');
     await loop.click('#action');
+    await waitUntil(async () => (await msg('relayStatus')).data?.status === 'running', 'Freebuff relay start');
     await waitUntil(async () => (await msg('relayStatus')).data?.status === 'completed', 'Freebuff relay completion');
     const status = (await msg('relayStatus')).data;
     assert(status && status.status === 'completed' && status.sends === 3, `relay completed with 3 sends: ${JSON.stringify({ status: status.status, sends: status.sends, reason: status.reason })}`);
@@ -1011,6 +1017,66 @@ async function main() {
     await msg('setSettings', { patch: { liveEnabled: false, liveAutoConfirm: true } }).catch(() => {});
     await loop.close(); await supPage.close(); await workerPage.close();
     await context.unroute('https://freebuff.com/**');
+    return { sends: status.sends, supervisorSends: supSent.length, workerSends: workerSent.length, completed: true };
+  });
+
+  await t('Gemini Agent Loop: Gemini DOM selectors, readiness, verified sends, reply capture and completion', async () => {
+    await context.route('https://gemini.google.com/**', async (route) => {
+      const u = new URL(route.request().url());
+      if (u.pathname === '/gemini.js') return route.fulfill({ contentType: 'text/javascript', body: await readFile(path.join(root, 'tests/mock/gemini.js')) });
+      return route.fulfill({ contentType: 'text/html', body: await readFile(path.join(root, 'tests/mock/gemini.html')) });
+    });
+    const supUrl = 'https://gemini.google.com/app/a1b2c3d4e5f60718';
+    const workerUrl = 'https://gemini.google.com/app/b1b2c3d4e5f60728';
+    const openGm = async (url) => {
+      const p = await context.newPage();
+      await p.goto(url);
+      await p.waitForSelector('rich-textarea .ql-editor');
+      return p;
+    };
+    const supPage = await openGm(supUrl);
+    const workerPage = await openGm(workerUrl);
+    const S = await register(supUrl, 'Gemini Supervisor');
+    const W = await register(workerUrl, 'Gemini Worker');
+    assert(S.targetId === 'gemini' && W.targetId === 'gemini', 'Gemini URL classified as gemini target');
+    assert(S.conversationUrl === supUrl && W.conversationUrl === workerUrl, 'canonical Gemini URLs bound');
+    for (const id of [S.id, W.id]) {
+      await panel.waitForFunction((agentId) => document.querySelector(`[data-agent-id="${agentId}"] [data-testid=prompt-readiness]`)?.textContent === 'Ready', id, { timeout: 20000 });
+    }
+    assert(/Gemini/.test(await panel.textContent(`[data-agent-id="${S.id}"]`)), 'Gemini target label shown');
+    const waitUntil = async (fn, label, timeout = 90000) => {
+      const end = Date.now() + timeout;
+      while (Date.now() < end) { if (await fn()) return; await new Promise(r => setTimeout(r, 100)); }
+      throw Error('Timed out: ' + label + ' ' + JSON.stringify((await msg('relayStatus')).data));
+    };
+    await msg('setSettings', { patch: { liveEnabled: true, liveAutoConfirm: true } });
+    // Start from one clean worker row, independent of links left by earlier Agent Loop tests.
+    await panel.evaluate(() => chrome.storage.local.set({ 'agentLoop.links': { supervisorUrl: '', workers: [{ type: 'chatgpt', url: '' }], workerUrls: [] } }));
+    const loop = await context.newPage();
+    await loop.goto('chrome-extension://' + extId + '/src/ui/agent-loop.html');
+    await loop.fill('#supervisor', supUrl);
+    await loop.locator('.worker-type').first().selectOption('gemini');
+    await loop.locator('[data-worker]').first().fill(workerUrl);
+    await waitUntil(async () => (await storage())['agentLoop.links']?.workers?.some(w => w.type === 'gemini' && w.url.startsWith('https://gemini.google.com/')), 'Gemini worker type saved');
+    await loop.reload();
+    await loop.waitForFunction(() => document.querySelector('.worker-type')?.value === 'gemini');
+    assert(await loop.locator('.worker-type').first().inputValue() === 'gemini', 'Gemini worker type persisted');
+    await loop.click('#action');
+    await waitUntil(async () => (await msg('relayStatus')).data?.status === 'running', 'Gemini relay start');
+    await waitUntil(async () => (await msg('relayStatus')).data?.status === 'completed', 'Gemini relay completion');
+    const status = (await msg('relayStatus')).data;
+    assert(status && status.status === 'completed' && status.sends === 3, `relay completed with 3 sends: ${JSON.stringify({ status: status.status, sends: status.sends, reason: status.reason })}`);
+    const local = await storage();
+    assert((local.agentReplies?.[W.id] || []).some(r => /Gemini worker done/.test(r.text)), 'Gemini worker prose captured');
+    assert((local.agentReplies?.[S.id] || []).some(r => /DRVO_DONE/.test(r.text)), 'Gemini supervisor final reply captured');
+    const supSent = await supPage.evaluate(() => window.__gm.submitted);
+    const workerSent = await workerPage.evaluate(() => window.__gm.submitted);
+    assert(supSent.length === 2 && workerSent.length === 1 && workerSent[0] === 'Gemini task', `Gemini fixture sends: sup=${JSON.stringify(supSent)} worker=${JSON.stringify(workerSent)}`);
+    assert((await supPage.evaluate(() => document.querySelectorAll('.conversation-container[id]').length)) === 2, 'Gemini supervisor turn containers created');
+    await msg('relayStop').catch(() => {});
+    await msg('setSettings', { patch: { liveEnabled: false, liveAutoConfirm: true } }).catch(() => {});
+    await loop.close(); await supPage.close(); await workerPage.close();
+    await context.unroute('https://gemini.google.com/**');
     return { sends: status.sends, supervisorSends: supSent.length, workerSends: workerSent.length, completed: true };
   });
 
