@@ -82,9 +82,33 @@
     container.append(uq, mr);
     turns.append(container);
     const finish = () => {
-      const p = document.createElement('p');
-      p.textContent = reply;
-      md.append(p);
+      if (reply.trim().startsWith('{')) {
+        // Real Gemini renders JSON replies in a <code-block> with a toolbar
+        // (language + Tree/Code buttons) and a per-line "Copy path" button.
+        const cb = document.createElement('code-block');
+        const deco = document.createElement('div');
+        deco.className = 'code-block-decoration';
+        const lang = document.createElement('span'); lang.textContent = 'JSON';
+        const tree = document.createElement('button'); tree.textContent = 'Tree';
+        const view = document.createElement('button'); view.textContent = 'Code';
+        deco.append(lang, tree, view);
+        const pre = document.createElement('pre');
+        const code = document.createElement('code');
+        code.setAttribute('data-test-id', 'code-content');
+        for (const line of reply.split('\n')) {
+          const row = document.createElement('div');
+          const copy = document.createElement('button'); copy.textContent = 'Copy path';
+          row.append(copy, document.createTextNode(line + '\n'));
+          code.append(row);
+        }
+        pre.append(code);
+        cb.append(deco, pre);
+        md.append(cb);
+      } else {
+        const p = document.createElement('p');
+        p.textContent = reply;
+        md.append(p);
+      }
       md.setAttribute('aria-busy', 'false');
       busy = false;
       if (stop) { stop.remove(); stop = null; }

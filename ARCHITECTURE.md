@@ -545,6 +545,8 @@ Transient page conditions (`composer-not-found`, `idle-control-missing`, `url-ch
 
 The dashboard (`src/ui/agent-loops.html`) provides New Task, All Tasks, Running, Paused, Completed and Needs Attention tabs, search, business filter and cards with name, business, priority, status, worker count, current activity, last activity, elapsed time and Open/Start/Pause/Resume/Stop actions. Task details (`src/ui/agent-loop.html?task=...`) reuse the existing Agent Loop interface and add task metadata, automatic notes saving, activity log, Duplicate Task and Archive Task. No new dependency, background service, database migration or polling timer is added; visible pages refresh from storage change events.
 
-### Supervisor command extraction from decorated replies (v0.7.5)
+### Supervisor command extraction from decorated replies (v0.7.5, completed v0.7.6)
 
 The Supervisor reply parser reads a JSON command even when page capture includes rendered code-block decoration (for example a language label and toolbar text before or after the JSON). It parses only the first balanced JSON object or array when the whole reply is not valid JSON. Plain prose in a multi-worker run is still treated as waiting and now writes a `relay.supervisor-not-command` activity log entry. Single-worker legacy plain-text dispatch, protocol errors and all send, confirmation, rate-limit and unknown-outcome rules are unchanged.
+
+Live Gemini capture showed that `innerText` of the reply markdown also interleaves code-block UI labels and per-line "Copy path" buttons inside the JSON text (and omits the closing lines), so v0.7.6 switches Gemini reply capture to a DOM walk (`replyWalk` in `GEMINI_SELECTORS`): code blocks are read from their `pre code` text with UI controls skipped, while other blocks are rendered as plain paragraphs. The ChatGPT, Freebuff and mock capture paths still use `innerText`.
