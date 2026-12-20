@@ -466,17 +466,58 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     if(confirmedManual)await log('relay.manual-turn',p.id+': new owner turn observed');
     if(valid(r,p))await deliver(r,p);
   }
+  function parsePacket(raw){
+    try{return {ok:true,value:JSON.parse(raw)};}catch{return {ok:false};}
+  }
+  // Page capture can include code-block decoration around a JSON reply
+  // (for example Gemini's language header and toolbar labels). Parse only the
+  // first balanced JSON object or array found in the text.
+  function embeddedPacket(raw){
+    const start=raw.search(/[\[{]/);
+    if(start<0)return undefined;
+    const open=raw[start],close=open==='{'?'}':']';
+    let depth=0,quoted=false,escaped=false;
+    for(let i=start;i<raw.length;i++){
+      const ch=raw[i];
+      if(quoted){
+        if(escaped)escaped=false;
+        else if(ch==='\\')escaped=true;
+        else if(ch==='"')quoted=false;
+        continue;
+      }
+      if(ch==='"'){quoted=true;continue;}
+      if(ch===open)depth++;
+      else if(ch===close&&--depth===0){
+        const parsed=parsePacket(raw.slice(start,i+1));
+        return parsed.ok?parsed.value:undefined;
+      }
+    }
+    return undefined;
+  }
+  const looksLikeCommand=found=>!!found&&typeof found==='object'&&(
+    (!Array.isArray(found)&&(typeof found.action==='string'||'workerId' in found||'worker' in found))||
+    (Array.isArray(found)&&found.length>0&&found.every(x=>x&&typeof x==='object'&&('workerId' in x||'worker' in x)&&('text' in x||'message' in x))));
   function command(r,text){
     const raw=text.trim().replace(/^```(?:json)?\s*\n/i,'').replace(/\n```$/,'');
     if(raw==='DRVO_DONE')return {action:'done'};
     if(raw==='DRVO_WAIT')return {action:'wait'};
-    if(!/^[\[{]/.test(raw)){
-      if(r.workers.length===1&&!r.protocolMode)return {action:'dispatch',tasks:[{workerId:r.workers[0].id,text}]};
-      // Ordinary conversation is not a protocol command.
-      return {action:'wait'};
-    }
     let packet;
-    try{packet=JSON.parse(raw);}catch{throw Error('invalid-json');}
+    if(/^[\[{]/.test(raw)){
+      const parsed=parsePacket(raw);
+      if(parsed.ok)packet=parsed.value;
+      else{
+        packet=embeddedPacket(raw);
+        if(packet===undefined)throw Error('invalid-json');
+      }
+    }else{
+      const found=embeddedPacket(raw);
+      if(!looksLikeCommand(found)){
+        if(r.workers.length===1&&!r.protocolMode)return {action:'dispatch',tasks:[{workerId:r.workers[0].id,text}]};
+        // Ordinary conversation is not a protocol command.
+        return {action:'wait'};
+      }
+      packet=found;
+    }
     if(Array.isArray(packet))packet={action:'dispatch',tasks:packet};
     else if(packet&&typeof packet==='object'&&!packet.action&&packet.workerId)packet={action:'dispatch',tasks:[packet]};
     if(!packet||typeof packet!=='object')throw Error('invalid-command');
@@ -529,7 +570,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
       return;
     }
     const supervisor=p===r.supervisor,text=reply.text,targets=new Set();
-    let done=false,request=null;
+    let done=false,request=null,plainWait=false;
     if(supervisor){
       let packet;
       try{packet=command(r,text);}
@@ -537,6 +578,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
         enqueue(p,'DRVO_PROTOCOL_ERROR '+error.message+'. Use a valid dispatch, wait, status, request_workers or DRVO_DONE command.');
         packet={action:'wait'};
       }
+      if(packet.action==='wait'&&!packet.structured)plainWait=true;
       if(packet.structured)r.protocolMode=true;
       if(packet.action==='done')done=true;
       if(packet.action==='status')enqueue(p,'DRVO_STATUS '+JSON.stringify(roster(r)));
@@ -563,6 +605,7 @@ export function createRelay({load,save,agent,check,send,capture,storeReply,seenR
     await persist();
     if(!valid(r,p))return;
     await log('relay.reply-stored',p.id+' reply saved ('+text.length+' chars)');
+    if(plainWait)await log('relay.supervisor-not-command',p.id+': reply has no DRVO command; treated as wait');
     if(request)await log('relay.workers-requested',JSON.stringify(request));
     if(!valid(r,p))return;
     if(done&&!peers().some(busy)){r.workerRequests=[];await finish(r,'Supervisor declared completion','completed');return;}

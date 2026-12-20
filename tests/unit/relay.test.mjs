@@ -234,6 +234,17 @@ test('supervisor protocol: parallel assignments, reassignment, raw worker result
   await f.answer('s','DRVO_DONE','s5');assert.equal(f.relay.snapshot().status,'completed');
   assert.equal(f.sent.filter(([id,text])=>id==='a'&&text==='A2').length,1);
 });
+test('supervisor JSON command surrounded by rendered code-block labels still dispatches',async()=>{
+  const f=protocolFixture();await f.relay.start(supervisor,f.workers.slice(0,3));await f.relay.kick();
+  const packet=JSON.stringify({action:'dispatch',tasks:[{workerId:'a',text:'A from code block'}]});
+  await f.answer('s','JSON\nTree\nCode\n\n'+packet+'\n\nCopy code', 's1');
+  assert.deepEqual(f.sent.at(-1),['a','A from code block']);
+  assert.equal(f.relay.snapshot().status,'running');
+  assert.equal(f.sent.filter(([id])=>id==='s'&&String(f.sent).includes('DRVO_PROTOCOL_ERROR')).length,0);
+  await f.answer('s','Just talking to the operator, no command here.','s2');
+  assert.equal(f.relay.snapshot().supervisor.phase,'idle');
+  await f.relay.stop();
+});
 test('invalid protocol commands are recoverable, status and owner message use the supervisor queue',async()=>{
   const f=protocolFixture();await f.relay.start(supervisor,f.workers.slice(0,3));await f.relay.kick();
   await f.answer('s','{"action":"dispatch","tasks":[{"workerId":"missing","text":"no"}]}','s1');
