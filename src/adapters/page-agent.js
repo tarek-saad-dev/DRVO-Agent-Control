@@ -147,6 +147,11 @@ export const GEMINI_SELECTORS = {
   conversationLimit: 'maximum (?:conversation )?length|conversation (?:is )?too long|reached the (?:maximum )?length',
   assistantTurn: 'model-response',
   replyBody: '.markdown.markdown-main-panel',
+  // Gemini renders replies as markdown with custom code-block elements whose
+  // innerText includes toolbar labels and per-line "Copy path" buttons. Walk
+  // the reply DOM and take code blocks from their code element (clean text).
+  replyWalk: true,
+  replyCode: 'pre code[data-test-id="code-content"], pre code, pre',
   // No idle control: an empty, enabled composer with no stop/busy indicator is READY.
   readyWithoutControl: true,
   sidebar: 'nav, [role="navigation"], aside:not([role="alert"])',
@@ -396,6 +401,51 @@ export async function pageAgent(mode, cfg) {
       }
       return [...h.querySelectorAll(S.replyBody)].filter(visible);
     };
+    // UI chrome that is never part of the reply text.
+    const uiSkip = (el) => ['BUTTON', 'GEM-ICON-BUTTON', 'MAT-ICON', 'SCRIPT', 'STYLE', 'SVG'].includes(el.tagName) ||
+      el.getAttribute('aria-hidden') === 'true' ||
+      el.classList.contains('code-block-decoration') ||
+      el.classList.contains('cdk-visually-hidden') ||
+      el.classList.contains('screen-reader');
+    const codeText = (el) => {
+      let out = '';
+      const walk = (n) => {
+        for (let c = n.firstChild; c; c = c.nextSibling) {
+          if (c.nodeType === 3) out += c.textContent;
+          else if (c.nodeType === 1) {
+            if (uiSkip(c)) continue;
+            if (c.tagName === 'BR') out += '\n';
+            else walk(c);
+          }
+        }
+      };
+      walk(el);
+      return out;
+    };
+    const structuredReplyText = (root) => {
+      let out = '';
+      const blocks = new Set(['P', 'DIV', 'LI', 'UL', 'OL', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TR', 'BLOCKQUOTE', 'PRE', 'TABLE', 'SECTION', 'ARTICLE']);
+      const walk = (n) => {
+        for (let c = n.firstChild; c; c = c.nextSibling) {
+          if (c.nodeType === 3) { out += c.textContent; continue; }
+          if (c.nodeType !== 1 || uiSkip(c)) continue;
+          if (c.tagName === 'CODE-BLOCK') {
+            const code = (S.replyCode && c.querySelector(S.replyCode)) || c.querySelector('pre') || c;
+            out += '\n' + codeText(code) + '\n';
+            continue;
+          }
+          if (c.tagName === 'BR') { out += '\n'; continue; }
+          if (blocks.has(c.tagName)) { out += '\n'; walk(c); out += '\n'; }
+          else walk(c);
+        }
+      };
+      walk(root);
+      return out.split('\n').map((l) => l.replace(/[ \t]+$/, '')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    };
+    const replyBodyText = (bodies) => {
+      if (!S.replyWalk) return bodies.map((b) => b.innerText || '').join('\n\n').trim();
+      return bodies.map((b) => structuredReplyText(b)).join('\n\n').trim();
+    };
     const replyText = (h) => {
       let el = h;
       if (/^H[1-6]$/.test(h.tagName)) el = h.parentElement;
@@ -403,7 +453,7 @@ export async function pageAgent(mode, cfg) {
       if (S.replyBody) {
         const bodies = replyBodies(h);
         if (!bodies.length) return '';
-        return bodies.map(b => b.innerText || '').join('\n\n').trim();
+        return replyBodyText(bodies);
       }
       if (!el || !visible(el)) return '';
       return (el.innerText || '')
@@ -431,7 +481,7 @@ export async function pageAgent(mode, cfg) {
         if (S.replyBody) {
           const bodies = replyBodies(last);
           if (!bodies.length) return fail('no-replies-found');
-          text = bodies.map(b => b.innerText || '').join('\n\n').trim();
+          text = replyBodyText(bodies);
         } else {
           const el = /^H[1-6]$/.test(last.tagName) ? last.parentElement : last.querySelector('.markdown') || last;
           if (!el || !visible(el)) return fail('no-replies-found');
