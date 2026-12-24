@@ -15,7 +15,9 @@ const MAX_TITLE = 160;
 const MAX_LINE = 280;
 const MAX_BODY = 65536;
 const MAX_FUTURE_SKEW = 5 * 60 * 1000;
+const SHOWN_PER_GROUP = 6;
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+const STATUSES = new Set(['working', 'review', 'waiting', 'done']);
 
 export const INSTINCT_MAX_BODY = MAX_BODY;
 
@@ -26,12 +28,13 @@ const instant = (value) => {
   return Number.isFinite(parsed) ? parsed : null;
 };
 
-function readItems(list) {
+function readItems(list, fallback) {
   if (!Array.isArray(list)) return [];
   return list.slice(0, MAX_ITEMS).map((item) => ({
     title: clean(item?.title, MAX_TITLE),
     line: clean(item?.line, MAX_LINE),
     at: instant(item?.at),
+    status: STATUSES.has(item?.status) ? item.status : fallback,
   })).filter((item) => item.title || item.line);
 }
 
@@ -46,9 +49,9 @@ export function parseInstinctState(raw) {
   for (const key of ['running', 'waiting', 'done']) {
     if (data[key] !== undefined && !Array.isArray(data[key])) return null;
   }
-  const running = readItems(data.running);
-  const waiting = readItems(data.waiting);
-  const done = readItems(data.done);
+  const running = readItems(data.running, 'working');
+  const waiting = readItems(data.waiting, 'waiting');
+  const done = readItems(data.done, 'done');
   if (running.length + waiting.length + done.length > MAX_ITEMS * 3) return null;
   return { generatedAt, running, waiting, done };
 }
@@ -90,110 +93,165 @@ export function createInstinctState({ now = Date.now } = {}) {
 const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 const ar = (value) => String(value).replace(/\d/g, (digit) => ARABIC_DIGITS[Number(digit)]);
 const CLOCK = new Intl.DateTimeFormat('ar-EG', { timeZone: 'Africa/Cairo', hour: 'numeric', minute: '2-digit' });
-const DAY = new Intl.DateTimeFormat('ar-EG', { timeZone: 'Africa/Cairo', weekday: 'long', day: 'numeric', month: 'long' });
 const clock = (at) => (Number.isFinite(at) ? CLOCK.format(new Date(at)) : '');
-const day = (at) => (Number.isFinite(at) ? DAY.format(new Date(at)) : '');
 
 function ago(ms) {
   const minutes = Math.floor(Math.max(0, ms) / 60000);
   if (minutes < 1) return 'دلوقتي';
   if (minutes < 60) {
-    if (minutes === 1) return 'قبل دقيقة';
-    if (minutes === 2) return 'قبل دقيقتين';
-    return 'قبل ' + ar(minutes) + (minutes <= 10 ? ' دقايق' : ' دقيقة');
+    if (minutes === 1) return 'دقيقة';
+    if (minutes === 2) return 'دقيقتين';
+    return ar(minutes) + (minutes <= 10 ? ' دقايق' : ' دقيقة');
   }
   const hours = Math.floor(minutes / 60);
   if (hours < 24) {
-    if (hours === 1) return 'قبل ساعة';
-    if (hours === 2) return 'قبل ساعتين';
-    return 'قبل ' + ar(hours) + (hours <= 10 ? ' ساعات' : ' ساعة');
+    if (hours === 1) return 'ساعة';
+    if (hours === 2) return 'ساعتين';
+    return ar(hours) + (hours <= 10 ? ' ساعات' : ' ساعة');
   }
   const days = Math.floor(hours / 24);
-  if (days === 1) return 'قبل يوم';
-  if (days === 2) return 'قبل يومين';
-  return 'قبل ' + ar(days) + (days <= 10 ? ' أيام' : ' يوم');
+  if (days === 1) return 'يوم';
+  if (days === 2) return 'يومين';
+  return ar(days) + (days <= 10 ? ' أيام' : ' يوم');
 }
 
-const STYLE = '<style>'
-  + '.instinct-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:.8rem}'
-  + '.instinct-head h2{margin:.1rem 0 .2rem}'
-  + '.instinct-fresh{margin:0;font-size:.88rem;color:var(--muted)}'
-  + '.instinct-fresh b{color:var(--ink);font-weight:700}'
-  + '.instinct-chip{display:inline-flex;align-items:center;gap:.4rem;padding:.4rem .7rem;border-radius:var(--radius-sm);font-size:.78rem;font-weight:700;white-space:nowrap;border:1px solid transparent}'
-  + '.instinct-chip.fresh{background:var(--accent-soft);color:var(--accent)}'
-  + '.instinct-chip.warm{background:var(--surface-2);color:var(--muted);border-color:var(--line)}'
-  + '.instinct-chip.stale{background:var(--amber);color:var(--warning)}'
-  + '.instinct-chip.none{background:var(--surface-2);color:var(--muted);border-color:var(--line)}'
-  + '.instinct-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.6rem;margin:1rem 0 0}'
-  + '.instinct-count{background:var(--surface-2);border:1px solid var(--line);border-radius:var(--radius-sm);padding:.7rem .8rem;display:flex;flex-direction:column;gap:.1rem}'
-  + '.instinct-count b{font-size:1.5rem;font-weight:800;line-height:1.1;letter-spacing:-.02em}'
-  + '.instinct-count span{font-size:.78rem;color:var(--muted)}'
-  + '.instinct-count.wait b{color:var(--accent)}'
-  + '.instinct-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:.8rem;margin-top:1rem}'
-  + '.instinct-col{background:var(--surface-2);border:1px solid var(--line);border-radius:var(--radius-sm);padding:.85rem .9rem}'
-  + '.instinct-col.wait{border-color:var(--accent);background:var(--surface)}'
-  + '.instinct-col h3{font-size:.92rem;margin-bottom:.55rem;display:flex;justify-content:space-between;gap:.5rem;align-items:baseline}'
-  + '.instinct-col h3 span{font-size:.72rem;color:var(--muted);font-weight:600}'
-  + '.instinct-col ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.55rem}'
-  + '.instinct-col li{display:flex;flex-direction:column;gap:.15rem;padding-bottom:.55rem;border-bottom:1px dashed var(--line)}'
-  + '.instinct-col li:last-child{border-bottom:0;padding-bottom:0}'
-  + '.instinct-item-title{font-size:.9rem;font-weight:650;line-height:1.45}'
-  + '.instinct-item-line{font-size:.82rem;color:var(--muted);line-height:1.5}'
-  + '.instinct-item-at{font-size:.72rem;color:var(--muted);font-variant-numeric:tabular-nums}'
-  + '.instinct-empty{margin:0;font-size:.84rem;color:var(--muted)}'
-  + '.instinct-alert{margin:.9rem 0 0;padding:.6rem .8rem;border-radius:var(--radius-sm);background:var(--amber);color:var(--warning);font-size:.85rem;font-weight:600}'
-  + '.instinct-foot{margin:.9rem 0 0;font-size:.78rem;color:var(--muted)}'
-  + '@media(max-width:560px){.instinct-counts{grid-template-columns:1fr;gap:.45rem}.instinct-count{flex-direction:row;align-items:baseline;justify-content:space-between}.instinct-count b{font-size:1.2rem}}'
-  + '</style>';
+const STATE_LABEL = { working: 'شغال', review: 'جاهز للمراجعة', waiting: 'مستني ردك', done: 'خلص' };
 
-function renderColumn(label, items, emptyText, kind, now) {
-  const today = DAY.format(new Date(now));
-  const body = items.length
-    ? '<ul>' + items.map((item) =>
-      '<li>' + (item.title ? '<span class="instinct-item-title">' + escape(item.title) + '</span>' : '') +
-      (item.line ? '<span class="instinct-item-line">' + escape(item.line) + '</span>' : '') +
-      (item.at !== null ? '<span class="instinct-item-at">' +
-        (DAY.format(new Date(item.at)) === today ? clock(item.at) : ago(now - item.at)) + '</span>' : '') + '</li>').join('') + '</ul>'
-    : '<p class="instinct-empty">' + emptyText + '</p>';
-  return '<div class="instinct-col' + (kind === 'wait' ? ' wait' : '') + '"><h3>' + label +
-    '<span>' + ar(items.length) + '</span></h3>' + body + '</div>';
-}
-
-export function renderInstinct(state, now = Date.now(), { standalone = false } = {}) {
-  const title = standalone ? '' : '<div class="eyebrow">INSTINCT</div><h2>شغل انستكنت</h2>';
-  if (!state) {
-    return '<section class="panel instinct">' + STYLE +
-      '<div class="instinct-head"><div>' + title +
-      '<p class="instinct-fresh">لسه مافيش تقرير وصل من انستكنت على السيرفر ده.</p></div>' +
-      '<span class="instinct-chip none">مافيش بيانات</span></div>' +
-      '<p class="instinct-alert">الصفحة دي بتعرض تقرير انستكنت زي ما وصل. مافيش تقرير يعني مافيش أرقام — ومش هنحط أرقام من عندنا.</p>' +
-      '<p class="instinct-foot">التقرير بيوصل من انستكنت نفسه على العنوان ده، والوقت اللي فوق بيتحدّث مع كل تقرير.</p></section>';
+// A static ring: an arc for work in motion, a full ring for work that is waiting or ready,
+// a tick for work that is done. It never claims a percentage we do not have.
+function ring(status) {
+  if (status === 'done') {
+    return '<span class="ring done" aria-hidden="true"><svg viewBox="0 0 28 28" width="26" height="26">' +
+      '<circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" stroke-width="2.5" opacity=".45"/>' +
+      '<path d="M8.5 14.5l4 4 7-8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>';
   }
+  const full = status === 'waiting' || status === 'review';
+  const dash = full ? 75.4 : 52;
+  return '<span class="ring ' + status + '" aria-hidden="true"><svg viewBox="0 0 28 28" width="26" height="26">' +
+    '<circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" stroke-width="2.5" opacity=".18"/>' +
+    '<circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" ' +
+    'stroke-dasharray="' + dash + ' 75.4" transform="rotate(-90 14 14)"/></svg></span>';
+}
+
+function renderRow(item, now) {
+  const age = item.at === null ? '' : ago(now - item.at);
+  return '<article class="row">' +
+    '<div class="row-body">' +
+    '<div class="row-top"><h3>' + escape(item.title) + '</h3>' + (age ? '<span class="age">' + age + '</span>' : '') + '</div>' +
+    '<p class="row-line"><span class="state ' + item.status + '">' + STATE_LABEL[item.status] + '</span>' +
+    (item.line ? '<span class="dot" aria-hidden="true">·</span>' + escape(item.line) : '') + '</p>' +
+    '</div>' + ring(item.status) + '</article>';
+}
+
+function renderGroup(label, items, now, emptyText) {
+  if (!items.length) return '<section class="group"><h2>' + label + '</h2><p class="empty">' + emptyText + '</p></section>';
+  const shown = items.slice(0, SHOWN_PER_GROUP);
+  const more = items.length - shown.length;
+  return '<section class="group"><h2>' + label + '<span>' + ar(items.length) + '</span></h2>' +
+    shown.map((item) => renderRow(item, now)).join('') +
+    (more > 0 ? '<p class="more">و ' + ar(more) + ' كمان في نفس القسم</p>' : '') + '</section>';
+}
+
+const STYLE = `
+:root{color-scheme:dark;--bg:#08090B;--card:#131519;--card-2:#171A20;--line:#22262D;--ink:#F3F5F8;--muted:#9BA3B0;--dim:#6B7280;--work:#6EA8FE;--review:#7BF36A;--wait:#FFC46B;--done:#8B93A1;--brand:#7BF36A}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,"Segoe UI",Tahoma,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--brand);text-decoration:none}
+.wrap{max-width:44rem;margin:0 auto;padding:1.6rem 1.1rem 2.4rem}
+.head{text-align:center;padding:.6rem 0 1.4rem}
+.head h1{font-size:clamp(1.9rem,7vw,2.5rem);margin:0;letter-spacing:-.02em;font-weight:800}
+.sub{margin:.5rem 0 0;font-size:.9rem;color:var(--muted)}
+.sub b{color:var(--ink);font-weight:700}
+.chip{display:inline-flex;align-items:center;gap:.4rem;margin-top:.7rem;padding:.35rem .8rem;border-radius:999px;font-size:.78rem;font-weight:700;background:#15181D;color:var(--muted);border:1px solid var(--line)}
+.chip.fresh{background:rgba(123,243,106,.1);color:var(--review);border-color:rgba(123,243,106,.25)}
+.chip.stale{background:rgba(255,196,107,.12);color:var(--wait);border-color:rgba(255,196,107,.3)}
+.chip .led{width:.45rem;height:.45rem;border-radius:50%;background:currentColor}
+.hero{display:grid;grid-template-columns:1fr 1fr;gap:.7rem;margin-bottom:1.5rem}
+.hero-card{background:var(--card);border:1px solid var(--line);border-radius:1.35rem;padding:1.15rem 1.1rem;display:flex;flex-direction:column;gap:.2rem;min-height:7.4rem;justify-content:space-between}
+.hero-card.wait{border-color:rgba(255,196,107,.35);background:linear-gradient(180deg,rgba(255,196,107,.09),transparent 70%),var(--card)}
+.hero-num{font-size:clamp(2.6rem,13vw,3.4rem);font-weight:800;line-height:1;letter-spacing:-.03em}
+.hero-card.wait .hero-num{color:var(--wait)}
+.hero-label{font-size:.95rem;color:var(--muted);font-weight:600}
+.group{margin:0 0 1.6rem}
+.group h2{display:flex;align-items:center;gap:.5rem;font-size:.86rem;font-weight:700;letter-spacing:.02em;color:var(--dim);margin:0 0 .7rem;padding:0 .2rem}
+.group h2 span{margin-inline-start:auto;color:var(--dim);font-weight:600}
+.row{display:grid;grid-template-columns:1fr auto;gap:.9rem;align-items:start;background:var(--card);border:1px solid var(--line);border-radius:1.15rem;padding:1rem 1.05rem;margin-bottom:.6rem}
+.row-body{min-width:0}
+.row-top{display:flex;align-items:baseline;gap:.7rem;justify-content:space-between}
+.row-top h3{margin:0;font-size:1.02rem;font-weight:700;line-height:1.45;letter-spacing:-.01em}
+.age{font-size:.8rem;color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums}
+.row-line{margin:.35rem 0 0;font-size:.87rem;color:var(--muted);line-height:1.55}
+.row-line .dot{opacity:.5;margin:0 .35rem}
+.state{font-weight:700}
+.state.working{color:var(--work)}
+.state.review{color:var(--review)}
+.state.waiting{color:var(--wait)}
+.state.done{color:var(--done)}
+.ring{display:inline-flex;align-items:center;justify-content:center;color:var(--dim);flex:0 0 auto;margin-top:.15rem}
+.ring.working{color:var(--work)}
+.ring.review{color:var(--review)}
+.ring.waiting{color:var(--wait)}
+.ring.done{color:var(--review)}
+.empty{margin:0;padding:1rem 1.05rem;border:1px dashed var(--line);border-radius:1rem;color:var(--dim);font-size:.9rem}
+.more{margin:.2rem .2rem 0;font-size:.8rem;color:var(--dim)}
+.alert{margin:0 0 1.3rem;padding:.9rem 1.05rem;border-radius:1rem;background:rgba(255,196,107,.1);border:1px solid rgba(255,196,107,.28);color:#FFD9A0;font-size:.9rem;line-height:1.6}
+.blank{background:var(--card);border:1px solid var(--line);border-radius:1.35rem;padding:1.5rem 1.2rem;text-align:center}
+.blank h2{margin:.2rem 0 .5rem;font-size:1.1rem}
+.blank p{margin:0;color:var(--muted);font-size:.92rem}
+.foot{margin-top:1.8rem;padding-top:1.1rem;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:.6rem;justify-content:space-between;align-items:center}
+.foot a{display:inline-flex;align-items:center;gap:.35rem;font-size:.85rem;padding:.5rem .9rem;border-radius:999px;border:1px solid var(--line);color:var(--ink);background:var(--card)}
+.fine{margin:.9rem 0 0;font-size:.76rem;color:var(--dim);line-height:1.7}
+@media(max-width:420px){.hero-card{min-height:6.6rem;padding:1rem}.row{padding:.9rem}.row-top h3{font-size:.98rem}}
+@media(min-width:760px){.wrap{padding-top:2.4rem}.hero{gap:.9rem}}
+`;
+
+export function renderInstinctPage(state, now = Date.now()) {
+  const head = '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#08090B">' +
+    '<meta name="robots" content="noindex"><title>شغل انستكنت</title><style>' + STYLE + '</style></head><body><div class="wrap">';
+  const foot = '<div class="foot"><a href="/?section=instinct">تحديث</a><a href="/?section=overview">مساحة العمل</a></div>' +
+    '<p class="fine">الأرقام دي جاية من انستكنت نفسه. الصفحة بتعرض التقرير زي ما وصل، ووقت آخر تقرير مكتوب فوق — لو قديم، يبقى الشغل اللي بعده مش ظاهر هنا.</p></div></body></html>';
+
+  if (!state) {
+    return head + '<header class="head"><h1>شغل انستكنت</h1><p class="sub">لسه مافيش تقرير وصل</p>' +
+      '<span class="chip"><span class="led"></span>مافيش بيانات</span></header>' +
+      '<div class="blank"><h2>مافيش تقرير من انستكنت لسه</h2>' +
+      '<p>الصفحة دي بتعرض اللي انستكنت بيبعته. مافيش تقرير يعني مافيش أرقام — ومش هنحط أرقام من عندنا.</p></div>' + foot;
+  }
+
   const age = Math.max(0, now - state.generatedAt);
   const fresh = age < 20 * 60 * 1000;
   const stale = age >= 90 * 60 * 1000;
-  const chip = fresh ? '<span class="instinct-chip fresh"><span class="dot" aria-hidden="true"></span>محدّث</span>'
-    : stale ? '<span class="instinct-chip stale">البيانات قديمة</span>'
-      : '<span class="instinct-chip warm">' + ago(age) + '</span>';
   const future = state.generatedAt - now > MAX_FUTURE_SKEW;
+  const chip = fresh ? '<span class="chip fresh"><span class="led"></span>محدّث</span>'
+    : stale ? '<span class="chip stale">البيانات قديمة</span>'
+      : '<span class="chip"><span class="led"></span>آخر تحديث قبل ' + ago(age) + '</span>';
   const alert = future
-    ? '<p class="instinct-alert">التقرير اللي وصل بيقول إن وقته في المستقبل. الساعة على السيرفر أو على المرسل مش مضبوطة، فخد الوقت هنا بحذر.</p>'
+    ? '<p class="alert">وقت التقرير في المستقبل. الساعة على السيرفر أو على المرسل مش مضبوطة، فخد الوقت هنا بحذر.</p>'
     : stale
-      ? '<p class="instinct-alert">آخر تقرير من انستكنت كان ' + ago(age) + ' (' + clock(state.generatedAt) + '). أي شغل حصل بعد كده مش ظاهر هنا، والوقت اللي فوق هو الحقيقة مش تخمين.</p>'
+      ? '<p class="alert">آخر تقرير من انستكنت كان قبل ' + ago(age) + ' (' + clock(state.generatedAt) + '). أي شغل حصل بعد كده مش ظاهر هنا.</p>'
       : '';
-  const counts = '<div class="instinct-counts">' +
-    '<div class="instinct-count"><b>' + ar(state.running.length) + '</b><span>شغال عليه</span></div>' +
-    '<div class="instinct-count wait"><b>' + ar(state.waiting.length) + '</b><span>مستني منك</span></div>' +
-    '<div class="instinct-count"><b>' + ar(state.done.length) + '</b><span>خلص النهاردة</span></div></div>';
-  const columns = '<div class="instinct-cols">' +
-    renderColumn('شغال عليه', state.running, 'مفيش حاجة مفتوحة دلوقتي.', 'run', now) +
-    renderColumn('مستني منك', state.waiting, 'مفيش حاجة مستنياك دلوقتي.', 'wait', now) +
-    renderColumn('خلص النهاردة', state.done, 'مافيش حاجة خلصت النهاردة.', 'done', now) + '</div>';
-  return '<section class="panel instinct">' + STYLE +
-    '<div class="instinct-head"><div>' + title +
-    '<p class="instinct-fresh">آخر تقرير: <b>' + clock(state.generatedAt) + '</b> · ' + ago(age) +
-    (day(state.generatedAt) ? ' · ' + escape(day(state.generatedAt)) : '') + '</p></div>' + chip + '</div>' +
-    alert + counts + columns +
-    '<p class="instinct-foot">التقرير جاي من انستكنت نفسه، والصفحة بتعرضه زي ما وصل. آخر مرة السيرفر استلم تقرير: ' +
-    clock(state.receivedAt) + '.</p></section>';
+  const waitingCount = state.waiting.length;
+  const workingCount = state.running.length;
+
+  return head +
+    '<header class="head"><h1>شغل انستكنت</h1>' +
+    '<p class="sub">آخر تحديث <b>' + clock(state.generatedAt) + '</b> · قبل ' + ago(age) + '</p>' + chip + '</header>' +
+    alert +
+    '<section class="hero">' +
+    '<div class="hero-card"><span class="hero-num">' + ar(workingCount) + '</span><span class="hero-label">شغال دلوقتي</span></div>' +
+    '<div class="hero-card wait"><span class="hero-num">' + ar(waitingCount) + '</span><span class="hero-label">مستني ردك</span></div>' +
+    '</section>' +
+    renderGroup('مستني ردك', state.waiting, now, 'مفيش حاجة مستنياك دلوقتي.') +
+    renderGroup('شغال عليه', state.running, now, 'مفيش حاجة مفتوحة دلوقتي.') +
+    renderGroup('خلص النهاردة', state.done, now, 'مافيش حاجة خلصت النهاردة.') +
+    foot;
+}
+
+// A quiet pointer from the workspace overview to the full page.
+export function renderInstinctLink() {
+  return '<section class="panel"><div class="panel-heading"><div><h2>شغل انستكنت</h2>' +
+    '<p>صفحة لوحدها فيها اللي شغال دلوقتي، واللي مستني ردك، واللي خلص النهاردة.</p></div>' +
+    '<a class="button primary" href="/?section=instinct">افتح الصفحة</a></div></section>';
 }
