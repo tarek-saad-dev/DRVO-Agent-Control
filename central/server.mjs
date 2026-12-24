@@ -55,7 +55,7 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
     // The queue of cards he closed, read before the page renderer sees a GET on /.
     if (req.method === 'GET' && url.pathname === '/' && url.searchParams.get('instinct') === 'actions') {
       if (!instinctAuthorized(req.headers.authorization, instinctTokenHash)) return send(401, { error: 'unauthorized' });
-      return send(200, { actions: instinct.actions(), at: now() });
+      return send(200, { actions: instinct.actions(), state: instinct.state(), at: now() });
     }
     if (req.method === 'GET' && url.pathname === '/') {
       // The owner removed the browser password on 24 Dec 2026: every page on this site is
