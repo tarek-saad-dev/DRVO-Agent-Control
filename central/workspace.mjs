@@ -2,7 +2,7 @@ import { CATALOG_VIEWS } from './catalog.mjs';
 import { TASK_OPERATIONS, canApplyOperation } from './task-actions.mjs';
 import { escape, externalLink } from './html.mjs';
 import { renderPortfolio } from './portfolio.mjs';
-import { renderInstinct } from './instinct.mjs';
+import { renderInstinctLink, renderInstinctPage } from './instinct.mjs';
 import { css } from './styles.mjs';
 const catalogUrl = (view, page = 0) => '/?view=' + view + '&amp;page=' + page;
 
@@ -163,6 +163,8 @@ function renderUpdates(online, health, catalog) {
 }
 
 export function renderWorkspace({ online, lastSeen, health }, catalog = {}) {
+  // The monitor is its own page: no workspace chrome, no nav, phone first.
+  if (catalog.section === 'instinct') return renderInstinctPage(catalog.instinct?.state, catalog.instinct?.now ?? Date.now());
   const section = catalog.section === 'development' || catalog.section === 'updates' || catalog.section === 'instinct'
     ? catalog.section : 'overview';
   const last = lastSeen === null ? 'الجهاز ما اتصلش لسه'
@@ -184,13 +186,9 @@ export function renderWorkspace({ online, lastSeen, health }, catalog = {}) {
       (view ? '<a class="metric-link" href="' + catalogUrl(view) + '">عرض القائمة</a>' : '') + '</div>';
   }).join('');
   const heading = section === 'development' ? 'مركز التطوير' : section === 'updates' ? 'مركز التحديثات' :
-    section === 'instinct' ? 'شغل انستكنت' :
       catalog.selection ? CATALOG_VIEWS[catalog.selection.view].label : 'نظرة عامة';
-  const instinctBlock = renderInstinct(catalog.instinct?.state, catalog.instinct?.now, { standalone: section === 'instinct' });
-  const intro = section === 'instinct'
-    ? 'ده اللي انستكنت شغال عليه، واللي مستني منك، واللي خلص النهاردة.'
-    : 'Windows · آخر اتصال <bdi>' + last + '</bdi>';
-  const overview = instinctBlock + '<dl class="metrics">' + cards + '</dl>' +
+  const intro = 'Windows · آخر اتصال <bdi>' + last + '</bdi>';
+  const overview = '<dl class="metrics">' + cards + '</dl>' + renderInstinctLink() +
     (catalog.selection ? '' : renderPortfolio()) + renderCatalog(catalog) +
     (!catalog.selection ? '<section class="panel quick-start"><h2>التطوير والتحديثات</h2><p>تابع الكود والإصدارات من أي جهاز، دون تشغيل Windows.</p><div class="directory-actions"><a class="button primary" href="/?section=development">مركز التطوير</a><a class="button" href="/?section=updates">مركز التحديثات</a></div></section>' : '') +
     renderLocalWorkflows(online, catalog.selection);
@@ -199,6 +197,6 @@ export function renderWorkspace({ online, lastSeen, health }, catalog = {}) {
 <body><a class="skip" href="#main">انتقل للمحتوى</a><header class="top"><a href="/" class="brand"><span class="brand-mark" aria-hidden="true">D</span><span>DRVO <small>COMPANY OS</small></span></a><div class="directory-actions"><span class="tag">Hosted Workspace</span><a class="button" href="${section === 'overview' ? (catalog.selection ? catalogUrl(catalog.selection.view, catalog.selection.page) + (catalog.taskOutcome ? '&amp;action=' + encodeURIComponent(catalog.actionId) : '') : '/') : '/?section=' + section}">تحديث الحالة</a>${catalog.managerAvailable ? '<a class="button" href="/?view=tasks&amp;operator=1">إدارة المهام</a>' : ''}</div></header>
 <div class="shell"><aside class="sidebar"><nav class="sections" aria-label="أقسام Workspace"><span class="nav-caption">مساحة العمل</span>${navLink('/', 'نظرة عامة', section === 'overview' && !catalog.selection)}${navLink('/?section=instinct', 'شغل انستكنت', section === 'instinct')}${nav}<span class="nav-caption">التطوير والنظام</span>${navLink('/?section=development', 'مركز التطوير', section === 'development')}${navLink('/?section=updates', 'مركز التحديثات', section === 'updates')}</nav><div class="sidebar-foot">DRVO TECH · Windows + VPS</div></aside>
 <main id="main"><div class="intro"><div><div class="eyebrow">DRVO WORKSPACE</div><h1>${heading}</h1><p>${intro}</p></div><span class="state ${online ? 'online' : 'offline'}">${online ? 'الجهاز متصل' : 'الجهاز غير متصل'}</span></div>
-${section === 'development' ? renderDevelopment(catalog.developmentStatus) : section === 'updates' ? renderUpdates(online, health, catalog) : section === 'instinct' ? instinctBlock : overview}
+${section === 'development' ? renderDevelopment(catalog.developmentStatus) : section === 'updates' ? renderUpdates(online, health, catalog) : overview}
 <footer>DRVO Tech · GitHub هو مصدر التطوير · البيانات الخاصة على Windows</footer></main></div></body></html>`;
 }

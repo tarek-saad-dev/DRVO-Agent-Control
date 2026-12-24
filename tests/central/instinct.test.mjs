@@ -57,7 +57,7 @@ test('the pushed report is what the page shows, with its own time', async (t) =>
   assert.match(html, /آخر تقرير/);
   assert.doesNotMatch(html, /البيانات قديمة/);
   // The overview leads with the same block, so the signed-in landing page answers his question.
-  const overview = await page(base, '/');
+  const overview = await page(base, '/?section=overview');
   assert.match(overview, /شغل انستكنت/);
   assert.match(overview, /محفظة DRVO/);
 });

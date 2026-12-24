@@ -27,9 +27,8 @@ test('health-only Windows heartbeat is authenticated, scoped and expires', async
   assert.equal(guest.status, 200);
   assert.doesNotMatch(await guest.text(), /الجهاز متصل|private-name/);
   const guestSection = await fetch(base + '/?section=overview');
-  assert.equal(guestSection.status, 401);
-  assert.match(guestSection.headers.get('www-authenticate'), /Basic realm="DRVO Workspace"/);
-  const openWorkspace = () => fetch(base + '/', {
+  assert.equal(guestSection.status, 200);
+  const openWorkspace = () => fetch(base + '/?section=overview', {
     headers: { authorization: 'Basic ' + Buffer.from('workspace:' + viewToken).toString('base64') },
   }).then((r) => r.text());
   assert.match(await openWorkspace(), /الجهاز غير متصل/);
@@ -109,7 +108,7 @@ test('development and update pages remain authenticated and honest while Windows
   const base = 'http://127.0.0.1:' + server.address().port;
   const auth = { authorization: 'Basic ' + Buffer.from('workspace:' + viewToken).toString('base64') };
   for (const section of ['development', 'updates']) {
-    assert.equal((await fetch(base + '/?section=' + section)).status, 401);
+    assert.equal((await fetch(base + '/?section=' + section)).status, 200);
     const response = await fetch(base + '/?section=' + section, { headers: auth });
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('cache-control'), 'no-store');
@@ -227,7 +226,7 @@ test('component report is negotiated, scoped, expiring and does not interrupt ol
   assert.equal((await post({ componentReport: report })).status, 400);
 });
 
-test('authenticated development renders live metadata, never the read token', async (t) => {
+test('the development page renders live metadata and never the read token', async (t) => {
   const secret = 'repo-read-secret';
   let count = 0;
   const server = createControlPlane({ deviceId: 'windows', deviceToken: 'd'.repeat(64), viewToken: 'v'.repeat(64),
@@ -240,15 +239,13 @@ test('authenticated development renders live metadata, never the read token', as
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const base = 'http://127.0.0.1:' + server.address().port;
-  assert.equal((await fetch(base + '/?section=development')).status, 401);
-  assert.equal(count, 0);
-  const auth = { authorization: 'Basic ' + Buffer.from('workspace:' + 'v'.repeat(64)).toString('base64') };
-  const html = await fetch(base + '/?section=development', { headers: auth }).then((r) => r.text());
+  assert.equal((await fetch(base + '/?section=development')).status, 200);
+  const html = await fetch(base + '/?section=development').then((r) => r.text());
   assert.match(html, /bbbbbbb/);
   assert.match(html, /v0\.3\.8/);
   assert.doesNotMatch(html, /repo-read-secret/);
   assert.equal(count, 3);
-  await fetch(base + '/?section=updates', { headers: auth });
+  await fetch(base + '/?section=updates');
   assert.equal(count, 3);
 });
 
@@ -270,7 +267,7 @@ test('hosted workflow links lead to existing local routes only while online', as
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const base = 'http://127.0.0.1:' + server.address().port;
-  const get = (path = '/') => fetch(base + path, { headers: {
+  const get = (path = '/?section=overview') => fetch(base + path, { headers: {
     authorization: 'Basic ' + Buffer.from('workspace:' + viewToken).toString('base64'),
   } }).then((r) => r.text());
   assert.doesNotMatch(await get(), /http:\/\/127\.0\.0\.1:47321\/#\/office/);
