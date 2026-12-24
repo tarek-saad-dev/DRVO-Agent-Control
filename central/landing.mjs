@@ -30,14 +30,14 @@ export function renderLanding({ version = null, commit = null } = {}) {
 <body class="landing">
 <a class="skip" href="#main">انتقل للمحتوى</a>
 <header class="top landing-top"><a href="/" class="brand"><span class="brand-mark" aria-hidden="true">D</span><span>DRVO <small>AGENT CONTROL</small></span></a>
-<div class="directory-actions"><a class="button" href="https://drvotech.com" rel="noreferrer">drvotech.com</a><a class="button primary" href="/?section=overview">دخول مساحة العمل</a></div></header>
+<div class="directory-actions"><a class="button" href="https://drvotech.com" rel="noreferrer">drvotech.com</a><a class="button primary" href="/?section=instinct">شغل انستكنت</a></div></header>
 <main id="main" class="landing-main">
 <section class="hero">
 <div class="eyebrow">DRVO TECH · COMPANY OS</div>
 <h1>كل شغل DRVO في شاشة واحدة</h1>
 <p class="hero-lead">المشاريع اللي شغالة على السيرفر، الوكلاء اللي بينفذوا، والمهام اللي ماشية — مكان واحد بدل ما تلف بين أدوات وريبوهات.</p>
 <div class="hero-meta">${meta}</div>
-<div class="directory-actions hero-actions"><a class="button primary" href="/?section=overview">دخول مساحة العمل</a><a class="button" href="https://github.com/tarek-saad-dev/DRVO-Agent-Control" rel="noreferrer">الكود على GitHub</a></div>
+<div class="directory-actions hero-actions"><a class="button primary" href="/?section=instinct">شغل انستكنت</a><a class="button" href="https://github.com/tarek-saad-dev/DRVO-Agent-Control" rel="noreferrer">الكود على GitHub</a></div>
 </section>
 <section class="landing-pillars" aria-label="أقسام غرفة التحكم">${PILLARS.map(([title, text], index) =>
   '<article class="pillar"><span class="pillar-index" aria-hidden="true">0' + (index + 1) + '</span><h2>' + escape(title) + '</h2><p>' + escape(text) + '</p></article>').join('')}
@@ -45,8 +45,8 @@ export function renderLanding({ version = null, commit = null } = {}) {
 <section class="panel landing-flow"><div class="panel-heading"><div><h2>النظام بيتحرك إزاي</h2><p>الشغل الفعلي على جهازك، والواجهة على السيرفر، والكود على GitHub.</p></div><span class="tag">Hybrid</span></div>
 <ol class="steps">${STEPS.map(([title, role, text]) =>
   '<li><bdi>' + escape(title) + '</bdi><strong>' + escape(role) + '</strong><span>' + escape(text) + '</span></li>').join('')}</ol></section>
-<section class="panel landing-access"><div><h2>الدخول للأرقام والتفاصيل</h2><p>الأعداد وقوايم المشاريع والوكلاء والمهام محتاجة تسجيل دخول، ومش ظاهرة لأي حد يفتح الرابط.</p></div>
-<a class="button primary" href="/?section=overview">تسجيل الدخول</a></section>
+<section class="panel landing-access"><div><h2>الأرقام والتفاصيل</h2><p>الصفحة دي مفتوحة من غير يوزر ولا باسورد. اضغط على «شغل انستكنت» تشوف اللي شغال عليه، واللي مستني منك، واللي خلص النهاردة — والمشاريع والوكلاء والمهام في «نظرة عامة».</p></div>
+<a class="button primary" href="/?section=overview">افتح مساحة العمل</a></section>
 </main>
 <footer class="landing-foot"><span>DRVO Tech · الإسكندرية</span><span><a href="https://drvotech.com" rel="noreferrer">drvotech.com</a> · <a href="https://github.com/tarek-saad-dev/DRVO-Agent-Control" rel="noreferrer">GitHub</a></span></footer>
 </body></html>`;

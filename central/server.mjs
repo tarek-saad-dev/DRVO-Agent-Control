@@ -28,7 +28,6 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
   }
   const device = digest('Bearer ' + deviceToken);
   const reader = digest('Bearer ' + viewToken);
-  const browserReader = digest('Basic ' + Buffer.from('workspace:' + viewToken).toString('base64'));
   const manager = managerToken && digest('Basic ' + Buffer.from('manager:' + managerToken).toString('base64'));
   const instinct = createInstinctState({ now });
   const actions = createTaskActions(now, randomUUID);
@@ -54,22 +53,17 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
     const canManage = !!manager && timingSafeEqual(auth, manager);
     const actionReady = () => state().online && last.health.taskActionsEnabled === true && last.health.database === 'ready';
     if (req.method === 'GET' && url.pathname === '/') {
-      const managerLogin = url.searchParams.get('operator') === '1';
-      if (!canManage && (managerLogin || !timingSafeEqual(auth, browserReader))) {
-        // Public front door: the bare address renders a page that carries nothing private.
-        // Any query (a section, a list, the operator login) still requires credentials.
-        if (!managerLogin && [...url.searchParams.keys()].length === 0) {
-          res.writeHead(200, {
-            'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
-            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-            'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex',
-          });
-          return res.end(renderLanding({ version, commit: vpsCommit }));
-        }
-        res.setHeader('WWW-Authenticate', managerLogin
-          ? 'Basic realm="DRVO Management", charset="UTF-8"'
-          : 'Basic realm="DRVO Workspace", charset="UTF-8"');
-        return send(401, { error: 'unauthorized' });
+      // The owner removed the browser password on 24 Dec 2026: every page on this site is
+      // readable without a credential. Nothing that changes anything is: the Instinct report
+      // keeps its own credential, the operator task form keeps its own, and the device API
+      // keeps its bearer tokens.
+      if ([...url.searchParams.keys()].length === 0) {
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+          'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+          'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex',
+        });
+        return res.end(renderLanding({ version, commit: vpsCommit }));
       }
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
