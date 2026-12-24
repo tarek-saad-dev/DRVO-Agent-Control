@@ -6,7 +6,7 @@ import { createDevelopmentStatus } from './development-status.mjs';
 import { readFileSync } from 'node:fs';
 import { renderWorkspace } from './workspace.mjs';
 import { renderLanding } from './landing.mjs';
-import { createInstinctState, instinctAuthorized, INSTINCT_TOKEN_SHA256, INSTINCT_MAX_BODY } from './instinct.mjs';
+import { createInstinctState, instinctAuthorized, renderInstinctPage, INSTINCT_TOKEN_SHA256, INSTINCT_MAX_BODY } from './instinct.mjs';
 import { catalogSelection, createCatalogBroker } from './catalog.mjs';
 import { createTaskActions } from './task-actions.mjs';
 
@@ -65,14 +65,17 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
         });
         return res.end(renderLanding({ version, commit: vpsCommit }));
       }
+      // The monitor page carries one small form per card («خلصت»), so it needs form-action
+      // 'self' for its own origin and nothing else.
+      const requestedSection = url.searchParams.get('section');
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
-        'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action ${canManage ? "'self'" : "'none'"}`,
+        'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action ${canManage || requestedSection === 'instinct' ? "'self'" : "'none'"}`,
         'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
       });
-      const requestedSection = url.searchParams.get('section');
-      const section = requestedSection === 'development' || requestedSection === 'updates' || requestedSection === 'instinct'
-        ? requestedSection : 'overview';
+      // The monitor is its own page: no workspace chrome, no nav, phone first.
+      if (requestedSection === 'instinct') return res.end(renderInstinctPage(instinct.read(), now()));
+      const section = requestedSection === 'development' || requestedSection === 'updates' ? requestedSection : 'overview';
       const developmentStatus = section === 'overview' ? null : await development();
       const status = state();
       const inventory = status.online && componentReport && now() - componentReport.at <= 360_000
@@ -91,7 +94,6 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
         selection, available, rows: catalogRows, managerAvailable: !!manager && !canManage,
         taskOutcome: canManage ? actions.status(url.searchParams.get('action')) : null,
         actionId: url.searchParams.get('action'),
-        instinct: { state: instinct.read(), now: now() },
       }));
     }
     const deviceRead = req.method === 'GET' && req.url === '/v1/device';
@@ -115,6 +117,33 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
       }
       if (!instinct.accept(Buffer.concat(chunks).toString('utf8'))) return send(400, { error: 'invalid-instinct-state' });
       return send(200, { accepted: true, at: now() });
+    }
+    // He can close a card himself: the page posts this form, the card leaves the list at once,
+    // and the action waits in memory for the owner of the real todo to read it.
+    if (req.method === 'POST' && url.pathname === '/v1/instinct/closed') {
+      if (req.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') {
+        return send(415, { error: 'invalid-content-type' });
+      }
+      const chunks = [];
+      let length = 0;
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        length += chunk.length;
+        if (length > 8192) {
+          res.setHeader('Connection', 'close');
+          req.resume();
+          return send(413, { error: 'payload-too-large' });
+        }
+        chunks.push(chunk);
+      }
+      const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+      instinct.dismiss(form.get('id') ?? '', form.get('title') ?? '');
+      res.writeHead(303, { Location: '/?section=instinct', 'Cache-Control': 'no-store' });
+      return res.end();
+    }
+    // The queue those actions land in, for the Instinct credential that owns the report.
+    if (req.method === 'GET' && url.pathname === '/v1/instinct/actions') {
+      if (!instinctAuthorized(req.headers.authorization, instinctTokenHash)) return send(401, { error: 'unauthorized' });
+      return send(200, { actions: instinct.actions(), at: now() });
     }
     if (!deviceRead && !heartbeat && !taskForm) return send(404, { error: 'not-found' });
     if (taskForm ? !canManage : !timingSafeEqual(auth, deviceRead ? reader : device)) {

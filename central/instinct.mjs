@@ -22,6 +22,7 @@ const SHOWN_PER_GROUP = 6;
 const REFRESH_SECONDS = 60;
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 const STATUSES = new Set(['working', 'review', 'waiting', 'queued', 'done']);
+const CHATS = new Set(['telegram', 'app']);
 
 export const INSTINCT_MAX_BODY = MAX_BODY;
 
@@ -39,6 +40,7 @@ function readItems(list, fallback) {
     title: clean(item?.title, MAX_TITLE),
     line: clean(item?.line, MAX_LINE),
     at: instant(item?.at),
+    chat: CHATS.has(item?.chat) ? item.chat : null,
     status: STATUSES.has(item?.status) ? item.status : fallback,
   })).filter((item) => item.title || item.line);
 }
@@ -47,6 +49,8 @@ function readItems(list, fallback) {
 // the title. The line is deliberately not part of the key, because the same task gets a new
 // line as it moves.
 const key = (item) => item.id || item.title.replace(/\s+/g, ' ').trim().toLowerCase();
+// The card's own identity in the close form: opaque, stable, and never the title itself.
+const token = (item) => 'k' + createHash('sha256').update(key(item)).digest('hex').slice(0, 16);
 
 // One task, one state. If a report names the same work twice, the version that says it is
 // waiting on the owner wins, because that is the state his next move is blocking.
@@ -107,19 +111,47 @@ export function instinctAuthorized(header, tokenHash = INSTINCT_TOKEN_SHA256) {
   return timingSafeEqual(digest, expected);
 }
 
+// He can close a card from the page before the next report catches up. That dismissal is kept
+// here, in memory, keyed by the same identity the report uses, and it only ever hides a card:
+// it never edits the report, and it is forgotten as soon as the work stops being reported.
 export function createInstinctState({ now = Date.now } = {}) {
   let report = null;
   let receivedAt = null;
+  const hidden = new Set();
+  const closed = new Map();
+  const visible = (parsed) => ({
+    generatedAt: parsed.generatedAt,
+    ...summarise(parsed.tasks.filter((task) => !hidden.has(key(task)))),
+  });
   return {
     accept(raw) {
       const parsed = parseInstinctState(raw);
       if (!parsed) return false;
+      const present = new Set(parsed.tasks.map(key));
+      for (const id of [...hidden]) if (!present.has(id)) hidden.delete(id);
+      for (const id of [...closed.keys()]) if (!present.has(id)) closed.delete(id);
       report = parsed;
       receivedAt = now();
       return true;
     },
     read() {
-      return report ? { ...report, receivedAt } : null;
+      return report ? { ...visible(report), receivedAt } : null;
+    },
+    dismiss(id, title) {
+      if (!report) return false;
+      const wanted = clean(id, 64);
+      if (!wanted) return false;
+      const match = report.tasks.find((task) => token(task) === wanted || task.id === wanted || key(task) === wanted) ||
+        report.tasks.find((task) => clean(title, MAX_TITLE) !== '' && task.title === clean(title, MAX_TITLE));
+      if (!match) return false;
+      hidden.add(key(match));
+      if (!closed.has(key(match))) {
+        closed.set(key(match), { id: match.id || key(match), title: match.title, at: now() });
+      }
+      return true;
+    },
+    actions() {
+      return [...closed.values()].map((entry) => ({ ...entry }));
     },
   };
 }
@@ -151,12 +183,26 @@ function ago(ms) {
 
 const STATE_LABEL = { working: 'شغال', review: 'جاهز للمراجعة', waiting: 'مستني ردك', queued: 'مستني دوره', done: 'خلص' };
 
+const CHAT_LABEL = { telegram: 'التليجرام', app: 'الشات' };
+const TELEGRAM_URL = 'https://t.me/instinct_telegram_bot';
+
 function renderRow(item, now) {
-  const age = item.at === null ? '' : ago(now - item.at);
+  // Every card says when its own state last changed. A card with no time says so instead of
+  // borrowing the report's time, and the age is recomputed on each 60-second reload.
+  const age = item.at === null ? 'من غير وقت' : 'آخر تغيير قبل ' + ago(now - item.at);
+  const chat = item.chat
+    ? item.chat === 'telegram'
+      ? '<a class="chat" href="' + TELEGRAM_URL + '" target="_blank" rel="noreferrer noopener">افتح ' + CHAT_LABEL.telegram + '</a>'
+      : '<span class="chat">' + CHAT_LABEL.app + '</span>'
+    : '';
   return '<article class="row ' + item.status + '">' +
-    '<div class="row-top"><h3>' + escape(item.title) + '</h3>' + (age ? '<span class="age">' + age + '</span>' : '') + '</div>' +
+    '<div class="row-top"><h3>' + escape(item.title) + '</h3><span class="age">' + age + '</span></div>' +
     '<p class="row-line"><span class="state ' + item.status + '">' + STATE_LABEL[item.status] + '</span>' +
     (item.line ? '<span class="sep" aria-hidden="true">·</span>' + escape(item.line) : '') + '</p>' +
+    '<div class="row-actions">' + chat +
+    '<form method="post" action="/v1/instinct/closed">' +
+    '<input type="hidden" name="id" value="' + token(item) + '">' +
+    '<button type="submit">خلصت</button></form></div>' +
     '</article>';
 }
 
@@ -208,6 +254,11 @@ a{color:var(--brand);text-decoration:none}
 .state.waiting{color:var(--wait)}
 .state.done{color:var(--done)}
 .state.queued{color:var(--dim)}
+.row-actions{display:flex;align-items:center;gap:.5rem;margin-top:.75rem}
+.row-actions form{margin:0}
+.row-actions .chat{display:inline-flex;align-items:center;gap:.3rem;padding:.4rem .85rem;border-radius:999px;border:1px solid rgba(110,168,254,.35);background:rgba(110,168,254,.1);color:#A9CBFF;font-size:.82rem;font-weight:700}
+.row-actions button{padding:.4rem .95rem;border-radius:999px;border:1px solid var(--line);background:#15181D;color:var(--muted);font:inherit;font-size:.82rem;font-weight:700;cursor:pointer}
+.row-actions button:hover{color:var(--ink);border-color:#333A44}
 .empty{margin:0;padding:1rem 1.05rem;border:1px dashed var(--line);border-radius:1rem;color:var(--dim);font-size:.9rem}
 .more{margin:.2rem .2rem 0;font-size:.8rem;color:var(--dim)}
 .alert{margin:0 0 1.3rem;padding:.9rem 1.05rem;border-radius:1rem;background:rgba(255,196,107,.1);border:1px solid rgba(255,196,107,.28);color:#FFD9A0;font-size:.9rem;line-height:1.6}

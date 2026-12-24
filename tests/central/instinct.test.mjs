@@ -146,3 +146,71 @@ test('a single tasks array carries the state, and every task lands in exactly on
   // No broken loader ring left on the cards.
   assert.doesNotMatch(html, /class="ring/);
 });
+
+test('every card says when its own state changed, and a waiting card points at its chat', async (t) => {
+  const base = await start(t);
+  await push(base, {
+    generated_at: '2026-12-24T14:36:00Z',
+    tasks: [
+      { id: 'a', title: 'خطة المحتوى', line: 'مستني انت تملي الخطة', status: 'waiting', at: '2026-12-24T14:30:00Z', chat: 'telegram' },
+      { id: 'b', title: 'فيديو البيبي', line: 'محتاج قرار التنفيذ', status: 'waiting', at: '2026-12-24T14:20:00Z', chat: 'app' },
+      { id: 'c', title: 'من غير وقت', line: 'مفيش وقت في التقرير', status: 'working' },
+    ],
+  });
+  const html = await page(base);
+  // 14:40 against a card last changed at 14:30.
+  assert.match(html, /آخر تغيير قبل ١٠ دقايق/);
+  assert.match(html, /آخر تغيير قبل ٢٠ دقيقة/);
+  assert.match(html, /href="https:\/\/t\.me\/instinct_telegram_bot"/);
+  assert.match(html, /التليجرام/);
+  assert.match(html, /الشات/);
+  // A card the report gave no time for says so rather than borrowing the report's time.
+  assert.match(html, /من غير وقت/);
+  // Every card can be closed from the page.
+  assert.equal((html.match(/خلصت/g) || []).length, 3);
+});
+
+test('he can close a card; the card leaves at once and the action waits for the real todo', async (t) => {
+  const base = await start(t);
+  const tasks = [
+    { id: 'a', title: 'خطة المحتوى', line: 'مستني انت', status: 'waiting', at: '2026-12-24T14:30:00Z' },
+    { id: 'b', title: 'فيديو البيبي', line: 'قرار التنفيذ', status: 'working', at: '2026-12-24T14:20:00Z' },
+  ];
+  await push(base, { generated_at: '2026-12-24T14:36:00Z', tasks });
+  assert.match(await page(base), /فيديو البيبي/);
+
+  const closed = await fetch(base + '/v1/instinct/closed', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ id: 'b', title: 'فيديو البيبي' }).toString(),
+    redirect: 'manual',
+  });
+  assert.equal(closed.status, 303);
+  assert.equal(closed.headers.get('location'), '/?section=instinct');
+
+  const after = await page(base);
+  assert.doesNotMatch(after, /فيديو البيبي/);
+  // The numbers come from what is left, so they still add up.
+  assert.match(after, /الإجمالي <b>١<\/b>/);
+  assert.match(after, /شغال <b>٠<\/b>/);
+
+  // The queue is for the credential that owns the report, not for the open page.
+  assert.equal((await fetch(base + '/v1/instinct/actions')).status, 401);
+  const queue = await fetch(base + '/v1/instinct/actions', {
+    headers: { authorization: 'Basic ' + Buffer.from('instinct:' + instinctToken).toString('base64') },
+  });
+  assert.equal(queue.status, 200);
+  const queued = await queue.json();
+  assert.equal(queued.actions.length, 1);
+  assert.equal(queued.actions[0].id, 'b');
+  assert.equal(queued.actions[0].title, 'فيديو البيبي');
+
+  // A report that still names it keeps it closed: his close wins until the report drops it.
+  await push(base, { generated_at: '2026-12-24T14:38:00Z', tasks });
+  assert.doesNotMatch(await page(base), /فيديو البيبي/);
+
+  // Once the report drops it, the dismissal is forgotten, so the id can be reported again.
+  await push(base, { generated_at: '2026-12-24T14:39:00Z', tasks: [tasks[0]] });
+  await push(base, { generated_at: '2026-12-24T14:40:00Z', tasks });
+  assert.match(await page(base), /فيديو البيبي/);
+});
