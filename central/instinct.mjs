@@ -124,9 +124,17 @@ export function createInstinctState({ now = Date.now, store = null } = {}) {
   const saved = store && typeof store.read === 'function' ? store.read() : null;
   const hidden = new Set(Array.isArray(saved?.hidden) ? saved.hidden : []);
   const closed = new Map(Array.isArray(saved?.closed) ? saved.closed.map((entry) => [entry.key, entry]) : []);
+  let lastWriteError = null;
   const persist = () => {
     if (!store || typeof store.write !== 'function') return;
-    try { store.write({ hidden: [...hidden], closed: [...closed.values()] }); } catch { /* the page still works in memory */ }
+    try {
+      store.write({ hidden: [...hidden], closed: [...closed.values()] });
+      lastWriteError = null;
+    } catch (error) {
+      // The page keeps working from memory, but the failure is reported instead of hidden:
+      // a close that cannot be saved must not look saved.
+      lastWriteError = String(error?.code || error?.message || error);
+    }
   };
   const visible = (parsed) => ({
     generatedAt: parsed.generatedAt,
@@ -164,6 +172,15 @@ export function createInstinctState({ now = Date.now, store = null } = {}) {
     actions() {
       return [...closed.values()].map((entry) => ({ ...entry }));
     },
+    // What the state file is doing, so a silent failure is visible from outside.
+    state() {
+      return {
+        path: store?.path ?? null,
+        writable: store ? lastWriteError === null : false,
+        error: lastWriteError ?? store?.error?.() ?? null,
+        closed: closed.size,
+      };
+    },
   };
 }
 
@@ -173,19 +190,32 @@ export function createInstinctState({ now = Date.now, store = null } = {}) {
 // keep answering even if the disk does not.
 export function fileStore(path) {
   if (typeof path !== 'string' || path === '') return null;
+  let lastError = null;
   return {
+    path,
     read() {
       try {
         const parsed = JSON.parse(readFileSync(path, 'utf8'));
         return parsed && typeof parsed === 'object' ? parsed : null;
-      } catch { return null; }
+      } catch (error) {
+        // A missing file is normal on the first run; anything else is worth reporting.
+        if (error?.code !== 'ENOENT') lastError = String(error?.code || error?.message || error);
+        return null;
+      }
     },
     write(value) {
-      mkdirSync(dirname(path), { recursive: true });
-      const temporary = path + '.tmp';
-      writeFileSync(temporary, JSON.stringify(value), { mode: 0o600 });
-      renameSync(temporary, path);
+      try {
+        mkdirSync(dirname(path), { recursive: true });
+        const temporary = path + '.tmp';
+        writeFileSync(temporary, JSON.stringify(value), { mode: 0o600 });
+        renameSync(temporary, path);
+        lastError = null;
+      } catch (error) {
+        lastError = String(error?.code || error?.message || error);
+        throw error;
+      }
     },
+    error() { return lastError; },
   };
 }
 
@@ -239,13 +269,12 @@ function renderRow(item, now) {
     '</article>';
 }
 
-function renderGroup(label, items, now) {
+// The page is open to anyone with the link, so it carries numbers and nothing else: no task
+// titles, no one-line details, no names, no ids. What the work is stays in the app chat.
+function renderGroup(label, items) {
   if (!items.length) return '';
-  const shown = items.slice(0, SHOWN_PER_GROUP);
-  const more = items.length - shown.length;
   return '<section class="group"><h2>' + label + '<span>' + ar(items.length) + '</span></h2>' +
-    shown.map((item) => renderRow(item, now)).join('') +
-    (more > 0 ? '<p class="more">و ' + ar(more) + ' كمان في نفس القسم</p>' : '') + '</section>';
+    '<p class="more">العدد بس. تفاصيل الشغل في الشات.</p></section>';
 }
 
 const STYLE = `
@@ -349,10 +378,10 @@ export function renderInstinctPage(state, now = Date.now()) {
     ar(waiting.length) + '</b>' + (queued.length ? ' · مستني دوره <b>' + ar(queued.length) + '</b>' : '') +
     ' · خلص <b>' + ar(done.length) + '</b></p>' +
     (state.total === 0 ? '<p class="empty">التقرير وصل فاضي: مفيش شغل مفتوح ولا حاجة خلصت النهاردة.</p>' : '') +
-    renderGroup('مستني ردك', waiting, now) +
-    renderGroup('شغال عليه', working, now) +
-    renderGroup('مستني دوره', queued, now) +
-    renderGroup('خلص', done, now) +
+    renderGroup('مستني ردك', waiting) +
+    renderGroup('شغال عليه', working) +
+    renderGroup('مستني دوره', queued) +
+    renderGroup('خلص', done) +
     foot;
 }
 
