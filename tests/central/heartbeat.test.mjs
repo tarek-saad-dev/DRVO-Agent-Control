@@ -91,8 +91,10 @@ test('authenticated Workspace requests one typed page and Windows returns only l
   assert.match(await page(), /تم طلب الصفحة/);
   await heartbeat();
   const workspace = await page();
-  assert.match(workspace, /&lt;script&gt;task&lt;\/script&gt;/);
+  // A visitor gets counts by state, never the record itself.
+  assert.doesNotMatch(workspace, /&lt;script&gt;task&lt;\/script&gt;/);
   assert.match(workspace, /needs-review/);
+  assert.match(workspace, /السجلات في هذه الصفحة/);
   assert.doesNotMatch(workspace, /PRIVATE DETAIL|<script>task/);
   assert.equal(paths.filter((path) => path.endsWith('/tasks')).length, 1);
   now += 90_001;
