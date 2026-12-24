@@ -6,18 +6,22 @@ import { escape } from './html.mjs';
 // on this page is written by hand and nothing is invented: if the report is old, the page
 // says it is old.
 //
+// One task, one state. A task is either being worked on, waiting on the owner, or done —
+// never two of those — so the numbers on the page always add up to the total.
+//
 // Only the SHA-256 of the push credential lives in this repository. The credential itself
 // stays with the sender, so a copy of this source cannot post a report.
 export const INSTINCT_TOKEN_SHA256 = 'bcd17967b439116be57c27d53cb4e446fc165de2dc556a341c720ffd6b6ee80f';
 
-const MAX_ITEMS = 24;
+const MAX_ITEMS = 40;
 const MAX_TITLE = 160;
 const MAX_LINE = 280;
 const MAX_BODY = 65536;
 const MAX_FUTURE_SKEW = 5 * 60 * 1000;
 const SHOWN_PER_GROUP = 6;
+const REFRESH_SECONDS = 60;
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
-const STATUSES = new Set(['working', 'review', 'waiting', 'done']);
+const STATUSES = new Set(['working', 'review', 'waiting', 'queued', 'done']);
 
 export const INSTINCT_MAX_BODY = MAX_BODY;
 
@@ -31,11 +35,36 @@ const instant = (value) => {
 function readItems(list, fallback) {
   if (!Array.isArray(list)) return [];
   return list.slice(0, MAX_ITEMS).map((item) => ({
+    id: clean(item?.id, 64),
     title: clean(item?.title, MAX_TITLE),
     line: clean(item?.line, MAX_LINE),
     at: instant(item?.at),
     status: STATUSES.has(item?.status) ? item.status : fallback,
   })).filter((item) => item.title || item.line);
+}
+
+// A report that names the same work twice is one task: the id when it sends one, otherwise
+// the title. The line is deliberately not part of the key, because the same task gets a new
+// line as it moves.
+const key = (item) => item.id || item.title.replace(/\s+/g, ' ').trim().toLowerCase();
+
+// One task, one state. If a report names the same work twice, the version that says it is
+// waiting on the owner wins, because that is the state his next move is blocking.
+const PRIORITY = { waiting: 0, working: 1, review: 2, queued: 3, done: 4 };
+function oneStatePerTask(items) {
+  const seen = new Map();
+  for (const item of items) {
+    const id = key(item);
+    const previous = seen.get(id);
+    if (!previous || PRIORITY[item.status] < PRIORITY[previous.status]) seen.set(id, item);
+  }
+  return [...seen.values()];
+}
+
+function summarise(tasks) {
+  const counts = { working: 0, waiting: 0, review: 0, queued: 0, done: 0 };
+  for (const task of tasks) counts[task.status] += 1;
+  return { tasks, counts, total: tasks.length };
 }
 
 // Accepts only the documented shape. Anything else is rejected outright rather than
@@ -46,14 +75,19 @@ export function parseInstinctState(raw) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
   const generatedAt = instant(data.generated_at);
   if (generatedAt === null) return null;
-  for (const key of ['running', 'waiting', 'done']) {
-    if (data[key] !== undefined && !Array.isArray(data[key])) return null;
+  if (data.tasks !== undefined && !Array.isArray(data.tasks)) return null;
+  for (const section of ['running', 'waiting', 'done']) {
+    if (data[section] !== undefined && !Array.isArray(data[section])) return null;
   }
-  const running = readItems(data.running, 'working');
-  const waiting = readItems(data.waiting, 'waiting');
-  const done = readItems(data.done, 'done');
-  if (running.length + waiting.length + done.length > MAX_ITEMS * 3) return null;
-  return { generatedAt, running, waiting, done };
+  const tasks = Array.isArray(data.tasks)
+    ? oneStatePerTask(readItems(data.tasks, 'working'))
+    : oneStatePerTask([
+      ...readItems(data.waiting, 'waiting'),
+      ...readItems(data.running, 'working'),
+      ...readItems(data.done, 'done'),
+    ]);
+  if (tasks.length > MAX_ITEMS * 3) return null;
+  return { generatedAt, ...summarise(tasks) };
 }
 
 // The credential is presented as HTTP Basic "instinct:<token>"; the token is compared
@@ -115,36 +149,19 @@ function ago(ms) {
   return ar(days) + (days <= 10 ? ' أيام' : ' يوم');
 }
 
-const STATE_LABEL = { working: 'شغال', review: 'جاهز للمراجعة', waiting: 'مستني ردك', done: 'خلص' };
-
-// A static ring: an arc for work in motion, a full ring for work that is waiting or ready,
-// a tick for work that is done. It never claims a percentage we do not have.
-function ring(status) {
-  if (status === 'done') {
-    return '<span class="ring done" aria-hidden="true"><svg viewBox="0 0 28 28" width="26" height="26">' +
-      '<circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" stroke-width="2.5" opacity=".45"/>' +
-      '<path d="M8.5 14.5l4 4 7-8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>';
-  }
-  const full = status === 'waiting' || status === 'review';
-  const dash = full ? 75.4 : 52;
-  return '<span class="ring ' + status + '" aria-hidden="true"><svg viewBox="0 0 28 28" width="26" height="26">' +
-    '<circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" stroke-width="2.5" opacity=".18"/>' +
-    '<circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" ' +
-    'stroke-dasharray="' + dash + ' 75.4" transform="rotate(-90 14 14)"/></svg></span>';
-}
+const STATE_LABEL = { working: 'شغال', review: 'جاهز للمراجعة', waiting: 'مستني ردك', queued: 'مستني دوره', done: 'خلص' };
 
 function renderRow(item, now) {
   const age = item.at === null ? '' : ago(now - item.at);
-  return '<article class="row">' +
-    '<div class="row-body">' +
+  return '<article class="row ' + item.status + '">' +
     '<div class="row-top"><h3>' + escape(item.title) + '</h3>' + (age ? '<span class="age">' + age + '</span>' : '') + '</div>' +
     '<p class="row-line"><span class="state ' + item.status + '">' + STATE_LABEL[item.status] + '</span>' +
-    (item.line ? '<span class="dot" aria-hidden="true">·</span>' + escape(item.line) : '') + '</p>' +
-    '</div>' + ring(item.status) + '</article>';
+    (item.line ? '<span class="sep" aria-hidden="true">·</span>' + escape(item.line) : '') + '</p>' +
+    '</article>';
 }
 
-function renderGroup(label, items, now, emptyText) {
-  if (!items.length) return '<section class="group"><h2>' + label + '</h2><p class="empty">' + emptyText + '</p></section>';
+function renderGroup(label, items, now) {
+  if (!items.length) return '';
   const shown = items.slice(0, SHOWN_PER_GROUP);
   const more = items.length - shown.length;
   return '<section class="group"><h2>' + label + '<span>' + ar(items.length) + '</span></h2>' +
@@ -153,13 +170,13 @@ function renderGroup(label, items, now, emptyText) {
 }
 
 const STYLE = `
-:root{color-scheme:dark;--bg:#08090B;--card:#131519;--card-2:#171A20;--line:#22262D;--ink:#F3F5F8;--muted:#9BA3B0;--dim:#6B7280;--work:#6EA8FE;--review:#7BF36A;--wait:#FFC46B;--done:#8B93A1;--brand:#7BF36A}
+:root{color-scheme:dark;--bg:#08090B;--card:#131519;--line:#22262D;--ink:#F3F5F8;--muted:#9BA3B0;--dim:#6B7280;--work:#6EA8FE;--review:#7BF36A;--wait:#FFC46B;--done:#8B93A1;--brand:#7BF36A}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,"Segoe UI",Tahoma,sans-serif;-webkit-font-smoothing:antialiased}
 a{color:var(--brand);text-decoration:none}
 .wrap{max-width:44rem;margin:0 auto;padding:1.6rem 1.1rem 2.4rem}
-.head{text-align:center;padding:.6rem 0 1.4rem}
+.head{text-align:center;padding:.6rem 0 1.3rem}
 .head h1{font-size:clamp(1.9rem,7vw,2.5rem);margin:0;letter-spacing:-.02em;font-weight:800}
 .sub{margin:.5rem 0 0;font-size:.9rem;color:var(--muted)}
 .sub b{color:var(--ink);font-weight:700}
@@ -167,32 +184,30 @@ a{color:var(--brand);text-decoration:none}
 .chip.fresh{background:rgba(123,243,106,.1);color:var(--review);border-color:rgba(123,243,106,.25)}
 .chip.stale{background:rgba(255,196,107,.12);color:var(--wait);border-color:rgba(255,196,107,.3)}
 .chip .led{width:.45rem;height:.45rem;border-radius:50%;background:currentColor}
-.hero{display:grid;grid-template-columns:1fr 1fr;gap:.7rem;margin-bottom:1.5rem}
+.hero{display:grid;grid-template-columns:1fr 1fr;gap:.7rem;margin-bottom:.6rem}
 .hero-card{background:var(--card);border:1px solid var(--line);border-radius:1.35rem;padding:1.15rem 1.1rem;display:flex;flex-direction:column;gap:.2rem;min-height:7.4rem;justify-content:space-between}
 .hero-card.wait{border-color:rgba(255,196,107,.35);background:linear-gradient(180deg,rgba(255,196,107,.09),transparent 70%),var(--card)}
 .hero-num{font-size:clamp(2.6rem,13vw,3.4rem);font-weight:800;line-height:1;letter-spacing:-.03em}
 .hero-card.wait .hero-num{color:var(--wait)}
 .hero-label{font-size:.95rem;color:var(--muted);font-weight:600}
+.tally{margin:.2rem 0 1.6rem;text-align:center;font-size:.82rem;color:var(--dim)}
+.tally b{color:var(--muted);font-weight:700}
 .group{margin:0 0 1.6rem}
 .group h2{display:flex;align-items:center;gap:.5rem;font-size:.86rem;font-weight:700;letter-spacing:.02em;color:var(--dim);margin:0 0 .7rem;padding:0 .2rem}
 .group h2 span{margin-inline-start:auto;color:var(--dim);font-weight:600}
-.row{display:grid;grid-template-columns:1fr auto;gap:.9rem;align-items:start;background:var(--card);border:1px solid var(--line);border-radius:1.15rem;padding:1rem 1.05rem;margin-bottom:.6rem}
-.row-body{min-width:0}
+.row{background:var(--card);border:1px solid var(--line);border-radius:1.15rem;padding:1rem 1.05rem;margin-bottom:.6rem}
+.row.waiting{border-color:rgba(255,196,107,.22)}
 .row-top{display:flex;align-items:baseline;gap:.7rem;justify-content:space-between}
 .row-top h3{margin:0;font-size:1.02rem;font-weight:700;line-height:1.45;letter-spacing:-.01em}
 .age{font-size:.8rem;color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums}
 .row-line{margin:.35rem 0 0;font-size:.87rem;color:var(--muted);line-height:1.55}
-.row-line .dot{opacity:.5;margin:0 .35rem}
+.row-line .sep{opacity:.5;margin:0 .35rem}
 .state{font-weight:700}
 .state.working{color:var(--work)}
 .state.review{color:var(--review)}
 .state.waiting{color:var(--wait)}
 .state.done{color:var(--done)}
-.ring{display:inline-flex;align-items:center;justify-content:center;color:var(--dim);flex:0 0 auto;margin-top:.15rem}
-.ring.working{color:var(--work)}
-.ring.review{color:var(--review)}
-.ring.waiting{color:var(--wait)}
-.ring.done{color:var(--review)}
+.state.queued{color:var(--dim)}
 .empty{margin:0;padding:1rem 1.05rem;border:1px dashed var(--line);border-radius:1rem;color:var(--dim);font-size:.9rem}
 .more{margin:.2rem .2rem 0;font-size:.8rem;color:var(--dim)}
 .alert{margin:0 0 1.3rem;padding:.9rem 1.05rem;border-radius:1rem;background:rgba(255,196,107,.1);border:1px solid rgba(255,196,107,.28);color:#FFD9A0;font-size:.9rem;line-height:1.6}
@@ -209,9 +224,10 @@ a{color:var(--brand);text-decoration:none}
 export function renderInstinctPage(state, now = Date.now()) {
   const head = '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#08090B">' +
+    '<meta http-equiv="refresh" content="' + REFRESH_SECONDS + '">' +
     '<meta name="robots" content="noindex"><title>شغل انستكنت</title><style>' + STYLE + '</style></head><body><div class="wrap">';
   const foot = '<div class="foot"><a href="/?section=instinct">تحديث</a><a href="/?section=overview">مساحة العمل</a></div>' +
-    '<p class="fine">الأرقام دي جاية من انستكنت نفسه. الصفحة بتعرض التقرير زي ما وصل، ووقت آخر تقرير مكتوب فوق — لو قديم، يبقى الشغل اللي بعده مش ظاهر هنا.</p></div></body></html>';
+    '<p class="fine">الصفحة بتسأل السيرفر عن التقرير كل دقيقة، والسيرفر بيعرض آخر تقرير وصل من انستكنت. وقت آخر تقرير مكتوب فوق — لو قديم، يبقى الشغل اللي بعده مش ظاهر هنا.</p></div></body></html>';
 
   if (!state) {
     return head + '<header class="head"><h1>شغل انستكنت</h1><p class="sub">لسه مافيش تقرير وصل</p>' +
@@ -232,20 +248,27 @@ export function renderInstinctPage(state, now = Date.now()) {
     : stale
       ? '<p class="alert">آخر تقرير من انستكنت كان قبل ' + ago(age) + ' (' + clock(state.generatedAt) + '). أي شغل حصل بعد كده مش ظاهر هنا.</p>'
       : '';
-  const waitingCount = state.waiting.length;
-  const workingCount = state.running.length;
+  const waiting = state.tasks.filter((task) => task.status === 'waiting');
+  const working = state.tasks.filter((task) => task.status === 'working' || task.status === 'review');
+  const queued = state.tasks.filter((task) => task.status === 'queued');
+  const done = state.tasks.filter((task) => task.status === 'done');
 
   return head +
     '<header class="head"><h1>شغل انستكنت</h1>' +
-    '<p class="sub">آخر تحديث <b>' + clock(state.generatedAt) + '</b> · قبل ' + ago(age) + '</p>' + chip + '</header>' +
+    '<p class="sub">آخر تقرير <b>' + clock(state.generatedAt) + '</b> · قبل ' + ago(age) + '</p>' + chip + '</header>' +
     alert +
     '<section class="hero">' +
-    '<div class="hero-card"><span class="hero-num">' + ar(workingCount) + '</span><span class="hero-label">شغال دلوقتي</span></div>' +
-    '<div class="hero-card wait"><span class="hero-num">' + ar(waitingCount) + '</span><span class="hero-label">مستني ردك</span></div>' +
+    '<div class="hero-card"><span class="hero-num">' + ar(working.length) + '</span><span class="hero-label">شغال دلوقتي</span></div>' +
+    '<div class="hero-card wait"><span class="hero-num">' + ar(waiting.length) + '</span><span class="hero-label">مستني ردك</span></div>' +
     '</section>' +
-    renderGroup('مستني ردك', state.waiting, now, 'مفيش حاجة مستنياك دلوقتي.') +
-    renderGroup('شغال عليه', state.running, now, 'مفيش حاجة مفتوحة دلوقتي.') +
-    renderGroup('خلص النهاردة', state.done, now, 'مافيش حاجة خلصت النهاردة.') +
+    '<p class="tally">الإجمالي <b>' + ar(state.total) + '</b> · شغال <b>' + ar(working.length) + '</b> · مستني ردك <b>' +
+    ar(waiting.length) + '</b>' + (queued.length ? ' · مستني دوره <b>' + ar(queued.length) + '</b>' : '') +
+    ' · خلص <b>' + ar(done.length) + '</b></p>' +
+    (state.total === 0 ? '<p class="empty">التقرير وصل فاضي: مفيش شغل مفتوح ولا حاجة خلصت النهاردة.</p>' : '') +
+    renderGroup('مستني ردك', waiting, now) +
+    renderGroup('شغال عليه', working, now) +
+    renderGroup('مستني دوره', queued, now) +
+    renderGroup('خلص', done, now) +
     foot;
 }
 
