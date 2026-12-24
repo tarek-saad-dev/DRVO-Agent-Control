@@ -120,7 +120,9 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
     }
     // He can close a card himself: the page posts this form, the card leaves the list at once,
     // and the action waits in memory for the owner of the real todo to read it.
-    if (req.method === 'POST' && url.pathname === '/v1/instinct/closed') {
+    const closePath = url.pathname === '/v1/instinct/closed' || (url.pathname === '/' && url.searchParams.get('instinct') === 'closed');
+    const queuePath = url.pathname === '/v1/instinct/actions' || (url.pathname === '/' && url.searchParams.get('instinct') === 'actions');
+    if (req.method === 'POST' && closePath) {
       if (req.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') {
         return send(415, { error: 'invalid-content-type' });
       }
@@ -141,7 +143,7 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
       return res.end();
     }
     // The queue those actions land in, for the Instinct credential that owns the report.
-    if (req.method === 'GET' && url.pathname === '/v1/instinct/actions') {
+    if (req.method === 'GET' && queuePath) {
       if (!instinctAuthorized(req.headers.authorization, instinctTokenHash)) return send(401, { error: 'unauthorized' });
       return send(200, { actions: instinct.actions(), at: now() });
     }
