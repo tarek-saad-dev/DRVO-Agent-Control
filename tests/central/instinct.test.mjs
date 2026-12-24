@@ -106,3 +106,43 @@ test('with no report at all the page says so instead of showing zeros', async (t
   assert.match(html, /مافيش تقرير يعني مافيش أرقام/);
   assert.doesNotMatch(html, /خلص النهاردة<\/span><\/div>/);
 });
+
+test('one task, one state: the same work in two sections collapses, and the counts add up', async (t) => {
+  const base = await start(t);
+  const duplicated = {
+    generated_at: '2026-12-24T14:36:00Z',
+    running: [{ title: 'صفحة شغل انستكنت', line: 'بظبط الأرقام', at: '2026-12-24T14:30:00Z' }],
+    waiting: [{ title: 'خطة المحتوى', line: 'مستني انت', at: '2026-12-24T13:00:00Z' }],
+    done: [{ title: 'صفحة شغل انستكنت', line: 'اتعملت من جديد', at: '2026-12-24T14:00:00Z' }],
+  };
+  assert.equal((await push(base, duplicated)).status, 200);
+  const html = await page(base);
+  assert.equal((html.match(/صفحة شغل انستكنت/g) ?? []).length, 1);
+  assert.match(html, /الإجمالي <b>٢<\/b> · شغال <b>١<\/b> · مستني ردك <b>١<\/b> · خلص <b>٠<\/b>/);
+});
+
+test('a single tasks array carries the state, and every task lands in exactly one place', async (t) => {
+  const base = await start(t);
+  const report = {
+    generated_at: '2026-12-24T14:36:00Z',
+    tasks: [
+      { id: 'a', title: 'شغال واحد', line: '', at: '2026-12-24T14:30:00Z', status: 'working' },
+      { id: 'b', title: 'مستني واحد', line: 'قرارك', at: '2026-12-24T14:00:00Z', status: 'waiting' },
+      { id: 'c', title: 'مستني دوره', line: '', at: '2026-12-22T14:00:00Z', status: 'queued' },
+      { id: 'd', title: 'خلص واحد', line: '', at: '2026-12-24T13:00:00Z', status: 'done' },
+      { id: 'd', title: 'خلص واحد', line: 'نفس الحاجة', at: '2026-12-24T13:00:00Z', status: 'done' },
+    ],
+  };
+  assert.equal((await push(base, report)).status, 200);
+  const html = await page(base);
+  assert.match(html, /الإجمالي <b>٤<\/b>/);
+  assert.match(html, /شغال <b>١<\/b>/);
+  assert.match(html, /مستني ردك <b>١<\/b>/);
+  assert.match(html, /مستني دوره <b>١<\/b>/);
+  assert.match(html, /خلص <b>١<\/b>/);
+  assert.equal((html.match(/خلص واحد/g) ?? []).length, 1);
+  // The page reloads itself so a fresh report shows up without him touching it.
+  assert.match(html, /http-equiv="refresh" content="60"/);
+  // No broken loader ring left on the cards.
+  assert.doesNotMatch(html, /class="ring/);
+});
