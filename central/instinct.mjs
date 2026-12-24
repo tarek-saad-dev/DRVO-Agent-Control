@@ -1,4 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { escape } from './html.mjs';
 
 // Instinct reports its own work state here: it POSTs a small JSON document to / with its
@@ -114,11 +116,18 @@ export function instinctAuthorized(header, tokenHash = INSTINCT_TOKEN_SHA256) {
 // He can close a card from the page before the next report catches up. That dismissal is kept
 // here, in memory, keyed by the same identity the report uses, and it only ever hides a card:
 // it never edits the report, and it is forgotten as soon as the work stops being reported.
-export function createInstinctState({ now = Date.now } = {}) {
+export function createInstinctState({ now = Date.now, store = null } = {}) {
   let report = null;
   let receivedAt = null;
-  const hidden = new Set();
-  const closed = new Map();
+  // The dismissals outlive a restart: they are read back from the store on start and written
+  // on every change, so a card he closed does not come back when the service is restarted.
+  const saved = store && typeof store.read === 'function' ? store.read() : null;
+  const hidden = new Set(Array.isArray(saved?.hidden) ? saved.hidden : []);
+  const closed = new Map(Array.isArray(saved?.closed) ? saved.closed.map((entry) => [entry.key, entry]) : []);
+  const persist = () => {
+    if (!store || typeof store.write !== 'function') return;
+    try { store.write({ hidden: [...hidden], closed: [...closed.values()] }); } catch { /* the page still works in memory */ }
+  };
   const visible = (parsed) => ({
     generatedAt: parsed.generatedAt,
     ...summarise(parsed.tasks.filter((task) => !hidden.has(key(task)))),
@@ -130,6 +139,7 @@ export function createInstinctState({ now = Date.now } = {}) {
       const present = new Set(parsed.tasks.map(key));
       for (const id of [...hidden]) if (!present.has(id)) hidden.delete(id);
       for (const id of [...closed.keys()]) if (!present.has(id)) closed.delete(id);
+      persist();
       report = parsed;
       receivedAt = now();
       return true;
@@ -146,12 +156,35 @@ export function createInstinctState({ now = Date.now } = {}) {
       if (!match) return false;
       hidden.add(key(match));
       if (!closed.has(key(match))) {
-        closed.set(key(match), { id: match.id || key(match), title: match.title, at: now() });
+        closed.set(key(match), { key: key(match), id: match.id || key(match), title: match.title, at: now() });
+        persist();
       }
       return true;
     },
     actions() {
       return [...closed.values()].map((entry) => ({ ...entry }));
+    },
+  };
+}
+
+
+// The dismissals live in one small JSON file next to the service so a restart does not bring a
+// closed card back. A missing or unreadable file is an empty set, never an error: the page must
+// keep answering even if the disk does not.
+export function fileStore(path) {
+  if (typeof path !== 'string' || path === '') return null;
+  return {
+    read() {
+      try {
+        const parsed = JSON.parse(readFileSync(path, 'utf8'));
+        return parsed && typeof parsed === 'object' ? parsed : null;
+      } catch { return null; }
+    },
+    write(value) {
+      mkdirSync(dirname(path), { recursive: true });
+      const temporary = path + '.tmp';
+      writeFileSync(temporary, JSON.stringify(value), { mode: 0o600 });
+      renameSync(temporary, path);
     },
   };
 }

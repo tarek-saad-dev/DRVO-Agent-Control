@@ -6,7 +6,7 @@ import { createDevelopmentStatus } from './development-status.mjs';
 import { readFileSync } from 'node:fs';
 import { renderWorkspace } from './workspace.mjs';
 import { renderLanding } from './landing.mjs';
-import { createInstinctState, instinctAuthorized, renderInstinctPage, INSTINCT_TOKEN_SHA256, INSTINCT_MAX_BODY } from './instinct.mjs';
+import { createInstinctState, fileStore, instinctAuthorized, renderInstinctPage, INSTINCT_TOKEN_SHA256, INSTINCT_MAX_BODY } from './instinct.mjs';
 import { catalogSelection, createCatalogBroker } from './catalog.mjs';
 import { createTaskActions } from './task-actions.mjs';
 
@@ -20,7 +20,7 @@ const version = (() => {
 })();
 const validToken = (value) => typeof value === 'string' && /^[!-~]{48,256}$/.test(value);
 
-export function createControlPlane({ deviceId, deviceToken, viewToken, managerToken, githubReadToken, githubFetch, vpsCommit = null, instinctTokenHash = INSTINCT_TOKEN_SHA256, now = Date.now }) {
+export function createControlPlane({ deviceId, deviceToken, viewToken, managerToken, githubReadToken, githubFetch, vpsCommit = null, instinctTokenHash = INSTINCT_TOKEN_SHA256, instinctStatePath = null, now = Date.now }) {
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(deviceId ?? '') || !validToken(deviceToken) ||
       !validToken(viewToken) || deviceToken === viewToken) throw new Error('Configure a device id and distinct device and read credentials.');
   if (managerToken !== undefined && (!validToken(managerToken) || managerToken === deviceToken || managerToken === viewToken)) {
@@ -29,7 +29,7 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
   const device = digest('Bearer ' + deviceToken);
   const reader = digest('Bearer ' + viewToken);
   const manager = managerToken && digest('Basic ' + Buffer.from('manager:' + managerToken).toString('base64'));
-  const instinct = createInstinctState({ now });
+  const instinct = createInstinctState({ now, store: fileStore(instinctStatePath) });
   const actions = createTaskActions(now, randomUUID);
   const catalog = createCatalogBroker(now, randomUUID);
   let last = null;
@@ -247,6 +247,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     deviceToken: process.env.DRVO_DEVICE_TOKEN,
     viewToken: process.env.DRVO_VIEW_TOKEN,
     managerToken: process.env.DRVO_MANAGER_TOKEN || undefined,
+    instinctStatePath: process.env.DRVO_INSTINCT_STATE || '/var/lib/drvo-central/instinct-closed.json',
   });
   server.listen(Number(process.env.DRVO_CENTRAL_PORT ?? 47421), '127.0.0.1');
 }

@@ -214,3 +214,49 @@ test('he can close a card; the card leaves at once and the action waits for the 
   await push(base, { generated_at: '2026-12-24T14:40:00Z', tasks });
   assert.match(await page(base), /فيديو البيبي/);
 });
+
+test('a close survives a restart because the closed set is written to disk', async (t) => {
+  const { mkdtempSync, readFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'drvo-instinct-'));
+  const statePath = join(dir, 'closed.json');
+  const now = () => Date.parse('2026-12-24T14:40:00Z');
+
+  const boot = async () => {
+    const server = createControlPlane({ deviceId: 'windows', deviceToken, viewToken, instinctTokenHash, instinctStatePath: statePath, now });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    return { base: 'http://127.0.0.1:' + server.address().port, close: () => new Promise((resolve) => server.close(resolve)) };
+  };
+
+  const tasks = [
+    { id: 'a', title: 'خطة المحتوى', line: 'مستني انت', status: 'waiting', at: '2026-12-24T14:30:00Z' },
+    { id: 'b', title: 'فيديو البيبي', line: 'قرار', status: 'working', at: '2026-12-24T14:20:00Z' },
+  ];
+  const first = await boot();
+  t.after(first.close);
+  await push(first.base, { generated_at: '2026-12-24T14:36:00Z', tasks });
+  const closed = await fetch(first.base + '/?instinct=closed', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ id: 'b' }).toString(),
+    redirect: 'manual',
+  });
+  assert.equal(closed.status, 303);
+  assert.doesNotMatch(await page(first.base), /فيديو البيبي/);
+  assert.match(readFileSync(statePath, 'utf8'), /فيديو البيبي/);
+  await first.close();
+
+  // A new process, the same file: the card he closed is still closed.
+  const second = await boot();
+  t.after(second.close);
+  await push(second.base, { generated_at: '2026-12-24T14:38:00Z', tasks });
+  assert.doesNotMatch(await page(second.base), /فيديو البيبي/);
+  const queue = await fetch(second.base + '/?instinct=actions', {
+    headers: { authorization: 'Basic ' + Buffer.from('instinct:' + instinctToken).toString('base64') },
+  });
+  assert.equal(queue.status, 200);
+  assert.equal((await queue.json()).actions.length, 1);
+  // The queue read is behind the Instinct credential, not the open page.
+  assert.equal((await fetch(second.base + '/?instinct=actions')).status, 401);
+});
