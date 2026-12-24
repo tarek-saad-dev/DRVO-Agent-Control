@@ -12,11 +12,11 @@ async function start(t) {
   return 'http://127.0.0.1:' + server.address().port;
 }
 
-const workspace = (base, path = '/') => fetch(base + path, {
+const workspace = (base, path = '/?section=overview') => fetch(base + path, {
   headers: { authorization: 'Basic ' + Buffer.from('workspace:' + viewToken).toString('base64') },
 });
 
-test('the public front door renders without private data and keeps every query behind auth', async (t) => {
+test('the public front door renders without private data and every page opens without a credential', async (t) => {
   const base = await start(t);
   const landing = await fetch(base + '/');
   assert.equal(landing.status, 200);
@@ -28,10 +28,13 @@ test('the public front door renders without private data and keeps every query b
   assert.doesNotMatch(html, /الجهاز متصل|الجهاز غير متصل/);
   assert.doesNotMatch(html, /ops\.cutsaloon\.com|opalpoolside\.com|zalinaarabianvillage\.com/);
   assert.doesNotMatch(html, /drvo-central\.service|\/opt\/drvo|DRVO_VIEW_TOKEN/);
-  for (const path of ['/?section=overview', '/?view=projects', '/?operator=1', '/?section=development', '/?section=updates']) {
+  // The owner removed the browser password on 24 Dec 2026: the pages open to anyone with the
+  // link. Nothing that changes anything moved with them.
+  for (const path of ['/?section=overview', '/?section=instinct', '/?view=projects', '/?section=development', '/?section=updates']) {
     const response = await fetch(base + path);
-    assert.equal(response.status, 401, path);
-    assert.match(response.headers.get('www-authenticate'), /Basic realm="DRVO (Workspace|Management)"/);
+    assert.equal(response.status, 200, path);
+    assert.match(response.headers.get('content-type'), /text\/html/);
+    assert.equal(response.headers.get('www-authenticate'), null, path);
   }
 });
 
