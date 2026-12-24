@@ -96,7 +96,7 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
       })) };
       return res.end(renderWorkspace(status, {
         section, developmentStatus, inventory, vpsCommit: /^[a-f0-9]{40}$/.test(vpsCommit ?? '') ? vpsCommit : null,
-        selection, available, rows: catalogRows, managerAvailable: !!manager && !canManage,
+        selection, available, rows: catalogRows, managerAvailable: !!manager && !canManage, canManage,
         taskOutcome: canManage ? actions.status(url.searchParams.get('action')) : null,
         actionId: url.searchParams.get('action'),
       }));
