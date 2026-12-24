@@ -200,7 +200,7 @@ function renderRow(item, now) {
     '<p class="row-line"><span class="state ' + item.status + '">' + STATE_LABEL[item.status] + '</span>' +
     (item.line ? '<span class="sep" aria-hidden="true">·</span>' + escape(item.line) : '') + '</p>' +
     '<div class="row-actions">' + chat +
-    '<form method="post" action="/v1/instinct/closed">' +
+    '<form method="post" action="/?instinct=closed">' +
     '<input type="hidden" name="id" value="' + token(item) + '">' +
     '<button type="submit">خلصت</button></form></div>' +
     '</article>';
