@@ -1,0 +1,79 @@
+{
+  "source": "drvo-infrastructure projects/registry.json",
+  "updated": "2026-12-24",
+  "note": "Curated from the verified VPS mappings in the central registry. No credentials, no internal paths.",
+  "projects": [
+    {
+      "id": "casher",
+      "name": "Casher",
+      "kind": "نظام تشغيل",
+      "domains": ["ops.cutsaloon.com"],
+      "status": "live",
+      "summary": "كاشير وحجز وفواتير وخزنة صالون CUT، وهو نفس النظام اللي موقع العميل بيقرأ منه الحجز."
+    },
+    {
+      "id": "cut-salon-booking",
+      "name": "CUT Saloon",
+      "kind": "موقع عميل",
+      "domains": ["cutsaloon.com"],
+      "status": "live",
+      "summary": "موقع الصالون للعملاء: الخدمات، الفروع، والحجز أونلاين على نفس بيانات الكاشير."
+    },
+    {
+      "id": "opal-hotel",
+      "name": "Opal Hotel",
+      "kind": "موقع وحجز",
+      "domains": ["opalpoolside.com", "opal.drvotech.com"],
+      "status": "live",
+      "summary": "موقع فندق Opal Poolside وصفحة الحجز بتاعته."
+    },
+    {
+      "id": "zalina-luxury",
+      "name": "Zalina Luxury Hotel Camp",
+      "kind": "موقع",
+      "domains": ["zalinaluxuryhotelcamp.com"],
+      "status": "live",
+      "summary": "موقع Zalina Luxury Hotel Camp."
+    },
+    {
+      "id": "zalina-village",
+      "name": "Zalina Arabian Village",
+      "kind": "موقع",
+      "domains": ["zalinaarabianvillage.com"],
+      "status": "live",
+      "summary": "موقع Zalina Arabian Village."
+    },
+    {
+      "id": "autoresponse",
+      "name": "DRVO AutoResponse",
+      "kind": "نظام",
+      "domains": ["app.drvotech.com", "drvoautorespond.com"],
+      "status": "live",
+      "summary": "بوت واتساب بيرد على عملاء الشركات بأسلوبهم، وبيتعلم من معرفة الشغل عندهم."
+    },
+    {
+      "id": "whatsapp-bot",
+      "name": "WhatsApp Bot",
+      "kind": "نظام",
+      "domains": [],
+      "status": "live",
+      "summary": "بوت واتساب بيخدم تشغيل الفروع من جوه السيرفر."
+    },
+    {
+      "id": "drvo-erp",
+      "name": "DRVO ERP",
+      "kind": "نظام داخلي",
+      "domains": [],
+      "status": "staging",
+      "summary": "نظام الإدارة الداخلي، لسه على بيئة تجريبية ومش على الإنتاج."
+    },
+    {
+      "id": "agent-control",
+      "name": "DRVO Agent Control",
+      "kind": "غرفة التحكم",
+      "domains": ["agents.drvotech.com"],
+      "status": "live",
+      "summary": "الصفحة اللي انت فيها: متابعة المشاريع والوكلاء والمهام، والنشر من غير ما تفتح الجهاز."
+    }
+  ]
+}

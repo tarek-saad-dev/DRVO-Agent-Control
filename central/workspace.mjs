@@ -1,11 +1,8 @@
-import { readFileSync } from 'node:fs';
 import { CATALOG_VIEWS } from './catalog.mjs';
 import { TASK_OPERATIONS, canApplyOperation } from './task-actions.mjs';
-
-const css = readFileSync(new URL('./workspace.css', import.meta.url), 'utf8');
-
-const escape = (text) => text.replace(/[&<>"']/g, (character) =>
-  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+import { escape, externalLink } from './html.mjs';
+import { renderPortfolio } from './portfolio.mjs';
+import { css } from './styles.mjs';
 const catalogUrl = (view, page = 0) => '/?view=' + view + '&amp;page=' + page;
 
 const TASK_OUTCOMES = {
@@ -89,10 +86,6 @@ const developmentLinks = [
   ['خطة المشروع', 'Master Plan', '/blob/main/MASTER_IMPLEMENTATION_PLAN.md', 'المراحل والمتطلبات المعتمدة.'],
   ['حالة التنفيذ', 'Implementation Status', '/blob/main/MASTER_IMPLEMENTATION_STATUS.md', 'آخر تسليم موثق في المستودع.'],
 ];
-
-function externalLink(href, label, className = 'button') {
-  return '<a class="' + className + '" href="' + href + '" rel="noreferrer">' + label + '</a>';
-}
 
 function renderDevelopment(status) {
   return renderDevelopmentStatus(status) + '<section class="panel"><div class="panel-heading"><div><h2>التطوير من أي مكان</h2>' +
@@ -189,7 +182,8 @@ export function renderWorkspace({ online, lastSeen, health }, catalog = {}) {
   }).join('');
   const heading = section === 'development' ? 'مركز التطوير' : section === 'updates' ? 'مركز التحديثات' :
     catalog.selection ? CATALOG_VIEWS[catalog.selection.view].label : 'نظرة عامة';
-  const overview = '<dl class="metrics">' + cards + '</dl>' + renderCatalog(catalog) +
+  const overview = '<dl class="metrics">' + cards + '</dl>' +
+    (catalog.selection ? '' : renderPortfolio()) + renderCatalog(catalog) +
     (!catalog.selection ? '<section class="panel quick-start"><h2>التطوير والتحديثات</h2><p>تابع الكود والإصدارات من أي جهاز، دون تشغيل Windows.</p><div class="directory-actions"><a class="button primary" href="/?section=development">مركز التطوير</a><a class="button" href="/?section=updates">مركز التحديثات</a></div></section>' : '') +
     renderLocalWorkflows(online, catalog.selection);
   return `<!doctype html>

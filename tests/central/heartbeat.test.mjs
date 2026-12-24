@@ -24,8 +24,11 @@ test('health-only Windows heartbeat is authenticated, scoped and expires', async
   const view = () => request('/v1/device', viewToken).then((r) => r.json());
   assert.equal((await view()).online, false);
   const guest = await fetch(base + '/');
-  assert.equal(guest.status, 401);
-  assert.match(guest.headers.get('www-authenticate'), /Basic realm="DRVO Workspace"/);
+  assert.equal(guest.status, 200);
+  assert.doesNotMatch(await guest.text(), /الجهاز متصل|private-name/);
+  const guestSection = await fetch(base + '/?section=overview');
+  assert.equal(guestSection.status, 401);
+  assert.match(guestSection.headers.get('www-authenticate'), /Basic realm="DRVO Workspace"/);
   const openWorkspace = () => fetch(base + '/', {
     headers: { authorization: 'Basic ' + Buffer.from('workspace:' + viewToken).toString('base64') },
   }).then((r) => r.text());
