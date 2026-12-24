@@ -27,20 +27,17 @@ export const portfolioCount = PROJECTS.length;
 
 export function renderPortfolio() {
   if (!PROJECTS.length) return '';
-  const cards = PROJECTS.map((project) => {
-    const state = STATUS[project.status];
-    const domains = project.domains.length
-      ? '<span class="portfolio-domain" dir="ltr">' + project.domains.map((domain) =>
-        '<a href="' + href('https://' + domain + '/') + '" rel="noreferrer">' + escape(domain) + '</a>').join('<span aria-hidden="true"> · </span>') + '</span>'
-      : '<span class="portfolio-domain muted">من غير دومين عام</span>';
-    return '<article class="portfolio-card"><div class="portfolio-head"><h3>' + escape(project.name) +
-      '</h3><span class="badge ' + state.className + '">' + state.label + '</span></div>' +
-      '<p class="portfolio-kind">' + escape(project.kind) + '</p>' +
-      '<p class="portfolio-summary">' + escape(project.summary) + '</p>' + domains + '</article>';
-  }).join('');
+  // The site is open to anyone with the link, so the portfolio shows how many projects sit in
+  // each state and nothing else: no names, no summaries, no domains.
+  const byState = Object.keys(STATUS).map((key) => ({
+    label: STATUS[key].label,
+    className: STATUS[key].className,
+    count: PROJECTS.filter((project) => project.status === key).length,
+  }));
+  const cards = byState.map((entry) =>
+    '<div class="metric"><dt>' + entry.label + '</dt><dd>' + entry.count + '</dd></div>').join('');
   return '<section class="panel portfolio-panel"><div class="panel-heading"><div><h2>محفظة DRVO</h2>' +
-    '<p>' + PROJECTS.length + ' مشاريع مسجّلة على سيرفر DRVO. الحالة مأخوذة من سجل البنية التحتية، ' +
-    'واللي تحته دومين بيفتح في تاب جديد.</p></div><span class="tag">VPS</span></div>' +
-    '<div class="portfolio-grid">' + cards + '</div>' +
+    '<p>' + PROJECTS.length + ' مشاريع مسجّلة على سيرفر DRVO، بأعداد بس. أسماء المشاريع والدومينات مش بتتعرض هنا.</p></div><span class="tag">VPS</span></div>' +
+    '<dl class="metrics">' + cards + '</dl>' +
     '<p class="note">الحالة هنا وصف للسجل مش فحص لايف للحظة دي. فحص التشغيل بيتم من مركز التطوير.</p></section>';
 }

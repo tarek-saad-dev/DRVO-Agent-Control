@@ -32,15 +32,24 @@ function renderTaskForm({ choice, status, kind }, rows) {
       : '') + '<button type="submit" class="button">تطبيق</button></form>';
 }
 
-function renderCatalog({ selection, available, rows, taskOutcome, actionId }) {
+function renderCatalog({ selection, available, rows, taskOutcome, actionId, canManage }) {
   if (!selection) return '';
   const { view, page } = selection;
   const heading = CATALOG_VIEWS[view].label;
+  // Visitors get counts by state, never the records themselves: no names, no titles.
+  const counts = new Map();
+  for (const item of rows?.rows ?? []) counts.set(item.status, (counts.get(item.status) ?? 0) + 1);
+  const summary = '<dl class="metrics"><div class="metric"><dt>السجلات في هذه الصفحة</dt><dd>' + (rows?.rows.length ?? 0) + '</dd></div>' +
+    [...counts.entries()].map(([status, count]) =>
+      '<div class="metric"><dt>' + escape(status) + '</dt><dd>' + count + '</dd></div>').join('') + '</dl>' +
+    '<p class="note">أعداد وحالات بس. التفاصيل متاحة في القسم المحلي على Windows.</p>';
+  // The operator who presents the manager credential keeps the working list and its forms; anyone
+  // else gets the counts. Nothing on the page names a record for a visitor.
+  const list = !rows ? '' : '<ul class="directory">' + rows.rows.map((item) =>
+    '<li><bdi>' + escape(item.label) + '</bdi><span class="state">' + escape(item.status) + '</span>' + renderTaskForm(item, rows.rows) + '</li>').join('') + '</ul>';
   const contents = !available ? '<p>عرض البيانات عن بُعد غير متاح. تحقق من اتصال الجهاز وإعداد المشاركة.</p>'
     : !rows ? '<p role="status">تم طلب الصفحة من الجهاز. حدّث الحالة بعد نبضة الاتصال التالية.</p>'
-      : rows.rows.length === 0 ? '<p>لا توجد سجلات في هذه الصفحة.</p>'
-        : '<ul class="directory">' + rows.rows.map((item) =>
-          '<li><bdi>' + escape(item.label) + '</bdi><span class="state">' + escape(item.status) + '</span>' + renderTaskForm(item, rows.rows) + '</li>').join('') + '</ul>';
+      : rows.rows.length === 0 ? '<p>لا توجد سجلات في هذه الصفحة.</p>' : (canManage ? list : summary);
   const back = page > 0 ? '<a class="button" href="' + catalogUrl(view, page - 1) + '">السابق</a>' : '';
   const next = rows?.more ? '<a class="button" href="' + catalogUrl(view, page + 1) + '">التالي</a>' : '';
   const outcome = TASK_OUTCOMES[taskOutcome];
@@ -189,7 +198,7 @@ export function renderWorkspace({ online, lastSeen, health }, catalog = {}) {
       catalog.selection ? CATALOG_VIEWS[catalog.selection.view].label : 'نظرة عامة';
   const intro = 'Windows · آخر اتصال <bdi>' + last + '</bdi>';
   const overview = '<dl class="metrics">' + cards + '</dl>' + renderInstinctLink() +
-    (catalog.selection ? '' : renderPortfolio()) + renderCatalog(catalog) +
+    (catalog.selection ? '' : renderPortfolio()) + renderCatalog({ ...catalog, canManage: catalog.canManage === true }) +
     (!catalog.selection ? '<section class="panel quick-start"><h2>التطوير والتحديثات</h2><p>تابع الكود والإصدارات من أي جهاز، دون تشغيل Windows.</p><div class="directory-actions"><a class="button primary" href="/?section=development">مركز التطوير</a><a class="button" href="/?section=updates">مركز التحديثات</a></div></section>' : '') +
     renderLocalWorkflows(online, catalog.selection);
   return `<!doctype html>
