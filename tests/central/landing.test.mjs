@@ -44,11 +44,13 @@ test('the signed-in overview carries the registered project portfolio', async (t
   assert.equal(response.status, 200);
   const html = await response.text();
   assert.match(html, /محفظة DRVO/);
-  assert.match(html, /Casher/);
-  assert.match(html, /DRVO Agent Control/);
-  assert.match(html, /href="https:\/\/ops\.cutsaloon\.com\/" rel="noreferrer"/);
+  assert.match(html, /مشاريع مسجّلة/);
   assert.match(html, /على السيرفر/);
   assert.match(html, /تجريبي/);
+  // The page is open to anyone with the link: no project names, summaries or domains.
+  assert.doesNotMatch(html, /Casher/);
+  assert.doesNotMatch(html, /DRVO Agent Control/);
+  assert.doesNotMatch(html, /cutsaloon\.com/);
   // The portfolio stays on the overview, not inside a catalog list.
   const list = await (await workspace(base, '/?view=projects')).text();
   assert.doesNotMatch(list, /محفظة DRVO/);
