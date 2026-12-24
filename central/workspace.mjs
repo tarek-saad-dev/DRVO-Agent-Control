@@ -2,7 +2,7 @@ import { CATALOG_VIEWS } from './catalog.mjs';
 import { TASK_OPERATIONS, canApplyOperation } from './task-actions.mjs';
 import { escape, externalLink } from './html.mjs';
 import { renderPortfolio } from './portfolio.mjs';
-import { renderInstinctLink } from './instinct.mjs';
+import { renderInstinctLink, renderInstinctPage } from './instinct.mjs';
 import { css } from './styles.mjs';
 const catalogUrl = (view, page = 0) => '/?view=' + view + '&amp;page=' + page;
 
@@ -163,6 +163,8 @@ function renderUpdates(online, health, catalog) {
 }
 
 export function renderWorkspace({ online, lastSeen, health }, catalog = {}) {
+  // The monitor is its own page: no workspace chrome, no nav, phone first.
+  if (catalog.section === 'instinct') return renderInstinctPage(catalog.instinct?.state, catalog.instinct?.now ?? Date.now());
   const section = catalog.section === 'development' || catalog.section === 'updates' || catalog.section === 'instinct'
     ? catalog.section : 'overview';
   const last = lastSeen === null ? 'الجهاز ما اتصلش لسه'
