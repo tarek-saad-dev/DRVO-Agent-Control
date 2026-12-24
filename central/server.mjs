@@ -6,6 +6,7 @@ import { createDevelopmentStatus } from './development-status.mjs';
 import { readFileSync } from 'node:fs';
 import { renderWorkspace } from './workspace.mjs';
 import { renderLanding } from './landing.mjs';
+import { createInstinctState, instinctAuthorized, INSTINCT_TOKEN_SHA256, INSTINCT_MAX_BODY } from './instinct.mjs';
 import { catalogSelection, createCatalogBroker } from './catalog.mjs';
 import { createTaskActions } from './task-actions.mjs';
 
@@ -19,7 +20,7 @@ const version = (() => {
 })();
 const validToken = (value) => typeof value === 'string' && /^[!-~]{48,256}$/.test(value);
 
-export function createControlPlane({ deviceId, deviceToken, viewToken, managerToken, githubReadToken, githubFetch, vpsCommit = null, now = Date.now }) {
+export function createControlPlane({ deviceId, deviceToken, viewToken, managerToken, githubReadToken, githubFetch, vpsCommit = null, instinctTokenHash = INSTINCT_TOKEN_SHA256, now = Date.now }) {
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(deviceId ?? '') || !validToken(deviceToken) ||
       !validToken(viewToken) || deviceToken === viewToken) throw new Error('Configure a device id and distinct device and read credentials.');
   if (managerToken !== undefined && (!validToken(managerToken) || managerToken === deviceToken || managerToken === viewToken)) {
@@ -29,6 +30,7 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
   const reader = digest('Bearer ' + viewToken);
   const browserReader = digest('Basic ' + Buffer.from('workspace:' + viewToken).toString('base64'));
   const manager = managerToken && digest('Basic ' + Buffer.from('manager:' + managerToken).toString('base64'));
+  const instinct = createInstinctState({ now });
   const actions = createTaskActions(now, randomUUID);
   const catalog = createCatalogBroker(now, randomUUID);
   let last = null;
@@ -75,7 +77,8 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
         'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
       });
       const requestedSection = url.searchParams.get('section');
-      const section = requestedSection === 'development' || requestedSection === 'updates' ? requestedSection : 'overview';
+      const section = requestedSection === 'development' || requestedSection === 'updates' || requestedSection === 'instinct'
+        ? requestedSection : 'overview';
       const developmentStatus = section === 'overview' ? null : await development();
       const status = state();
       const inventory = status.online && componentReport && now() - componentReport.at <= 360_000
@@ -94,11 +97,31 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
         selection, available, rows: catalogRows, managerAvailable: !!manager && !canManage,
         taskOutcome: canManage ? actions.status(url.searchParams.get('action')) : null,
         actionId: url.searchParams.get('action'),
+        instinct: { state: instinct.read(), now: now() },
       }));
     }
     const deviceRead = req.method === 'GET' && req.url === '/v1/device';
     const heartbeat = req.method === 'POST' && req.url === '/v1/heartbeat';
     const taskForm = req.method === 'POST' && url.pathname === '/';
+    // Instinct's own report about the work it is doing. It is a separate credential and a
+    // separate content type from the operator task form, and it only ever replaces the text
+    // on one page.
+    if (taskForm && req.headers['content-type']?.split(';')[0] === 'application/json') {
+      if (!instinctAuthorized(req.headers.authorization, instinctTokenHash)) return send(401, { error: 'unauthorized' });
+      const chunks = [];
+      let length = 0;
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        length += chunk.length;
+        if (length > INSTINCT_MAX_BODY) {
+          res.setHeader('Connection', 'close');
+          req.resume();
+          return send(413, { error: 'payload-too-large' });
+        }
+        chunks.push(chunk);
+      }
+      if (!instinct.accept(Buffer.concat(chunks).toString('utf8'))) return send(400, { error: 'invalid-instinct-state' });
+      return send(200, { accepted: true, at: now() });
+    }
     if (!deviceRead && !heartbeat && !taskForm) return send(404, { error: 'not-found' });
     if (taskForm ? !canManage : !timingSafeEqual(auth, deviceRead ? reader : device)) {
       return send(401, { error: 'unauthorized' });
