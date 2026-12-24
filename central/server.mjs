@@ -5,10 +5,18 @@ import { isHeartbeat, isComponentReport } from './protocol.mjs';
 import { createDevelopmentStatus } from './development-status.mjs';
 import { readFileSync } from 'node:fs';
 import { renderWorkspace } from './workspace.mjs';
+import { renderLanding } from './landing.mjs';
 import { catalogSelection, createCatalogBroker } from './catalog.mjs';
 import { createTaskActions } from './task-actions.mjs';
 
 const digest = (text) => createHash('sha256').update(text).digest();
+// A packaged runtime may ship without package.json; the landing page simply omits the version.
+const version = (() => {
+  try {
+    const value = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))?.version;
+    return typeof value === 'string' && /^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(value) ? value : null;
+  } catch { return null; }
+})();
 const validToken = (value) => typeof value === 'string' && /^[!-~]{48,256}$/.test(value);
 
 export function createControlPlane({ deviceId, deviceToken, viewToken, managerToken, githubReadToken, githubFetch, vpsCommit = null, now = Date.now }) {
@@ -46,6 +54,16 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
     if (req.method === 'GET' && url.pathname === '/') {
       const managerLogin = url.searchParams.get('operator') === '1';
       if (!canManage && (managerLogin || !timingSafeEqual(auth, browserReader))) {
+        // Public front door: the bare address renders a page that carries nothing private.
+        // Any query (a section, a list, the operator login) still requires credentials.
+        if (!managerLogin && [...url.searchParams.keys()].length === 0) {
+          res.writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex',
+          });
+          return res.end(renderLanding({ version, commit: vpsCommit }));
+        }
         res.setHeader('WWW-Authenticate', managerLogin
           ? 'Basic realm="DRVO Management", charset="UTF-8"'
           : 'Basic realm="DRVO Workspace", charset="UTF-8"');
