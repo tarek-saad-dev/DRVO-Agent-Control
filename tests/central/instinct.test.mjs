@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { createControlPlane } from '../../central/server.mjs';
 
 const deviceToken = 'd'.repeat(64);
@@ -316,4 +316,52 @@ test('the refresh link on the private view keeps the key instead of dropping to 
   assert.match(detail, /<div class="foot"><a href="">تحديث<\/a>/);
   const open = await fetch(base + '/?section=instinct').then((response) => response.text());
   assert.match(open, /<div class="foot"><a href="\/\?section=instinct">تحديث<\/a>/);
+});
+
+// Opening the keyed link once leaves a cookie, so the phone keeps the detail view on a plain
+// visit. The cookie carries a value derived from the key, never the key itself.
+const viewCookieHash = createHash('sha256').update(createHmac('sha256', viewKey).update('instinct-view-cookie-v1').digest('hex')).digest('hex');
+
+async function startWithCookie(t) {
+  const server = createControlPlane({
+    deviceId: 'windows', deviceToken, viewToken, instinctTokenHash,
+    instinctViewHash: viewHash, instinctViewCookieHash: viewCookieHash,
+    now: () => Date.parse('2026-12-24T14:40:00Z'),
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  return 'http://127.0.0.1:' + server.address().port;
+}
+
+test('the keyed link sets a long-lived cookie that keeps the detail view', async (t) => {
+  const base = await startWithCookie(t);
+  await push(base, report);
+
+  const keyed = await fetch(base + '/?section=instinct&k=' + viewKey);
+  const cookie = (keyed.headers.getSetCookie?.() ?? [keyed.headers.get('set-cookie')]).join(';');
+  assert.match(cookie, /instinct_view=[a-f0-9]{64}/);
+  assert.match(cookie, /Max-Age=31536000/);
+  assert.match(cookie, /HttpOnly/);
+  assert.match(cookie, /Secure/);
+  assert.doesNotMatch(cookie, new RegExp(viewKey));
+  assert.match(await keyed.text(), /<article class="row/);
+
+  const value = /instinct_view=([a-f0-9]{64})/.exec(cookie)[1];
+  const plain = await fetch(base + '/?section=instinct', { headers: { cookie: 'instinct_view=' + value } });
+  const body = await plain.text();
+  assert.match(body, /<article class="row/);
+  assert.match(body, /data-copy=/);
+  assert.match(plain.headers.get('content-security-policy') ?? '', /script-src 'unsafe-inline'/);
+  assert.equal(plain.headers.get('set-cookie'), null);
+
+  // A plain visit with no cookie at all is still the counts-only page.
+  const anonymous = await fetch(base + '/?section=instinct').then((response) => response.text());
+  assert.doesNotMatch(anonymous, /<article class="row/);
+  assert.doesNotMatch(anonymous, /data-copy=/);
+
+  // A wrong or stale cookie is refused.
+  const forged = await fetch(base + '/?section=instinct', { headers: { cookie: 'instinct_view=' + 'a'.repeat(64) } })
+    .then((response) => response.text());
+  assert.doesNotMatch(forged, /<article class="row/);
+  assert.doesNotMatch(forged, /data-copy=/);
 });
