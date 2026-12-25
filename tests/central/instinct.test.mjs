@@ -254,3 +254,57 @@ test('a store that cannot write says so instead of pretending the close was save
   assert.equal(body.state.writable, false);
   assert.ok(body.state.error, 'the failure is named');
 });
+
+// The detail view: task titles, the lines, and the two sentences he copies back to the chat.
+// It renders only for the private view key; the open page keeps its counts and nothing else.
+const viewKey = 'k3y-'.repeat(9);
+const viewHash = createHash('sha256').update(viewKey).digest('hex');
+
+async function startWithView(t) {
+  const server = createControlPlane({
+    deviceId: 'windows', deviceToken, viewToken, instinctTokenHash, instinctViewHash: viewHash,
+    now: () => Date.parse('2026-12-24T14:40:00Z'),
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  return 'http://127.0.0.1:' + server.address().port;
+}
+
+test('the private view key renders the tasks, and the open page never does', async (t) => {
+  const base = await startWithView(t);
+  assert.equal((await push(base, report)).status, 200);
+
+  const open = await fetch(base + '/?section=instinct').then((response) => response.text());
+  assert.doesNotMatch(open, /<article class="row/);
+  assert.doesNotMatch(open, /بناء صفحة متابعة انستكنت/);
+  assert.doesNotMatch(open, /data-copy=/);
+  assert.doesNotMatch(open, /<script/);
+
+  const detail = await fetch(base + '/?section=instinct&k=' + viewKey).then((response) => response.text());
+  assert.match(detail, /<article class="row/);
+  assert.match(detail, /بناء صفحة متابعة انستكنت/);
+  assert.match(detail, /محتاج قرارك: تزوّد وحدات ولا نكمل بالمتاح/);
+  assert.match(detail, /data-copy=/);
+  assert.match(detail, /<script>/);
+  // The sentence he takes back to the chat closes one named task and carries its id.
+  assert.match(detail, /اقفل تاسك «بناء صفحة متابعة انستكنت» — خلصت منه\./);
+  assert.match(detail, /إيه آخر حاجة في تاسك «وحدات Flow»\؟/);
+  // Done work keeps its number and loses its name, even on the private view.
+  assert.match(detail, /<h2>خلص<span>١<\/span><\/h2>/);
+  assert.doesNotMatch(detail, /<h3>موقع agents\.drvotech\.com<\/h3>/);
+});
+
+test('a wrong or missing view key falls back to the public page', async (t) => {
+  const base = await startWithView(t);
+  await push(base, report);
+  for (const path of ['/?section=instinct&k=' + 'x'.repeat(36), '/?section=instinct&k=', '/?section=instinct']) {
+    const body = await fetch(base + path).then((response) => response.text());
+    assert.doesNotMatch(body, /<article class="row/, path);
+    assert.doesNotMatch(body, /data-copy=/, path);
+  }
+  // The header does not hand the public page the script the private view uses.
+  const response = await fetch(base + '/?section=instinct');
+  assert.doesNotMatch(response.headers.get('content-security-policy') ?? '', /script-src/);
+  const privateResponse = await fetch(base + '/?section=instinct&k=' + viewKey);
+  assert.match(privateResponse.headers.get('content-security-policy') ?? '', /script-src 'unsafe-inline'/);
+});

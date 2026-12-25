@@ -14,6 +14,20 @@ import { escape } from './html.mjs';
 // Only the SHA-256 of the push credential lives in this repository. The credential itself
 // stays with the sender, so a copy of this source cannot post a report.
 export const INSTINCT_TOKEN_SHA256 = 'bcd17967b439116be57c27d53cb4e446fc165de2dc556a341c720ffd6b6ee80f';
+// The detail view (task titles, the lines, the copy buttons) is not public: it renders only for
+// a request that carries this private view key in the link, or for the operator's own credential.
+// Only the hash lives here, so a copy of this source cannot open the detail view.
+export const INSTINCT_VIEW_SHA256 = 'cda020830ff5898c6254e2dbf2e5fcf1e3dcd6daaa21e2c3a72c653f2e8c130e';
+
+// The key arrives as a query value, so it is compared against its stored hash in constant time
+// and nothing else about it is kept.
+export function viewAuthorized(value, viewHash = INSTINCT_VIEW_SHA256) {
+  if (typeof value !== 'string' || value.length < 32 || value.length > 128) return false;
+  let expected;
+  try { expected = Buffer.from(viewHash, 'hex'); } catch { return false; }
+  if (expected.length !== 32) return false;
+  return timingSafeEqual(createHash('sha256').update(value).digest(), expected);
+}
 
 const MAX_ITEMS = 40;
 const MAX_TITLE = 160;
@@ -249,6 +263,14 @@ const STATE_LABEL = { working: 'شغال', review: 'جاهز للمراجعة', 
 const CHAT_LABEL = { telegram: 'التليجرام', app: 'الشات' };
 const TELEGRAM_URL = 'https://t.me/instinct_telegram_bot';
 
+// The two sentences he takes back to the chat. He said he loses the thread composing them, so
+// the page writes them and the button copies them; the todo id rides along at the end so the
+// sentence lands on exactly one task even when two share a title.
+const COPY = {
+  close: (item) => 'اقفل تاسك «' + item.title + '» — خلصت منه.' + (item.id ? ' [' + item.id + ']' : ''),
+  status: (item) => 'إيه آخر حاجة في تاسك «' + item.title + '»؟ واقف على إيه دلوقتي؟' + (item.id ? ' [' + item.id + ']' : ''),
+};
+
 function renderRow(item, now) {
   // Every card says when its own state last changed. A card with no time says so instead of
   // borrowing the report's time, and the age is recomputed on each 60-second reload.
@@ -263,18 +285,27 @@ function renderRow(item, now) {
     '<p class="row-line"><span class="state ' + item.status + '">' + STATE_LABEL[item.status] + '</span>' +
     (item.line ? '<span class="sep" aria-hidden="true">·</span>' + escape(item.line) : '') + '</p>' +
     '<div class="row-actions">' + chat +
-    '<form method="post" action="/?instinct=closed">' +
-    '<input type="hidden" name="id" value="' + token(item) + '">' +
-    '<button type="submit">خلصت</button></form></div>' +
-    '</article>';
+    '<button type="button" class="copy close" data-copy="' + escape(COPY.close(item)) + '">اقفلها — خلصت</button>' +
+    '<button type="button" class="copy ask" data-copy="' + escape(COPY.status(item)) + '">اسأل عنها</button>' +
+    '</div></article>';
 }
 
-// The page is open to anyone with the link, so it carries numbers and nothing else: no task
-// titles, no one-line details, no names, no ids. What the work is stays in the app chat.
-function renderGroup(label, items) {
+// The open page carries numbers and nothing else: no task titles, no one-line details, no names,
+// no ids. The detail view is the same page rendered for the private link, and it is the only
+// place a title reaches the browser.
+function renderGroup(label, items, detail, now) {
   if (!items.length) return '';
-  return '<section class="group"><h2>' + label + '<span>' + ar(items.length) + '</span></h2>' +
-    '<p class="more">العدد بس. تفاصيل الشغل في الشات.</p></section>';
+  const head = '<section class="group"><h2>' + label + '<span>' + ar(items.length) + '</span></h2>';
+  if (!detail) return head + '<p class="more">العدد بس. تفاصيل الشغل في الشات.</p></section>';
+  return head + items.map((item) => renderRow(item, now)).join('') + '</section>';
+}
+
+// Done work keeps its number and loses its names, on the public page and on the private one:
+// he only asked to read the tasks that are still moving.
+function renderDone(items, detail) {
+  if (!items.length) return '';
+  return '<section class="group"><h2>خلص<span>' + ar(items.length) + '</span></h2>' +
+    '<p class="more">' + (detail ? 'اللي خلص النهاردة — الأعداد بس.' : 'العدد بس. تفاصيل الشغل في الشات.') + '</p></section>';
 }
 
 const STYLE = `
@@ -321,6 +352,10 @@ a{color:var(--brand);text-decoration:none}
 .row-actions .chat{display:inline-flex;align-items:center;gap:.3rem;padding:.4rem .85rem;border-radius:999px;border:1px solid rgba(110,168,254,.35);background:rgba(110,168,254,.1);color:#A9CBFF;font-size:.82rem;font-weight:700}
 .row-actions button{padding:.4rem .95rem;border-radius:999px;border:1px solid var(--line);background:#15181D;color:var(--muted);font:inherit;font-size:.82rem;font-weight:700;cursor:pointer}
 .row-actions button:hover{color:var(--ink);border-color:#333A44}
+.row-actions .copy{padding:.4rem .95rem;border-radius:999px;border:1px solid rgba(110,168,254,.35);background:rgba(110,168,254,.1);color:#A9CBFF;font:inherit;font-size:.82rem;font-weight:700;cursor:pointer}
+.row-actions .copy.ask{border-color:var(--line);background:#15181D;color:var(--muted)}
+.row-actions .copy.copied{border-color:rgba(123,243,106,.45);background:rgba(123,243,106,.12);color:var(--review)}
+.private{margin:0 0 1.1rem;padding:.7rem .9rem;border-radius:.9rem;background:rgba(110,168,254,.08);border:1px solid rgba(110,168,254,.22);color:#A9CBFF;font-size:.8rem;line-height:1.6}
 .empty{margin:0;padding:1rem 1.05rem;border:1px dashed var(--line);border-radius:1rem;color:var(--dim);font-size:.9rem}
 .more{margin:.2rem .2rem 0;font-size:.8rem;color:var(--dim)}
 .alert{margin:0 0 1.3rem;padding:.9rem 1.05rem;border-radius:1rem;background:rgba(255,196,107,.1);border:1px solid rgba(255,196,107,.28);color:#FFD9A0;font-size:.9rem;line-height:1.6}
@@ -334,13 +369,25 @@ a{color:var(--brand);text-decoration:none}
 @media(min-width:760px){.wrap{padding-top:2.4rem}.hero{gap:.9rem}}
 `;
 
-export function renderInstinctPage(state, now = Date.now()) {
+export function renderInstinctPage(state, now = Date.now(), { detail = false } = {}) {
   const head = '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#08090B">' +
     '<meta http-equiv="refresh" content="' + REFRESH_SECONDS + '">' +
     '<meta name="robots" content="noindex"><title>شغل انستكنت</title><style>' + STYLE + '</style></head><body><div class="wrap">';
+  // The copy buttons are the only script on the site, and they exist only on the private view.
+  const copyScript = detail ? '<script>' +
+    '(function(){function fallback(v){var a=document.createElement("textarea");a.value=v;a.setAttribute("readonly","");' +
+    'a.style.position="fixed";a.style.top="-1000px";document.body.appendChild(a);a.select();' +
+    'try{document.execCommand("copy")}catch(e){}document.body.removeChild(a)}' +
+    'document.addEventListener("click",function(event){var button=event.target.closest("button.copy");if(!button)return;' +
+    'var text=button.getAttribute("data-copy")||"";var label=button.textContent;' +
+    'function done(){button.textContent="اتنسخ ✓";button.classList.add("copied");' +
+    'setTimeout(function(){button.textContent=label;button.classList.remove("copied")},1600)}' +
+    'if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(done,function(){fallback(text);done()})}' +
+    'else{fallback(text);done()}})})();' +
+    '</script>' : '';
   const foot = '<div class="foot"><a href="/?section=instinct">تحديث</a><a href="/?section=overview">مساحة العمل</a></div>' +
-    '<p class="fine">الصفحة بتسأل السيرفر عن التقرير كل دقيقة، والسيرفر بيعرض آخر تقرير وصل من انستكنت. وقت آخر تقرير مكتوب فوق — لو قديم، يبقى الشغل اللي بعده مش ظاهر هنا.</p></div></body></html>';
+    '<p class="fine">الصفحة بتسأل السيرفر عن التقرير كل دقيقة، والسيرفر بيعرض آخر تقرير وصل من انستكنت. وقت آخر تقرير مكتوب فوق — لو قديم، يبقى الشغل اللي بعده مش ظاهر هنا.</p></div>' + copyScript + '</body></html>';
 
   if (!state) {
     return head + '<header class="head"><h1>شغل انستكنت</h1><p class="sub">لسه مافيش تقرير وصل</p>' +
@@ -370,6 +417,7 @@ export function renderInstinctPage(state, now = Date.now()) {
     '<header class="head"><h1>شغل انستكنت</h1>' +
     '<p class="sub">آخر تقرير <b>' + clock(state.generatedAt) + '</b> · قبل ' + ago(age) + '</p>' + chip + '</header>' +
     alert +
+    (detail ? '<p class="private">دي النسخة التفصيلية، واللينك ده ليك لوحدك. أي حد يفتح الصفحة من غير اللينك بيشوف الأعداد بس.</p>' : '') +
     '<section class="hero">' +
     '<div class="hero-card"><span class="hero-num">' + ar(working.length) + '</span><span class="hero-label">شغال دلوقتي</span></div>' +
     '<div class="hero-card wait"><span class="hero-num">' + ar(waiting.length) + '</span><span class="hero-label">مستني ردك</span></div>' +
@@ -378,10 +426,10 @@ export function renderInstinctPage(state, now = Date.now()) {
     ar(waiting.length) + '</b>' + (queued.length ? ' · مستني دوره <b>' + ar(queued.length) + '</b>' : '') +
     ' · خلص <b>' + ar(done.length) + '</b></p>' +
     (state.total === 0 ? '<p class="empty">التقرير وصل فاضي: مفيش شغل مفتوح ولا حاجة خلصت النهاردة.</p>' : '') +
-    renderGroup('مستني ردك', waiting) +
-    renderGroup('شغال عليه', working) +
-    renderGroup('مستني دوره', queued) +
-    renderGroup('خلص', done) +
+    renderGroup('مستني ردك', waiting, detail, now) +
+    renderGroup('شغال عليه', working, detail, now) +
+    renderGroup('مفتوح — مستني دوره', queued, detail, now) +
+    renderDone(done, detail) +
     foot;
 }
 
