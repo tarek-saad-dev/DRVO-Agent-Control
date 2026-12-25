@@ -308,3 +308,12 @@ test('a wrong or missing view key falls back to the public page', async (t) => {
   const privateResponse = await fetch(base + '/?section=instinct&k=' + viewKey);
   assert.match(privateResponse.headers.get('content-security-policy') ?? '', /script-src 'unsafe-inline'/);
 });
+
+test('the refresh link on the private view keeps the key instead of dropping to the public page', async (t) => {
+  const base = await startWithView(t);
+  await push(base, report);
+  const detail = await fetch(base + '/?section=instinct&k=' + viewKey).then((response) => response.text());
+  assert.match(detail, /<div class="foot"><a href="">تحديث<\/a>/);
+  const open = await fetch(base + '/?section=instinct').then((response) => response.text());
+  assert.match(open, /<div class="foot"><a href="\/\?section=instinct">تحديث<\/a>/);
+});
