@@ -386,7 +386,9 @@ export function renderInstinctPage(state, now = Date.now(), { detail = false } =
     'if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(done,function(){fallback(text);done()})}' +
     'else{fallback(text);done()}})})();' +
     '</script>' : '';
-  const foot = '<div class="foot"><a href="/?section=instinct">تحديث</a><a href="/?section=overview">مساحة العمل</a></div>' +
+  // On the private view the refresh link reloads the current URL, so the key rides along and the
+  // detail does not silently fall back to the counts-only page.
+  const foot = '<div class="foot"><a href="' + (detail ? '' : '/?section=instinct') + '">تحديث</a><a href="/?section=overview">مساحة العمل</a></div>' +
     '<p class="fine">الصفحة بتسأل السيرفر عن التقرير كل دقيقة، والسيرفر بيعرض آخر تقرير وصل من انستكنت. وقت آخر تقرير مكتوب فوق — لو قديم، يبقى الشغل اللي بعده مش ظاهر هنا.</p></div>' + copyScript + '</body></html>';
 
   if (!state) {
