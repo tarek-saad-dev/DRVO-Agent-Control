@@ -6,7 +6,7 @@ import { createDevelopmentStatus } from './development-status.mjs';
 import { readFileSync } from 'node:fs';
 import { renderWorkspace } from './workspace.mjs';
 import { renderLanding } from './landing.mjs';
-import { createInstinctState, fileStore, instinctAuthorized, renderInstinctPage, INSTINCT_TOKEN_SHA256, INSTINCT_MAX_BODY } from './instinct.mjs';
+import { createInstinctState, fileStore, instinctAuthorized, viewAuthorized, renderInstinctPage, INSTINCT_TOKEN_SHA256, INSTINCT_VIEW_SHA256, INSTINCT_MAX_BODY } from './instinct.mjs';
 import { catalogSelection, createCatalogBroker } from './catalog.mjs';
 import { createTaskActions } from './task-actions.mjs';
 
@@ -20,7 +20,7 @@ const version = (() => {
 })();
 const validToken = (value) => typeof value === 'string' && /^[!-~]{48,256}$/.test(value);
 
-export function createControlPlane({ deviceId, deviceToken, viewToken, managerToken, githubReadToken, githubFetch, vpsCommit = null, instinctTokenHash = INSTINCT_TOKEN_SHA256, instinctStatePath = null, now = Date.now }) {
+export function createControlPlane({ deviceId, deviceToken, viewToken, managerToken, githubReadToken, githubFetch, vpsCommit = null, instinctTokenHash = INSTINCT_TOKEN_SHA256, instinctViewHash = INSTINCT_VIEW_SHA256, instinctStatePath = null, now = Date.now }) {
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(deviceId ?? '') || !validToken(deviceToken) ||
       !validToken(viewToken) || deviceToken === viewToken) throw new Error('Configure a device id and distinct device and read credentials.');
   if (managerToken !== undefined && (!validToken(managerToken) || managerToken === deviceToken || managerToken === viewToken)) {
@@ -73,13 +73,18 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
       // The monitor page carries one small form per card («خلصت»), so it needs form-action
       // 'self' for its own origin and nothing else.
       const requestedSection = url.searchParams.get('section');
+      // Task titles and the copy buttons live behind the private view key or the operator's own
+      // credential. Without one of those the page is the public counts-only page, and the header
+      // does not even allow the script the detail view uses.
+      const detail = canManage || viewAuthorized(url.searchParams.get('k'), instinctViewHash);
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
-        'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action ${canManage || requestedSection === 'instinct' ? "'self'" : "'none'"}`,
+        'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action ${canManage || requestedSection === 'instinct' ? "'self'" : "'none'"}` +
+          (requestedSection === 'instinct' && detail ? "; script-src 'unsafe-inline'" : ''),
         'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
       });
       // The monitor is its own page: no workspace chrome, no nav, phone first.
-      if (requestedSection === 'instinct') return res.end(renderInstinctPage(instinct.read(), now()));
+      if (requestedSection === 'instinct') return res.end(renderInstinctPage(instinct.read(), now(), { detail }));
       const section = requestedSection === 'development' || requestedSection === 'updates' ? requestedSection : 'overview';
       const developmentStatus = section === 'overview' ? null : await development();
       const status = state();
