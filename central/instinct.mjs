@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { escape } from './html.mjs';
@@ -25,6 +25,33 @@ export function viewAuthorized(value, viewHash = INSTINCT_VIEW_SHA256) {
   if (typeof value !== 'string' || value.length < 32 || value.length > 128) return false;
   let expected;
   try { expected = Buffer.from(viewHash, 'hex'); } catch { return false; }
+  if (expected.length !== 32) return false;
+  return timingSafeEqual(createHash('sha256').update(value).digest(), expected);
+}
+
+// Opening the keyed link once leaves a cookie behind, so he does not have to keep the long link
+// handy on his phone. The cookie never carries the key: it is derived from it with a one-way
+// function, and only the hash of that derived value is stored here. So the repository cannot be
+// used to mint the cookie, and a new key invalidates every cookie left by the old one.
+export const INSTINCT_VIEW_COOKIE = 'instinct_view';
+export const INSTINCT_VIEW_COOKIE_SECONDS = 365 * 24 * 60 * 60;
+export const INSTINCT_VIEW_COOKIE_SHA256 = '04762cb702b51ef2de5961cc5525efba5fcccb938bd63e4ceab16ff1a3ca264e';
+
+export function viewCookieFor(key) {
+  return createHmac('sha256', key).update('instinct-view-cookie-v1').digest('hex');
+}
+
+export function viewCookieAuthorized(header, cookieHash = INSTINCT_VIEW_COOKIE_SHA256) {
+  if (typeof header !== 'string' || header === '') return false;
+  let value = null;
+  for (const part of header.split(';')) {
+    const split = part.indexOf('=');
+    if (split < 0) continue;
+    if (part.slice(0, split).trim() === INSTINCT_VIEW_COOKIE) { value = part.slice(split + 1).trim(); break; }
+  }
+  if (value === null || !/^[a-f0-9]{64}$/.test(value)) return false;
+  let expected;
+  try { expected = Buffer.from(cookieHash, 'hex'); } catch { return false; }
   if (expected.length !== 32) return false;
   return timingSafeEqual(createHash('sha256').update(value).digest(), expected);
 }
