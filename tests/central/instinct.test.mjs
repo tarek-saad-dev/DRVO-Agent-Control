@@ -365,3 +365,27 @@ test('the keyed link sets a long-lived cookie that keeps the detail view', async
   assert.doesNotMatch(forged, /<article class="row/);
   assert.doesNotMatch(forged, /data-copy=/);
 });
+
+// The page's job is to say whether work is running. A report that carries the number of agents
+// working right now shows it even when no open todo belongs to an agent.
+test('the running-agents figure is shown independently of the todo list', async (t) => {
+  const base = await startWithView(t);
+  await push(base, { generated_at: '2026-12-24T14:36:00Z', running_agents: 3, running_window_minutes: 10, tasks: [
+    { id: 'a', title: 'حاجة مستنية ردك', line: '', at: '2026-12-24T14:20:00Z', status: 'waiting' },
+  ] });
+  const body = await fetch(base + '/?section=instinct&k=' + viewKey).then((response) => response.text());
+  assert.match(body, /وكلاء شغالين دلوقتي/);
+  assert.match(body, /· وكلاء شغالين <b>٣<\/b>/);
+  // The task tally still adds up on its own.
+  assert.match(body, /الإجمالي <b>١<\/b>/);
+});
+
+test('a report without the figure falls back to the tasks it knows are in progress', async (t) => {
+  const base = await startWithView(t);
+  await push(base, { generated_at: '2026-12-24T14:36:00Z', tasks: [
+    { id: 'a', title: 'شغال عليه', line: '', at: '2026-12-24T14:20:00Z', status: 'working' },
+  ] });
+  const body = await fetch(base + '/?section=instinct&k=' + viewKey).then((response) => response.text());
+  assert.match(body, /شغال عليه<\/span><\/div>/);
+  assert.doesNotMatch(body, /وكلاء شغالين/);
+});
