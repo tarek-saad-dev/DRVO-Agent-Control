@@ -134,7 +134,13 @@ export function parseInstinctState(raw) {
       ...readItems(data.done, 'done'),
     ]);
   if (tasks.length > MAX_ITEMS * 3) return null;
-  return { generatedAt, ...summarise(tasks) };
+  // How many agents are running right now, counted independently of the todo list. A report
+  // without it is still valid; the page then falls back to the tasks it can see.
+  const runningAgents = Number.isInteger(data.running_agents) && data.running_agents >= 0 && data.running_agents <= 500
+    ? data.running_agents : null;
+  const runningWindow = Number.isInteger(data.running_window_minutes) && data.running_window_minutes > 0 && data.running_window_minutes <= 120
+    ? data.running_window_minutes : null;
+  return { generatedAt, runningAgents, runningWindow, ...summarise(tasks) };
 }
 
 // The credential is presented as HTTP Basic "instinct:<token>"; the token is compared
@@ -179,6 +185,8 @@ export function createInstinctState({ now = Date.now, store = null } = {}) {
   };
   const visible = (parsed) => ({
     generatedAt: parsed.generatedAt,
+    runningAgents: parsed.runningAgents,
+    runningWindow: parsed.runningWindow,
     ...summarise(parsed.tasks.filter((task) => !hidden.has(key(task)))),
   });
   return {
@@ -437,6 +445,12 @@ export function renderInstinctPage(state, now = Date.now(), { detail = false } =
     : stale
       ? '<p class="alert">آخر تقرير من انستكنت كان قبل ' + ago(age) + ' (' + clock(state.generatedAt) + '). أي شغل حصل بعد كده مش ظاهر هنا.</p>'
       : '';
+  // The running figure is the number of agents that produced work in the last few minutes, which
+  // is true whether or not the work belongs to a todo. Without that figure the page shows the
+  // tasks it knows are in progress, and says which of the two it is showing.
+  const hasRunning = typeof state.runningAgents === 'number';
+  const running = hasRunning ? state.runningAgents : state.tasks.filter((task) => task.status === 'working' || task.status === 'review').length;
+  const runningLabel = hasRunning ? 'وكلاء شغالين دلوقتي' : 'شغال عليه';
   const waiting = state.tasks.filter((task) => task.status === 'waiting');
   const working = state.tasks.filter((task) => task.status === 'working' || task.status === 'review');
   const queued = state.tasks.filter((task) => task.status === 'queued');
@@ -448,12 +462,14 @@ export function renderInstinctPage(state, now = Date.now(), { detail = false } =
     alert +
     (detail ? '<p class="private">دي النسخة التفصيلية، واللينك ده ليك لوحدك. أي حد يفتح الصفحة من غير اللينك بيشوف الأعداد بس.</p>' : '') +
     '<section class="hero">' +
-    '<div class="hero-card"><span class="hero-num">' + ar(working.length) + '</span><span class="hero-label">شغال دلوقتي</span></div>' +
+    '<div class="hero-card"><span class="hero-num">' + ar(running) + '</span><span class="hero-label">' + runningLabel + '</span></div>' +
     '<div class="hero-card wait"><span class="hero-num">' + ar(waiting.length) + '</span><span class="hero-label">مستني ردك</span></div>' +
     '</section>' +
     '<p class="tally">الإجمالي <b>' + ar(state.total) + '</b> · شغال <b>' + ar(working.length) + '</b> · مستني ردك <b>' +
     ar(waiting.length) + '</b>' + (queued.length ? ' · مستني دوره <b>' + ar(queued.length) + '</b>' : '') +
-    ' · خلص <b>' + ar(done.length) + '</b></p>' +
+    ' · خلص <b>' + ar(done.length) + '</b>' +
+    (state.runningAgents === null || state.runningAgents === undefined ? '' : ' · وكلاء شغالين <b>' + ar(state.runningAgents) + '</b>') +
+    '</p>' +
     (state.total === 0 ? '<p class="empty">التقرير وصل فاضي: مفيش شغل مفتوح ولا حاجة خلصت النهاردة.</p>' : '') +
     renderGroup('مستني ردك', waiting, detail, now) +
     renderGroup('شغال عليه', working, detail, now) +
