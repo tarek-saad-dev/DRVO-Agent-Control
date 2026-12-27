@@ -57,6 +57,11 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
       if (!instinctAuthorized(req.headers.authorization, instinctTokenHash)) return send(401, { error: 'unauthorized' });
       return send(200, { actions: instinct.actions(), state: instinct.state(), at: now() });
     }
+    // The questions he asked on the page, for the credential that answers them.
+    if (req.method === 'GET' && url.pathname === '/' && url.searchParams.get('instinct') === 'questions') {
+      if (!instinctAuthorized(req.headers.authorization, instinctTokenHash)) return send(401, { error: 'unauthorized' });
+      return send(200, { questions: instinct.questions(), state: instinct.state(), at: now() });
+    }
     if (req.method === 'GET' && url.pathname === '/') {
       // The owner removed the browser password on 24 Dec 2026: every page on this site is
       // readable without a credential. Nothing that changes anything is: the Instinct report
@@ -94,7 +99,14 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
       }
       res.writeHead(200, headers);
       // The monitor is its own page: no workspace chrome, no nav, phone first.
-      if (requestedSection === 'instinct') return res.end(renderInstinctPage(instinct.read(), now(), { detail }));
+      if (requestedSection === 'instinct') return res.end(renderInstinctPage(instinct.read(), now(), {
+        detail,
+        // The key rides along in the form only when it arrived in the link; a visit kept open by
+        // the cookie posts with the cookie instead.
+        viewKey: keyAccepted ? viewKey : null,
+        asked: url.searchParams.get('asked'),
+        questions: detail ? instinct.recentQuestions() : [],
+      }));
       const section = requestedSection === 'development' || requestedSection === 'updates' ? requestedSection : 'overview';
       const developmentStatus = section === 'overview' ? null : await development();
       const status = state();
@@ -142,10 +154,47 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
     // and the action waits in memory for the owner of the real todo to read it.
     const closePath = url.pathname === '/v1/instinct/closed' || (url.pathname === '/' && url.searchParams.get('instinct') === 'closed');
     const queuePath = url.pathname === '/v1/instinct/actions' || (url.pathname === '/' && url.searchParams.get('instinct') === 'actions');
+    // The view key, the view cookie, or the operator's own credential. Everything that writes from
+    // the page needs one of them: the page itself is open to anyone with the link.
+    const fromPage = (key) => canManage || viewAuthorized(key, instinctViewHash) ||
+      viewCookieAuthorized(req.headers.cookie, instinctViewCookieHash);
+    // His question, written on the private page and stored next to the closed-card state.
+    if (req.method === 'POST' && url.pathname === '/' && url.searchParams.get('instinct') === 'ask') {
+      if (req.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') {
+        return send(415, { error: 'invalid-content-type' });
+      }
+      const origin = req.headers.origin;
+      if (origin && origin !== 'https://agents.drvotech.com') return send(403, { error: 'bad-origin' });
+      const chunks = [];
+      let length = 0;
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        length += chunk.length;
+        if (length > 8192) {
+          res.setHeader('Connection', 'close');
+          req.resume();
+          return send(413, { error: 'payload-too-large' });
+        }
+        chunks.push(chunk);
+      }
+      const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+      const askedKey = form.get('k') ?? url.searchParams.get('k');
+      if (!fromPage(askedKey)) return send(401, { error: 'unauthorized' });
+      const result = instinct.ask(form.get('q') ?? '');
+      res.writeHead(303, {
+        Location: '/?section=instinct' +
+          (viewAuthorized(askedKey, instinctViewHash) ? '&k=' + encodeURIComponent(askedKey) : '') +
+          '&asked=' + (result.ok ? '1' : result.reason),
+        'Cache-Control': 'no-store',
+      });
+      return res.end();
+    }
     if (req.method === 'POST' && closePath) {
       if (req.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') {
         return send(415, { error: 'invalid-content-type' });
       }
+      // Closing a card is a write from the page, so it needs the same key or cookie as the ask box.
+      const closeKey = url.searchParams.get('k');
+      if (!fromPage(closeKey)) return send(401, { error: 'unauthorized' });
       const chunks = [];
       let length = 0;
       for await (const chunk of req.iterator({ destroyOnReturn: false })) {
@@ -159,7 +208,11 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
       }
       const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
       instinct.dismiss(form.get('id') ?? '', form.get('title') ?? '');
-      res.writeHead(303, { Location: '/?section=instinct', 'Cache-Control': 'no-store' });
+      res.writeHead(303, {
+        Location: '/?section=instinct' +
+          (viewAuthorized(closeKey, instinctViewHash) ? '&k=' + encodeURIComponent(closeKey) : ''),
+        'Cache-Control': 'no-store',
+      });
       return res.end();
     }
     // The queue those actions land in, for the Instinct credential that owns the report.
