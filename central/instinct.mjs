@@ -376,6 +376,13 @@ function ago(ms) {
   return ar(days) + (days <= 10 ? ' أيام' : ' يوم');
 }
 
+// «قبل دلوقتي» is not Arabic anyone writes. A thing that changed within the minute says so on its
+// own; anything older carries «قبل».
+const when = (ms) => {
+  const label = ago(ms);
+  return label === 'دلوقتي' ? label : 'قبل ' + label;
+};
+
 const STATE_LABEL = { working: 'شغال', review: 'جاهز للمراجعة', waiting: 'مستني ردك', queued: 'مستني دوره', done: 'خلص' };
 
 const CHAT_LABEL = { telegram: 'التليجرام', app: 'الشات' };
@@ -433,7 +440,7 @@ function renderRecommendations(items, now) {
   return '<section class="group"><h2>اللي بعده<span>' + ar(items.length) + '</span></h2>' +
     items.map((item) => '<article class="row rec">' +
       '<div class="row-top"><h3>' + escape(item.text) + '</h3>' +
-      (item.at === null ? '' : '<span class="age">' + ago(now - item.at) + '</span>') + '</div>' +
+      (item.at === null ? '' : '<span class="age">' + when(now - item.at) + '</span>') + '</div>' +
       (item.why ? '<p class="row-line">' + escape(item.why) + '</p>' : '') +
       '</article>').join('') + '</section>';
 }
@@ -446,7 +453,7 @@ function renderAskBox({ viewKey = null, asked = null, questions = [], now = Date
       : asked === 'empty' ? '<p class="sent">اكتب السؤال الأول.</p>' : '';
   const rows = questions.map((item) => '<article class="row qa">' +
     '<div class="row-top"><h3>' + escape(item.text) + '</h3>' +
-    (Number.isFinite(item.at) ? '<span class="age">قبل ' + ago(now - item.at) + '</span>' : '') + '</div>' +
+    (Number.isFinite(item.at) ? '<span class="age">' + when(now - item.at) + '</span>' : '') + '</div>' +
     (item.answer
       ? '<p class="row-line answer">' + escape(item.answer.text) + '</p>'
       : '<p class="row-line">مستني الرد.</p>') +
