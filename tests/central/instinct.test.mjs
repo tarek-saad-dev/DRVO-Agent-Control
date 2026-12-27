@@ -148,14 +148,23 @@ test('a single tasks array carries the state, and every task lands in exactly on
 });
 
 test('closing a card still works through the endpoint and the count drops by one', async (t) => {
-  const base = await start(t);
+  const base = await startWithView(t);
   const tasks = [
     { id: 'a', title: 'خطة المحتوى', line: 'مستني انت', status: 'waiting', at: '2026-12-24T14:30:00Z' },
     { id: 'b', title: 'فيديو البيبي', line: 'قرار التنفيذ', status: 'working', at: '2026-12-24T14:20:00Z' },
   ];
   await push(base, { generated_at: '2026-12-24T14:36:00Z', tasks });
   assert.match(await page(base), /الإجمالي <b>٢<\/b>/);
-  const closed = await fetch(base + '/?instinct=closed', {
+  // A write from the page needs the view key or the view cookie.
+  const anonymous = await fetch(base + '/?instinct=closed', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ id: 'b' }).toString(),
+    redirect: 'manual',
+  });
+  assert.equal(anonymous.status, 401);
+  assert.match(await page(base), /الإجمالي <b>٢<\/b>/);
+  const closed = await fetch(base + '/?instinct=closed&k=' + viewKey, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ id: 'b' }).toString(),
@@ -185,7 +194,7 @@ test('a close survives a restart because the closed set is written to disk', asy
   const now = () => Date.parse('2026-12-24T14:40:00Z');
 
   const boot = async () => {
-    const server = createControlPlane({ deviceId: 'windows', deviceToken, viewToken, instinctTokenHash, instinctStatePath: statePath, now });
+    const server = createControlPlane({ deviceId: 'windows', deviceToken, viewToken, instinctTokenHash, instinctViewHash: viewHash, instinctStatePath: statePath, now });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     return { base: 'http://127.0.0.1:' + server.address().port, close: () => new Promise((resolve) => server.close(resolve)) };
   };
@@ -197,7 +206,7 @@ test('a close survives a restart because the closed set is written to disk', asy
   const first = await boot();
   t.after(first.close);
   await push(first.base, { generated_at: '2026-12-24T14:36:00Z', tasks });
-  const closed = await fetch(first.base + '/?instinct=closed', {
+  const closed = await fetch(first.base + '/?instinct=closed&k=' + viewKey, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ id: 'b' }).toString(),
@@ -232,12 +241,12 @@ test('a store that cannot write says so instead of pretending the close was save
   const { writeFileSync } = await import('node:fs');
   writeFileSync(blocked, 'not a directory');
   const statePath = join(blocked, 'closed.json');
-  const server = createControlPlane({ deviceId: 'windows', deviceToken, viewToken, instinctTokenHash, instinctStatePath: statePath, now: () => Date.parse('2026-12-24T14:40:00Z') });
+  const server = createControlPlane({ deviceId: 'windows', deviceToken, viewToken, instinctTokenHash, instinctViewHash: viewHash, instinctStatePath: statePath, now: () => Date.parse('2026-12-24T14:40:00Z') });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const base = 'http://127.0.0.1:' + server.address().port;
   await push(base, { generated_at: '2026-12-24T14:36:00Z', tasks: [{ id: 'a', title: 'خطة المحتوى', line: '', status: 'waiting', at: '2026-12-24T14:30:00Z' }] });
-  const closed = await fetch(base + '/?instinct=closed', {
+  const closed = await fetch(base + '/?instinct=closed&k=' + viewKey, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ id: 'a' }).toString(),
@@ -388,4 +397,153 @@ test('a report without the figure falls back to the tasks it knows are in progre
   const body = await fetch(base + '/?section=instinct&k=' + viewKey).then((response) => response.text());
   assert.match(body, /شغال عليه<\/span><\/div>/);
   assert.doesNotMatch(body, /وكلاء شغالين/);
+});
+
+// The recommendations and the ask box: Instinct writes the recommendations from the same state the
+// report carries, and he writes the questions. Both belong to the private view only, because both
+// name real work and the open page is readable by anyone with the link.
+async function startWithClock(t, { statePath = null } = {}) {
+  let clock = Date.parse('2026-12-24T14:40:00Z');
+  const server = createControlPlane({
+    deviceId: 'windows', deviceToken, viewToken, instinctTokenHash, instinctViewHash: viewHash,
+    instinctStatePath: statePath, now: () => clock,
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  return { base: 'http://127.0.0.1:' + server.address().port, tick: (ms) => { clock += ms; } };
+}
+
+const ask = (base, body, { path = '/?instinct=ask', cookie = null, origin = 'https://agents.drvotech.com' } = {}) => fetch(base + path, {
+  method: 'POST',
+  headers: {
+    'content-type': 'application/x-www-form-urlencoded',
+    ...(origin ? { origin } : {}),
+    ...(cookie ? { cookie } : {}),
+  },
+  body: new URLSearchParams(body).toString(),
+  redirect: 'manual',
+});
+
+const questionsQueue = (base, token = instinctToken) => fetch(base + '/?instinct=questions', {
+  headers: token ? { authorization: 'Basic ' + Buffer.from('instinct:' + token).toString('base64') } : {},
+});
+
+const withRecs = {
+  generated_at: '2026-12-24T14:36:00Z',
+  recommendations: [
+    { id: 'r1', text: 'قرر في طلب الكاشير', why: 'واقف عليه من امبارح', todo: 'todo-a', at: '2026-12-24T14:30:00Z' },
+    { id: 'r2', text: 'بص على فيديو البوفيه', why: 'مستني رأيك', at: '2026-12-24T14:20:00Z' },
+  ],
+  tasks: [{ id: 'a', title: 'طلب الكاشير', line: 'مستني قرارك', at: '2026-12-24T14:20:00Z', status: 'waiting' }],
+};
+
+test('the recommendations ride in on the report and only the private view renders them', async (t) => {
+  const base = await startWithView(t);
+  assert.equal((await push(base, withRecs)).status, 200);
+
+  const open = await fetch(base + '/?section=instinct').then((response) => response.text());
+  assert.doesNotMatch(open, /<h2>اللي بعده/);
+  assert.doesNotMatch(open, /قرر في طلب الكاشير/);
+  assert.doesNotMatch(open, /اسأل انستكنت/);
+  assert.doesNotMatch(open, /<form/);
+
+  const detail = await fetch(base + '/?section=instinct&k=' + viewKey).then((response) => response.text());
+  assert.match(detail, /<h2>اللي بعده/);
+  assert.match(detail, /قرر في طلب الكاشير/);
+  assert.match(detail, /واقف عليه من امبارح/);
+  assert.match(detail, /اسأل انستكنت/);
+  assert.match(detail, /action="\/\?instinct=ask"/);
+});
+
+test('a report with no recommendations renders none, and more than five are cut to five', async (t) => {
+  const base = await startWithView(t);
+  await push(base, { generated_at: '2026-12-24T14:36:00Z', tasks: [] });
+  const plain = await fetch(base + '/?section=instinct&k=' + viewKey).then((response) => response.text());
+  assert.doesNotMatch(plain, /<h2>اللي بعده/);
+
+  const many = Array.from({ length: 9 }, (unused, index) => ({ id: 'r' + index, text: 'ترشيح رقم ' + (index + 1) }));
+  await push(base, { generated_at: '2026-12-24T14:37:00Z', recommendations: many, tasks: [] });
+  const body = await fetch(base + '/?section=instinct&k=' + viewKey).then((response) => response.text());
+  assert.match(body, /ترشيح رقم 5/);
+  assert.doesNotMatch(body, /ترشيح رقم 6/);
+});
+
+test('a question needs the view key or the view cookie, and the queue needs the Instinct credential', async (t) => {
+  const { base } = await startWithClock(t);
+  await push(base, withRecs);
+  // The open page is readable by anyone with the link, so it must not be able to post.
+  assert.equal((await ask(base, { q: 'أركز على إيه؟' })).status, 401);
+  assert.equal((await questionsQueue(base, null)).status, 401);
+  // A foreign origin is refused even with the key.
+  assert.equal((await ask(base, { q: 'سؤال', k: viewKey }, { origin: 'https://evil.example' })).status, 403);
+  // The key in the body works, and it comes back in the redirect so the detail view survives.
+  const keyed = await ask(base, { q: 'أركز على إيه الأسبوع ده؟', k: viewKey });
+  assert.equal(keyed.status, 303);
+  assert.match(keyed.headers.get('location'), /^\/\?section=instinct&k=/);
+  assert.match(keyed.headers.get('location'), /asked=1$/);
+});
+
+test('a question is stored, answered by the next report, and the answer shows on the page', async (t) => {
+  const { base } = await startWithClock(t);
+  await push(base, withRecs);
+  await ask(base, { q: 'أركز على إيه الأسبوع ده؟', k: viewKey });
+
+  const queue = await questionsQueue(base);
+  assert.equal(queue.status, 200);
+  const pending = (await queue.json()).questions;
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].text, 'أركز على إيه الأسبوع ده؟');
+  const id = pending[0].id;
+
+  const before = await fetch(base + '/?section=instinct&k=' + viewKey).then((response) => response.text());
+  assert.match(before, /أركز على إيه الأسبوع ده؟/);
+  assert.match(before, /مستني الرد\./);
+
+  // The answer rides in on the report, keyed by the question.
+  await push(base, { ...withRecs, generated_at: '2026-12-24T14:42:00Z', answers: [{ id, text: 'ابدأ بقرار الكاشير، وبعده فيديو البوفيه.', at: '2026-12-24T14:41:00Z' }] });
+  assert.equal((await (await questionsQueue(base)).json()).questions.length, 0);
+  const after = await fetch(base + '/?section=instinct&k=' + viewKey).then((response) => response.text());
+  assert.match(after, /ابدأ بقرار الكاشير، وبعدة فيديو البوفيه\.|ابدأ بقرار الكاشير، وبعده فيديو البوفيه\./);
+  assert.doesNotMatch(after, /مستني الرد\./);
+});
+
+test('the question box refuses an empty question and a double tap', async (t) => {
+  const { base, tick } = await startWithClock(t);
+  await push(base, withRecs);
+  const empty = await ask(base, { q: '   ', k: viewKey });
+  assert.match(empty.headers.get('location'), /asked=empty$/);
+  const first = await ask(base, { q: 'سؤال أول', k: viewKey });
+  assert.match(first.headers.get('location'), /asked=1$/);
+  const second = await ask(base, { q: 'سؤال تاني', k: viewKey });
+  assert.match(second.headers.get('location'), /asked=slow$/);
+  assert.equal((await (await questionsQueue(base)).json()).questions.length, 1);
+  tick(31 * 1000);
+  const third = await ask(base, { q: 'سؤال تالت', k: viewKey });
+  assert.match(third.headers.get('location'), /asked=1$/);
+  assert.equal((await (await questionsQueue(base)).json()).questions.length, 2);
+});
+
+test('a question and its answer survive a restart because they are written to the store', async (t) => {
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'drvo-instinct-'));
+  const statePath = join(dir, 'closed.json');
+
+  const first = await startWithClock(t, { statePath });
+  await push(first.base, withRecs);
+  await ask(first.base, { q: 'أركز على إيه الأسبوع ده؟', k: viewKey });
+  const id = (await (await questionsQueue(first.base)).json()).questions[0].id;
+
+  const second = await startWithClock(t, { statePath });
+  const pending = (await (await questionsQueue(second.base)).json()).questions;
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].id, id);
+  await push(second.base, { ...withRecs, answers: [{ id, text: 'قرار الكاشير الأول.' }] });
+  const third = await startWithClock(t, { statePath });
+  assert.equal((await (await questionsQueue(third.base)).json()).questions.length, 0);
+  // A fresh process with a report that no longer carries the answer: the stored pair still renders.
+  await push(third.base, { generated_at: '2026-12-24T14:45:00Z', tasks: [] });
+  const page = await fetch(third.base + '/?section=instinct&k=' + viewKey).then((response) => response.text());
+  assert.match(page, /قرار الكاشير الأول\./);
 });
