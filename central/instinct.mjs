@@ -60,6 +60,14 @@ const MAX_ITEMS = 40;
 const MAX_TITLE = 160;
 const MAX_LINE = 280;
 const MAX_BODY = 65536;
+const MAX_RECS = 5;
+const MAX_REC_TEXT = 240;
+const MAX_REC_WHY = 160;
+const MAX_QUESTION = 400;
+const MAX_QUESTIONS = 20;
+const MAX_ANSWER = 600;
+const MAX_ANSWERS = 20;
+const ASK_GAP_MS = 30 * 1000;
 const MAX_FUTURE_SKEW = 5 * 60 * 1000;
 const SHOWN_PER_GROUP = 6;
 const REFRESH_SECONDS = 60;
@@ -86,6 +94,30 @@ function readItems(list, fallback) {
     chat: CHATS.has(item?.chat) ? item.chat : null,
     status: STATUSES.has(item?.status) ? item.status : fallback,
   })).filter((item) => item.title || item.line);
+}
+
+// What he should do next, written by Instinct from the same state the report carries. It is a
+// recommendation, not work: an empty list renders nothing and nothing here is invented.
+function readRecommendations(list) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, MAX_RECS).map((item, index) => ({
+    id: clean(item?.id, 64) || 'rec-' + (index + 1),
+    text: clean(item?.text, MAX_REC_TEXT),
+    why: clean(item?.why, MAX_REC_WHY),
+    todo: clean(item?.todo, 64),
+    at: instant(item?.at),
+  })).filter((item) => item.text !== '');
+}
+
+// An answer to a question he asked on the page. Answers ride in on the report, keyed by the
+// question they belong to, and the pair is kept on disk so a restart does not lose one.
+function readAnswers(list) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, MAX_ANSWERS).map((item) => ({
+    id: clean(item?.id ?? item?.question, 64),
+    text: clean(item?.text, MAX_ANSWER),
+    at: instant(item?.at),
+  })).filter((item) => item.id !== '' && item.text !== '');
 }
 
 // A report that names the same work twice is one task: the id when it sends one, otherwise
@@ -140,7 +172,11 @@ export function parseInstinctState(raw) {
     ? data.running_agents : null;
   const runningWindow = Number.isInteger(data.running_window_minutes) && data.running_window_minutes > 0 && data.running_window_minutes <= 120
     ? data.running_window_minutes : null;
-  return { generatedAt, runningAgents, runningWindow, ...summarise(tasks) };
+  // Two optional lists that ride along with the report. Neither is work, so a report without
+  // them is still a valid report and the page simply renders nothing extra.
+  const recommendations = readRecommendations(data.recommendations);
+  const answers = readAnswers(data.answers);
+  return { generatedAt, runningAgents, runningWindow, recommendations, answers, ...summarise(tasks) };
 }
 
 // The credential is presented as HTTP Basic "instinct:<token>"; the token is compared
@@ -171,11 +207,20 @@ export function createInstinctState({ now = Date.now, store = null } = {}) {
   const saved = store && typeof store.read === 'function' ? store.read() : null;
   const hidden = new Set(Array.isArray(saved?.hidden) ? saved.hidden : []);
   const closed = new Map(Array.isArray(saved?.closed) ? saved.closed.map((entry) => [entry.key, entry]) : []);
+  // The questions he asked on the page and the answers that came back. They live in the same
+  // file as the closed cards, so a restart or a release does not swallow a question.
+  const questions = Array.isArray(saved?.questions)
+    ? saved.questions.filter((entry) => typeof entry?.id === 'string' && typeof entry?.text === 'string').slice(-MAX_QUESTIONS)
+    : [];
+  const answers = new Map(Array.isArray(saved?.answers)
+    ? saved.answers.filter((entry) => typeof entry?.id === 'string' && typeof entry?.text === 'string').map((entry) => [entry.id, entry])
+    : []);
+  let lastAskedAt = null;
   let lastWriteError = null;
   const persist = () => {
     if (!store || typeof store.write !== 'function') return;
     try {
-      store.write({ hidden: [...hidden], closed: [...closed.values()] });
+      store.write({ hidden: [...hidden], closed: [...closed.values()], questions, answers: [...answers.values()] });
       lastWriteError = null;
     } catch (error) {
       // The page keeps working from memory, but the failure is reported instead of hidden:
@@ -187,6 +232,7 @@ export function createInstinctState({ now = Date.now, store = null } = {}) {
     generatedAt: parsed.generatedAt,
     runningAgents: parsed.runningAgents,
     runningWindow: parsed.runningWindow,
+    recommendations: parsed.recommendations ?? [],
     ...summarise(parsed.tasks.filter((task) => !hidden.has(key(task)))),
   });
   return {
@@ -196,6 +242,13 @@ export function createInstinctState({ now = Date.now, store = null } = {}) {
       const present = new Set(parsed.tasks.map(key));
       for (const id of [...hidden]) if (!present.has(id)) hidden.delete(id);
       for (const id of [...closed.keys()]) if (!present.has(id)) closed.delete(id);
+      // An answer that came back with this report belongs to a question he asked here, and it is
+      // written to the same file so the pair stays together.
+      for (const answer of parsed.answers) {
+        if (answers.has(answer.id)) continue;
+        answers.set(answer.id, { id: answer.id, text: answer.text, at: answer.at ?? now() });
+      }
+      while (answers.size > MAX_ANSWERS) answers.delete(answers.keys().next().value);
       persist();
       report = parsed;
       receivedAt = now();
@@ -203,6 +256,33 @@ export function createInstinctState({ now = Date.now, store = null } = {}) {
     },
     read() {
       return report ? { ...visible(report), receivedAt } : null;
+    },
+    // He asks from the page. One question per half minute, so a double tap is not two questions.
+    ask(raw) {
+      const text = clean(raw, MAX_QUESTION);
+      if (text.length < 3) return { ok: false, reason: 'empty' };
+      const at = now();
+      if (lastAskedAt !== null && at - lastAskedAt < ASK_GAP_MS) return { ok: false, reason: 'slow' };
+      lastAskedAt = at;
+      const id = 'q' + createHash('sha256').update(text).update(String(at)).digest('hex').slice(0, 12);
+      if (questions.some((entry) => entry.id === id)) return { ok: true, id };
+      questions.push({ id, text, at });
+      while (questions.length > MAX_QUESTIONS) questions.shift();
+      persist();
+      return { ok: true, id };
+    },
+    // What Instinct still has to answer: questions with no answer yet, oldest first.
+    questions() {
+      return questions.filter((entry) => !answers.has(entry.id)).map((entry) => ({ ...entry }));
+    },
+    // The last few questions with their answers, for the page.
+    recentQuestions(limit = 5) {
+      return questions.slice(-limit).reverse().map((entry) => ({
+        id: entry.id,
+        text: entry.text,
+        at: entry.at,
+        answer: answers.get(entry.id) ?? null,
+      }));
     },
     dismiss(id, title) {
       if (!report) return false;
@@ -228,6 +308,9 @@ export function createInstinctState({ now = Date.now, store = null } = {}) {
         writable: store ? lastWriteError === null : false,
         error: lastWriteError ?? store?.error?.() ?? null,
         closed: closed.size,
+        questions: questions.length,
+        unanswered: questions.filter((entry) => !answers.has(entry.id)).length,
+        answers: answers.size,
       };
     },
   };
@@ -343,6 +426,40 @@ function renderDone(items, detail) {
     '<p class="more">' + (detail ? 'اللي خلص النهاردة — الأعداد بس.' : 'العدد بس. تفاصيل الشغل في الشات.') + '</p></section>';
 }
 
+// What he should do next. Instinct writes these from the same state the report carries, and they
+// render only on the private view: a recommendation names real work.
+function renderRecommendations(items, now) {
+  if (!items.length) return '';
+  return '<section class="group"><h2>اللي بعده<span>' + ar(items.length) + '</span></h2>' +
+    items.map((item) => '<article class="row rec">' +
+      '<div class="row-top"><h3>' + escape(item.text) + '</h3>' +
+      (item.at === null ? '' : '<span class="age">' + ago(now - item.at) + '</span>') + '</div>' +
+      (item.why ? '<p class="row-line">' + escape(item.why) + '</p>' : '') +
+      '</article>').join('') + '</section>';
+}
+
+// The ask box. The question is stored on the page and Instinct answers it in the list right below,
+// so the box says «خمس دقايق» instead of promising an instant reply it cannot give.
+function renderAskBox({ viewKey = null, asked = null, questions = [], now = Date.now() } = {}) {
+  const note = asked === '1' ? '<p class="sent ok">استلمت سؤالك، هرد خلال دقايق.</p>'
+    : asked === 'slow' ? '<p class="sent">استنى نص دقيقة قبل سؤال تاني.</p>'
+      : asked === 'empty' ? '<p class="sent">اكتب السؤال الأول.</p>' : '';
+  const rows = questions.map((item) => '<article class="row qa">' +
+    '<div class="row-top"><h3>' + escape(item.text) + '</h3>' +
+    (Number.isFinite(item.at) ? '<span class="age">قبل ' + ago(now - item.at) + '</span>' : '') + '</div>' +
+    (item.answer
+      ? '<p class="row-line answer">' + escape(item.answer.text) + '</p>'
+      : '<p class="row-line">مستني الرد.</p>') +
+    '</article>').join('');
+  return '<section class="group"><h2>اسأل انستكنت</h2>' + note +
+    '<form class="ask" method="post" action="/?instinct=ask">' +
+    (viewKey ? '<input type="hidden" name="k" value="' + escape(viewKey) + '">' : '') +
+    '<textarea name="q" rows="2" maxlength="400" required placeholder="أركز على إيه الأسبوع ده؟"></textarea>' +
+    '<button type="submit">ابعت السؤال</button>' +
+    '<p class="more">السؤال بيتسجل هنا، وانستكنت بيقراه ويرد في الصفحة دي. خد خمس دقايق — مش رد لحظي.</p>' +
+    '</form>' + rows + '</section>';
+}
+
 const STYLE = `
 :root{color-scheme:dark;--bg:#08090B;--card:#131519;--line:#22262D;--ink:#F3F5F8;--muted:#9BA3B0;--dim:#6B7280;--work:#6EA8FE;--review:#7BF36A;--wait:#FFC46B;--done:#8B93A1;--brand:#7BF36A}
 *{box-sizing:border-box}
@@ -393,6 +510,14 @@ a{color:var(--brand);text-decoration:none}
 .private{margin:0 0 1.1rem;padding:.7rem .9rem;border-radius:.9rem;background:rgba(110,168,254,.08);border:1px solid rgba(110,168,254,.22);color:#A9CBFF;font-size:.8rem;line-height:1.6}
 .empty{margin:0;padding:1rem 1.05rem;border:1px dashed var(--line);border-radius:1rem;color:var(--dim);font-size:.9rem}
 .more{margin:.2rem .2rem 0;font-size:.8rem;color:var(--dim)}
+.ask{background:var(--card);border:1px solid var(--line);border-radius:1.15rem;padding:1rem 1.05rem;display:flex;flex-direction:column;gap:.6rem}
+.ask textarea{width:100%;resize:vertical;min-height:3.4rem;padding:.7rem .8rem;border-radius:.8rem;border:1px solid var(--line);background:#0E1013;color:var(--ink);font:inherit;font-size:.9rem;line-height:1.6}
+.ask textarea::placeholder{color:var(--dim)}
+.ask button{align-self:flex-start;padding:.5rem 1.1rem;border-radius:999px;border:1px solid rgba(123,243,106,.35);background:rgba(123,243,106,.12);color:var(--review);font:inherit;font-size:.85rem;font-weight:700;cursor:pointer}
+.ask .more{margin:0}
+.sent{margin:0 0 .6rem;padding:.6rem .8rem;border-radius:.8rem;background:rgba(255,196,107,.1);border:1px solid rgba(255,196,107,.25);color:#FFD9A0;font-size:.83rem}
+.sent.ok{background:rgba(123,243,106,.1);border-color:rgba(123,243,106,.25);color:var(--review)}
+.row-line.answer{color:var(--ink)}
 .alert{margin:0 0 1.3rem;padding:.9rem 1.05rem;border-radius:1rem;background:rgba(255,196,107,.1);border:1px solid rgba(255,196,107,.28);color:#FFD9A0;font-size:.9rem;line-height:1.6}
 .blank{background:var(--card);border:1px solid var(--line);border-radius:1.35rem;padding:1.5rem 1.2rem;text-align:center}
 .blank h2{margin:.2rem 0 .5rem;font-size:1.1rem}
@@ -404,7 +529,7 @@ a{color:var(--brand);text-decoration:none}
 @media(min-width:760px){.wrap{padding-top:2.4rem}.hero{gap:.9rem}}
 `;
 
-export function renderInstinctPage(state, now = Date.now(), { detail = false } = {}) {
+export function renderInstinctPage(state, now = Date.now(), { detail = false, viewKey = null, asked = null, questions = [] } = {}) {
   const head = '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#08090B">' +
     '<meta http-equiv="refresh" content="' + REFRESH_SECONDS + '">' +
@@ -471,6 +596,8 @@ export function renderInstinctPage(state, now = Date.now(), { detail = false } =
     (state.runningAgents === null || state.runningAgents === undefined ? '' : ' · وكلاء شغالين <b>' + ar(state.runningAgents) + '</b>') +
     '</p>' +
     (state.total === 0 ? '<p class="empty">التقرير وصل فاضي: مفيش شغل مفتوح ولا حاجة خلصت النهاردة.</p>' : '') +
+    (detail ? renderRecommendations(state.recommendations ?? [], now) : '') +
+    (detail ? renderAskBox({ viewKey, asked, questions, now }) : '') +
     renderGroup('مستني ردك', waiting, detail, now) +
     renderGroup('شغال عليه', working, detail, now) +
     renderGroup('مفتوح — مستني دوره', queued, detail, now) +
