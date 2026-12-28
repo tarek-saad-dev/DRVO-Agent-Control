@@ -152,7 +152,7 @@ const fieldFor = (header) => ALIASES.get(headerKey(header)) ?? null;
 function normalizeRow(raw) {
   const row = {
     id: '', date: '', source: '', sourceUrl: '', title: '', summary: '', category: '', project: '',
-    takeaway: '', tasks: '', priority: '', status: '', analysis: '', muse: '', museLink: '', keywords: '',
+    takeaway: '', tasks: '', priority: '', status: '', analysis: '', analysisUrl: '', muse: '', museLink: '', keywords: '',
   };
   for (const [header, value] of Object.entries(raw ?? {})) {
     const field = fieldFor(header);
@@ -160,8 +160,11 @@ function normalizeRow(raw) {
     row[field] = field === 'date' ? sheetDate(value) : clean(value);
   }
   row.sourceUrl = firstUrl(row.source);
-  row.museLink = firstUrl(row.museLink) || firstUrl(row.analysis);
-  row.analysis = firstUrl(row.analysis);
+  // Column K is the Muse conversation on the rows that were analysed, and a plain note on the rows
+  // whose source could not be opened. A note is shown as a note: never as a link that goes nowhere.
+  const analysisUrl = firstUrl(row.analysis);
+  row.analysisUrl = analysisUrl;
+  row.museLink = firstUrl(row.museLink) || analysisUrl;
   row.title = row.title || headline(row.summary) || row.id;
   return row;
 }
@@ -451,6 +454,7 @@ function renderCard(row, index) {
     block('الخلاصة', row.takeaway) +
     block('مهام قابلة للتنفيذ', row.tasks) +
     block('المشروع المقترح', row.project, 'project') +
+    (row.analysisUrl === '' && row.analysis !== '' ? block('ملاحظة التحليل', row.analysis, 'analysis-note') : '') +
     (links.length ? '<div class="idea-actions">' + links.join('') + '</div>' : '') +
     '</article>';
 }
