@@ -3,6 +3,7 @@ import { TASK_OPERATIONS, canApplyOperation } from './task-actions.mjs';
 import { escape, externalLink } from './html.mjs';
 import { renderPortfolio } from './portfolio.mjs';
 import { renderInstinctLink, renderInstinctPage } from './instinct.mjs';
+import { renderIdeasLink } from './ideas.mjs';
 import { css } from './styles.mjs';
 const catalogUrl = (view, page = 0) => '/?view=' + view + '&amp;page=' + page;
 
@@ -197,7 +198,7 @@ export function renderWorkspace({ online, lastSeen, health }, catalog = {}) {
   const heading = section === 'development' ? 'مركز التطوير' : section === 'updates' ? 'مركز التحديثات' :
       catalog.selection ? CATALOG_VIEWS[catalog.selection.view].label : 'نظرة عامة';
   const intro = 'Windows · آخر اتصال <bdi>' + last + '</bdi>';
-  const overview = '<dl class="metrics">' + cards + '</dl>' + renderInstinctLink() +
+  const overview = '<dl class="metrics">' + cards + '</dl>' + renderInstinctLink() + renderIdeasLink() +
     (catalog.selection ? '' : renderPortfolio()) + renderCatalog({ ...catalog, canManage: catalog.canManage === true }) +
     (!catalog.selection ? '<section class="panel quick-start"><h2>التطوير والتحديثات</h2><p>تابع الكود والإصدارات من أي جهاز، دون تشغيل Windows.</p><div class="directory-actions"><a class="button primary" href="/?section=development">مركز التطوير</a><a class="button" href="/?section=updates">مركز التحديثات</a></div></section>' : '') +
     renderLocalWorkflows(online, catalog.selection);

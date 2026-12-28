@@ -9,6 +9,7 @@ import { renderLanding } from './landing.mjs';
 import { createInstinctState, fileStore, instinctAuthorized, viewAuthorized, viewCookieAuthorized, viewCookieFor, renderInstinctPage, INSTINCT_TOKEN_SHA256, INSTINCT_VIEW_SHA256, INSTINCT_VIEW_COOKIE, INSTINCT_VIEW_COOKIE_SECONDS, INSTINCT_VIEW_COOKIE_SHA256, INSTINCT_MAX_BODY } from './instinct.mjs';
 import { catalogSelection, createCatalogBroker } from './catalog.mjs';
 import { createTaskActions } from './task-actions.mjs';
+import { createIdeasState, renderIdeasPage, IDEAS_MAX_BODY } from './ideas.mjs';
 
 const digest = (text) => createHash('sha256').update(text).digest();
 // A packaged runtime may ship without package.json; the landing page simply omits the version.
@@ -20,7 +21,7 @@ const version = (() => {
 })();
 const validToken = (value) => typeof value === 'string' && /^[!-~]{48,256}$/.test(value);
 
-export function createControlPlane({ deviceId, deviceToken, viewToken, managerToken, githubReadToken, githubFetch, vpsCommit = null, instinctTokenHash = INSTINCT_TOKEN_SHA256, instinctViewHash = INSTINCT_VIEW_SHA256, instinctViewCookieHash = INSTINCT_VIEW_COOKIE_SHA256, instinctStatePath = null, now = Date.now }) {
+export function createControlPlane({ deviceId, deviceToken, viewToken, managerToken, githubReadToken, githubFetch, vpsCommit = null, instinctTokenHash = INSTINCT_TOKEN_SHA256, instinctViewHash = INSTINCT_VIEW_SHA256, instinctViewCookieHash = INSTINCT_VIEW_COOKIE_SHA256, instinctStatePath = null, ideasStatePath = null, now = Date.now }) {
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(deviceId ?? '') || !validToken(deviceToken) ||
       !validToken(viewToken) || deviceToken === viewToken) throw new Error('Configure a device id and distinct device and read credentials.');
   if (managerToken !== undefined && (!validToken(managerToken) || managerToken === deviceToken || managerToken === viewToken)) {
@@ -30,6 +31,9 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
   const reader = digest('Bearer ' + viewToken);
   const manager = managerToken && digest('Basic ' + Buffer.from('manager:' + managerToken).toString('base64'));
   const instinct = createInstinctState({ now, store: fileStore(instinctStatePath) });
+  // The ideas page holds the last rows it was given. It never reads the sheet itself: the rows
+  // arrive from whoever wrote them, with the same credential the report uses.
+  const ideas = createIdeasState({ now, store: fileStore(ideasStatePath) });
   const actions = createTaskActions(now, randomUUID);
   const catalog = createCatalogBroker(now, randomUUID);
   let last = null;
@@ -62,6 +66,20 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
       if (!instinctAuthorized(req.headers.authorization, instinctTokenHash)) return send(401, { error: 'unauthorized' });
       return send(200, { questions: instinct.questions(), state: instinct.state(), at: now() });
     }
+    // What the ideas page is holding, for the credential that pushes it. This is how the sender
+    // checks that a push landed without opening the private page.
+    if (req.method === 'GET' && url.pathname === '/' && url.searchParams.get('ideas') === 'state') {
+      if (!instinctAuthorized(req.headers.authorization, instinctTokenHash)) return send(401, { error: 'unauthorized' });
+      const held = ideas.read();
+      return send(200, {
+        rows: held?.total ?? 0,
+        generated_at: held ? new Date(held.generatedAt).toISOString() : null,
+        received_at: held?.receivedAt ?? null,
+        writable: held?.writable ?? null,
+        write_error: held?.writeError ?? null,
+        at: now(),
+      });
+    }
     if (req.method === 'GET' && url.pathname === '/') {
       // The owner removed the browser password on 24 Dec 2026: every page on this site is
       // readable without a credential. Nothing that changes anything is: the Instinct report
@@ -89,7 +107,7 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
       const detail = canManage || keyAccepted || viewCookieAuthorized(req.headers.cookie, instinctViewCookieHash);
       const headers = {
         'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
-        'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action ${canManage || requestedSection === 'instinct' ? "'self'" : "'none'"}` +
+        'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action ${canManage || requestedSection === 'instinct' || requestedSection === 'ideas' ? "'self'" : "'none'"}` +
           (requestedSection === 'instinct' && detail ? "; script-src 'unsafe-inline'" : ''),
         'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
       };
@@ -107,6 +125,18 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
         asked: url.searchParams.get('asked'),
         questions: detail ? instinct.recentQuestions() : [],
       }));
+      // The ideas page: the same private view key or cookie as the monitor page. Without one of
+      // them the page holds no rows at all.
+      if (requestedSection === 'ideas') {
+        return res.end(renderIdeasPage(ideas.read(), now(), {
+          detail,
+          viewKey: keyAccepted ? viewKey : null,
+          q: url.searchParams.get('q') ?? '',
+          category: url.searchParams.get('cat') ?? '',
+          priority: url.searchParams.get('pri') ?? '',
+          status: url.searchParams.get('st') ?? '',
+        }));
+      }
       const section = requestedSection === 'development' || requestedSection === 'updates' ? requestedSection : 'overview';
       const developmentStatus = section === 'overview' ? null : await development();
       const status = state();
@@ -134,6 +164,25 @@ export function createControlPlane({ deviceId, deviceToken, viewToken, managerTo
     // Instinct's own report about the work it is doing. It is a separate credential and a
     // separate content type from the operator task form, and it only ever replaces the text
     // on one page.
+    // The ideas sheet's rows, pushed by whoever wrote them. Same credential and same comparison as
+    // the report below, its own document, and it only ever replaces the ideas page.
+    if (taskForm && url.searchParams.get('ideas') === 'push') {
+      if (!instinctAuthorized(req.headers.authorization, instinctTokenHash)) return send(401, { error: 'unauthorized' });
+      if (req.headers['content-type']?.split(';')[0] !== 'application/json') return send(415, { error: 'invalid-content-type' });
+      const chunks = [];
+      let length = 0;
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        length += chunk.length;
+        if (length > IDEAS_MAX_BODY) {
+          res.setHeader('Connection', 'close');
+          req.resume();
+          return send(413, { error: 'payload-too-large' });
+        }
+        chunks.push(chunk);
+      }
+      if (!ideas.accept(Buffer.concat(chunks).toString('utf8'))) return send(400, { error: 'invalid-ideas-state' });
+      return send(200, { accepted: true, rows: ideas.read()?.total ?? 0, at: now() });
+    }
     if (taskForm && req.headers['content-type']?.split(';')[0] === 'application/json') {
       if (!instinctAuthorized(req.headers.authorization, instinctTokenHash)) return send(401, { error: 'unauthorized' });
       const chunks = [];
@@ -316,6 +365,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     viewToken: process.env.DRVO_VIEW_TOKEN,
     managerToken: process.env.DRVO_MANAGER_TOKEN || undefined,
     instinctStatePath: process.env.DRVO_INSTINCT_STATE || '/var/lib/drvo-central/instinct-closed.json',
+    ideasStatePath: process.env.DRVO_IDEAS_STATE || '/var/lib/drvo-central/ideas.json',
   });
   server.listen(Number(process.env.DRVO_CENTRAL_PORT ?? 47421), '127.0.0.1');
 }
